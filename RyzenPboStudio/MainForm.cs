@@ -23,7 +23,11 @@ internal sealed partial class MainForm : Form
     private readonly TextBox _logBoxPbo = new(); // Mirrors log content on the PBO Tuning page.
     private readonly System.Windows.Forms.Timer _logTimer = new() { Interval = 100 };
     private Form _infoDialog = null!;
-    private bool _updateBusy; // Prevent concurrent update attempts.
+    private bool _updateBusy; // A check, prompt or install is in progress.
+    private bool _updateWaiting; // The user waits for the download, so its progress goes to the status bar.
+    private Task<string>? _prepareTask; // Background download and extraction of _prepareVersion.
+    private Version? _prepareVersion;
+    private Version? _promptedVersion; // Prompted in this session.
     private Version? _knownNewVersion; // Keep a declined update visible on the update button.
 
     // Align test controls and the combined Start/Stop buttons to one width.
@@ -159,7 +163,9 @@ internal sealed partial class MainForm : Form
     private TableLayoutPanel _rootLayout = null!;
     private Panel _pageHost = null!;
     private const int MonitorH = 256; // Keeps CCD rows tall enough to show the VID row.
-    private float _uiScale = 1f;      // Total layout scale applied by FitToScreen (DPI x fit).
+    private float _uiScale = 1f;      // Total layout scale applied by ScaleForScreen (DPI x screen).
+    private string? _scaledScreen;    // DeviceName of the screen the layout is scaled for.
+    private bool _inSizeMove;
     private readonly HeaderBar _headerBar = new() { Dock = DockStyle.Top, Height = 42 };
     private Control _pboPanel = null!;
     private Control _testingPanel = null!;
@@ -168,22 +174,59 @@ internal sealed partial class MainForm : Form
     private enum Page { Pbo, Testing, Memory, Logging }
     private Page? _currentPage;
 
-    /// <summary>Scales the layout for DPI, then shrinks it to fit the work area and centers it.
-    /// Scale does not resize fonts, so font scaling is handled separately.</summary>
+    /// <summary>Scales the layout for DPI and for the screen the window last closed on, and centers it there.</summary>
     private void FitToScreen()
     {
-        float dpi = DeviceDpi / 96f;
-        if (dpi > 1.01f)
+        // Every control gets its own font before the DPI can change: WinForms then rescales all of them alike and
+        // raises FontChanged, which custom-drawn controls rebuild their fonts from; inherited fonts skip that event.
+        ScaleAllFonts(this, 1f);
+        float dpi = DpiFactor();
+        if (dpi > 1f)
             Scale(new SizeF(dpi, dpi));
+        _uiScale = dpi;
 
-        var wa = Screen.FromControl(this).WorkingArea;
-        float fit = Math.Min((float)wa.Width / Width, (float)wa.Height / Height);
-        if (fit < 1f)
+        var screen = LastScreen() ?? Screen.FromControl(this);
+        var wa = screen.WorkingArea;
+        Location = wa.Location;   // takes that screen's DPI first (OnDpiChanged)
+        ScaleForScreen(screen);
+        Location = new Point(
+            wa.Left + Math.Max(0, (wa.Width - Width) / 2),
+            wa.Top + Math.Max(0, (wa.Height - Height) / 2));
+    }
+
+    private float DpiFactor()
+    {
+        float dpi = DeviceDpi / 96f;
+        return dpi > 1.01f ? dpi : 1f;
+    }
+
+    /// <summary>Rescales the current layout for a screen: grown on screens larger than 1080p, shrunk to fit the work area.
+    /// Scale does not resize fonts, so font scaling is handled separately.</summary>
+    private void ScaleForScreen(Screen screen)
+    {
+        _scaledScreen = screen.DeviceName;
+        float target = TargetScale(screen);
+        float rel = target / _uiScale;
+        _uiScale = target;
+        SyncDialogScale();
+        ApplyScale(rel, fonts: true);
+    }
+
+    /// <summary>Dialogs follow the extra screen scale; they are not shrunk where the window is fitted to a small screen.</summary>
+    private void SyncDialogScale() => DpiForm.ScreenScale = Math.Max(1f, _uiScale / DpiFactor());
+
+    /// <summary>Scales the layout by <paramref name="rel"/>, and the control fonts too unless WinForms already did.</summary>
+    private void ApplyScale(float rel, bool fonts)
+    {
+        // Each font change would otherwise lay out its parent again; lay out the whole tree once at the end.
+        SuspendLayoutTree(this);
+        if (Math.Abs(rel - 1f) > 0.005f)
         {
-            ScaleAllFonts(this, fit);
-            Scale(new SizeF(fit, fit));
+            if (fonts) ScaleAllFonts(this, rel);
+            Scale(new SizeF(rel, rel));
         }
-        _uiScale = (dpi > 1.01f ? dpi : 1f) * Math.Min(fit, 1f);
+        _memOcPage?.ResetGridColumns();
+        ResumeLayoutTree(this);
 
         // Pre-size hidden pages to their final bounds so the first and every later switch triggers no resize or layout.
         PerformLayout();
@@ -196,15 +239,183 @@ internal sealed partial class MainForm : Form
             _testingPanel.Bounds = pageRect;
             _loggingPanel.Bounds = pageRect;
         }
-
-        Location = new Point(
-            wa.Left + Math.Max(0, (wa.Width - Width) / 2),
-            wa.Top + Math.Max(0, (wa.Height - Height) / 2));
     }
 
-    /// <summary>Scales control fonts recursively because Scale only resizes the layout.</summary>
-    private static void ScaleAllFonts(Control root, float s)
+    /// <summary>Total layout scale for a screen: DPI, grown on screens larger than 1080p, shrunk to fit the work area.
+    /// The DPI is the window's, so it is called once the window is on that screen.</summary>
+    private float TargetScale(Screen screen)
     {
+        var wa = screen.WorkingArea;
+        float dpi = DpiFactor();
+        // Screens larger than 1920x1080 (work area 1032 px tall) get the share the window has there;
+        // 1080p and smaller keep the DPI scale.
+        float ratio = Math.Min(wa.Width / 1920f, wa.Height / 1032f);
+        float grow = ratio > 1.01f ? ratio / dpi : 1f;
+        float w = Width * dpi / _uiScale, h = Height * dpi / _uiScale;   // window size at the DPI scale alone
+        float extra = Math.Min(Math.Min(wa.Width / w, wa.Height / h), Math.Max(grow, 1f));
+        if (Math.Abs(extra - 1f) <= 0.01f)
+            extra = 1f;
+        return dpi * extra;
+    }
+
+    /// <summary>Bounds of the given size centered on <paramref name="center"/>, kept inside <paramref name="wa"/>.</summary>
+    private static Rectangle PlaceInside(Size size, Point center, Rectangle wa) => new(
+        Math.Clamp(center.X - size.Width / 2, wa.Left, Math.Max(wa.Left, wa.Right - size.Width)),
+        Math.Clamp(center.Y - size.Height / 2, wa.Top, Math.Max(wa.Top, wa.Bottom - size.Height)),
+        size.Width, size.Height);
+
+    private bool _switchingScreen;
+
+    /// <summary>Rescales the layout once the window has been moved to another screen, keeping its center inside the new
+    /// work area. An overlay zooms to the new bounds and cross-fades into the window while it is rescaled hidden.</summary>
+    private async void RescaleIfScreenChanged()
+    {
+        if (_switchingScreen || _inSizeMove || _scaledScreen == null || WindowState != FormWindowState.Normal) return;
+        var screen = Screen.FromControl(this);
+        if (screen.DeviceName == _scaledScreen) return;
+
+        _switchingScreen = true;
+        WindowZoom? zoom = null;
+        bool cloaked = false;
+        try
+        {
+            var center = new Point(Left + Width / 2, Top + Height / 2);
+            var wa = screen.WorkingArea;
+            float rel = TargetScale(screen) / _uiScale;
+            var target = PlaceInside(new Size((int)Math.Round(Width * rel), (int)Math.Round(Height * rel)), center, wa);
+
+            // The overlay animates on its own thread while this one rescales the cloaked window.
+            zoom = WindowZoom.Start(Handle, Bounds, target);
+            if (zoom != null)
+            {
+                cloaked = Cloak(true);
+                if (!cloaked)
+                {
+                    zoom.Finish();
+                    zoom = null;
+                }
+            }
+
+            // Paint once at the new size instead of showing every intermediate layout.
+            SendMessage(Handle, WM_SETREDRAW, IntPtr.Zero, IntPtr.Zero);
+            try
+            {
+                ScaleForScreen(screen);
+                Location = PlaceInside(Size, center, wa).Location;
+            }
+            finally
+            {
+                SendMessage(Handle, WM_SETREDRAW, (IntPtr)1, IntPtr.Zero);
+                RedrawWindow(Handle, IntPtr.Zero, IntPtr.Zero, 0x0001 | 0x0004 | 0x0080 | 0x0100 | 0x0400); // RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW | RDW_FRAME
+            }
+
+            if (zoom != null)
+            {
+                zoom.Arrive(Bounds);
+                await Task.WhenAny(zoom.Done, Task.Delay(1500));
+                if (IsDisposed) return;
+            }
+            if (cloaked)
+            {
+                Cloak(false);
+                cloaked = false;
+            }
+        }
+        finally
+        {
+            if (cloaked) Cloak(false);
+            zoom?.Finish();
+            _switchingScreen = false;
+        }
+    }
+
+    /// <summary>Hides or shows the window through DWM without changing its visibility or layout; false where unsupported.</summary>
+    private bool Cloak(bool on)
+    {
+        if (!IsHandleCreated) return false;
+        int value = on ? 1 : 0;
+        try { return DwmSetWindowAttribute(Handle, 13, ref value, sizeof(int)) == 0; }   // DWMWA_CLOAK
+        catch { return false; }
+    }
+
+    /// <summary>DPI that control fonts are created at (the primary screen's at sign-in); a control's font is scaled
+    /// from it to the control's DPI once its handle exists.</summary>
+    internal static readonly int SystemDpi = (int)GetDpiForSystem();
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern uint GetDpiForSystem();
+
+    /// <summary>The window moved to a screen at another DPI. WinForms has scaled the control fonts; scale the layout to
+    /// match, keeping the extra screen scale until the move ends.</summary>
+    protected override void OnDpiChanged(DpiChangedEventArgs e)
+    {
+        e.Cancel = true;   // WinForms would resize only the window
+        base.OnDpiChanged(e);
+        float f = (float)e.DeviceDpiNew / e.DeviceDpiOld;
+        _uiScale *= f;
+        SyncDialogScale();
+        SendMessage(Handle, WM_SETREDRAW, IntPtr.Zero, IntPtr.Zero);
+        try
+        {
+            ApplyScale(f, fonts: false);
+            Location = e.SuggestedRectangle.Location;
+        }
+        finally
+        {
+            SendMessage(Handle, WM_SETREDRAW, (IntPtr)1, IntPtr.Zero);
+            RedrawWindow(Handle, IntPtr.Zero, IntPtr.Zero, 0x0001 | 0x0004 | 0x0080 | 0x0100 | 0x0400); // RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW | RDW_FRAME
+        }
+    }
+
+    private const int WM_SETREDRAW = 0x000B;
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern IntPtr SendMessage(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam);
+
+    private static void SuspendLayoutTree(Control root)
+    {
+        root.SuspendLayout();
+        foreach (Control c in root.Controls) SuspendLayoutTree(c);
+    }
+
+    /// <summary>Resumes children before their parent so each container lays out once with its children's new sizes.</summary>
+    private static void ResumeLayoutTree(Control root)
+    {
+        foreach (Control c in root.Controls) ResumeLayoutTree(c);
+        root.ResumeLayout(true);
+    }
+
+    protected override void OnLocationChanged(EventArgs e)
+    {
+        base.OnLocationChanged(e);
+        // Drags are handled at WM_EXITSIZEMOVE; this catches Win+Shift+Arrow and monitor removal. Posted so a DPI
+        // change from the same move has been applied first.
+        if (!_inSizeMove && IsHandleCreated) BeginInvoke(RescaleIfScreenChanged);
+    }
+
+    /// <summary>The screen the window was on when last closed, if it is still connected.</summary>
+    private static Screen? LastScreen()
+    {
+        if (AppSettings.Current.WindowCenter is not [int x, int y]) return null;
+        var center = new Point(x, y);
+        return Screen.AllScreens.FirstOrDefault(s => s.Bounds.Contains(center));
+    }
+
+    private void SaveWindowCenter()
+    {
+        var b = WindowState == FormWindowState.Normal ? Bounds : RestoreBounds;
+        int[] center = { b.X + b.Width / 2, b.Y + b.Height / 2 };
+        if (AppSettings.Current.WindowCenter is { } old && old.SequenceEqual(center)) return;
+        AppSettings.Current.WindowCenter = center;
+        AppSettings.Current.Save();
+    }
+
+    /// <summary>Scales control fonts recursively because Scale only resizes the layout. Each control gets its handle
+    /// first: without one it is still at the system DPI, and a font inherited at the window's DPI, once set as its own,
+    /// would be scaled again when the handle is created.</summary>
+    internal static void ScaleAllFonts(Control root, float s)
+    {
+        _ = root.Handle;
         foreach (Control c in root.Controls) ScaleAllFonts(c, s);
         root.Font = new Font(root.Font.FontFamily, Math.Max(1f, root.Font.Size * s), root.Font.Style);
     }
@@ -236,6 +447,8 @@ internal sealed partial class MainForm : Form
             Padding = new Padding(0),
             Margin = new Padding(0),
         };
+        // Without a style the column auto-sizes to the widest content and can overflow the window.
+        workspace.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         workspace.RowStyles.Add(new RowStyle(SizeType.Absolute, MonitorH));
         workspace.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         _rootLayout = workspace;
@@ -558,7 +771,7 @@ internal sealed partial class MainForm : Form
         _multiSetBtn = BuildMenuButton(L.T("Set the tests, rounds and time per round of the sequential and combined tests"), ShowMultiTestDialog);
         int modeBtnWidth = (TestRowWidth - _multiSetBtn.Width - 2 * modeGap) / 2;
         _seqBtn = MakeModeButton(L.T("Sequential"), "SEQ", modeBtnWidth, SeqTip());
-        _comboBtn = MakeModeButton(L.T("Combined"), "COMBO", modeBtnWidth, ComboTip());
+        _comboBtn = MakeModeButton(L.T("Combined"), "COMBO", TestRowWidth - _multiSetBtn.Width - 2 * modeGap - modeBtnWidth, ComboTip());
         _seqBtn.Margin = new Padding(0, 0, modeGap, 0);
         _comboBtn.Margin = new Padding(0, 0, modeGap, 0);
         var modeRow = new FlowLayoutPanel { AutoSize = true, BackColor = Theme.Surface, WrapContents = false, Margin = new Padding(0) };
@@ -573,7 +786,7 @@ internal sealed partial class MainForm : Form
         _autoAdjBtn = MakeAdjustButton(L.T("Auto"), true, AutoAdjustTip());
         _manualAdjBtn = MakeAdjustButton(L.T("Manual"), false, L.T("Errors are only reported"));
         _autoAdjBtn.Width = adjBtnWidth;
-        _manualAdjBtn.Width = adjBtnWidth;
+        _manualAdjBtn.Width = TestRowWidth - _stepSetBtn.Width - 2 * adjGap - adjBtnWidth;
         _autoAdjBtn.Margin = new Padding(0, 0, adjGap, 0);
         _manualAdjBtn.Margin = new Padding(0, 0, adjGap, 0);
         _stepSetBtn.Margin = new Padding(0);
@@ -678,7 +891,9 @@ internal sealed partial class MainForm : Form
         var row = new FlowLayoutPanel { AutoSize = true, BackColor = Theme.Surface, WrapContents = false, Margin = new Padding(0, 0, 0, 2) };
         for (int i = 0; i < specs.Count; i++)
         {
-            var b = MakeScopeButton(specs[i].text, specs[i].tag, w, specs[i].tip);
+            // The last button takes the division remainder so every row ends at TestRowWidth.
+            int bw = i < specs.Count - 1 ? w : TestRowWidth - (w + gap) * (specs.Count - 1);
+            var b = MakeScopeButton(specs[i].text, specs[i].tag, bw, specs[i].tip);
             b.Margin = new Padding(0, 0, i < specs.Count - 1 ? gap : 0, 0);
             row.Controls.Add(b);
         }
@@ -779,7 +994,7 @@ internal sealed partial class MainForm : Form
         int slots = _coSlotCount > 0 ? _coSlotCount : RyzenSmu.SlotCount;
         if (slots <= 0) { ThemedDialog.Show(this, L.T("Cannot read the core topology, so a custom scope is unavailable."), L.T("Notice")); return false; }
 
-        using var dlg = new Form
+        using var dlg = new DpiForm
         {
             Text = L.T("Select Cores"),
             FormBorderStyle = FormBorderStyle.FixedDialog,
@@ -956,7 +1171,7 @@ internal sealed partial class MainForm : Form
         string copyright = asm.GetCustomAttributes(typeof(System.Reflection.AssemblyCopyrightAttribute), false)
             .Cast<System.Reflection.AssemblyCopyrightAttribute>().FirstOrDefault()?.Copyright ?? "";
 
-        var dialog = new Form
+        var dialog = new DpiForm
         {
             Text = L.T("About AMD Ryzen PBO Studio"),
             FormBorderStyle = FormBorderStyle.FixedDialog,
@@ -1183,19 +1398,20 @@ internal sealed partial class MainForm : Form
     // Online updates
 
     /// <summary>
-    /// Checks GitHub Releases and applies an update after user confirmation. Startup checks stay silent
-    /// on no update or network failure; manual checks report every outcome.
+    /// Checks GitHub Releases and starts downloading a new version in the background. A startup check stays silent until
+    /// the update is downloaded and ready to install, and on no update or failure; a manual check prompts at once and
+    /// reports every outcome.
     /// </summary>
     private async Task RunUpdateFlowAsync(bool manual)
     {
         if (_updateBusy) return;
         if (UpdateBlocked(manual)) return;
 
+        UpdateInfo? info;
         _updateBusy = true;
         _sideRail.UpdateTip = L.T("Checking for updates...");
         try
         {
-            UpdateInfo? info;
             IReadOnlyList<ReleaseNote>? currentNotes;
             try
             {
@@ -1213,7 +1429,6 @@ internal sealed partial class MainForm : Form
             {
                 _knownNewVersion = null;
                 Updater.ClearSkip();
-                RefreshUpdateTip();
                 if (manual)
                 {
                     using var latest = BuildUpToDateDialog(currentNotes);
@@ -1224,13 +1439,96 @@ internal sealed partial class MainForm : Form
 
             Log.Write(L.F("New version {0} available (current v{1})", info.Tag, Updater.CurrentVersion));
             _knownNewVersion = info.Version;
-            RefreshUpdateTip();
 
-            // Keep a skipped version visible on the update button without prompting at startup.
+            // Keep a skipped version visible on the update button without downloading or prompting at startup.
             if (!manual && Updater.IsSkipped(info.Version)) return;
+        }
+        finally
+        {
+            _updateBusy = false;
+            RefreshUpdateTip();
+        }
 
+        var prepare = PrepareUpdate(info);
+        if (!manual)
+        {
+            try { await prepare; }
+            catch { return; }   // logged by PrepareUpdateAsync; the update button still offers the version
+            // A manual check may have prompted for this version meanwhile, or a test started during the download.
+            if (IsDisposed || _updateBusy || _promptedVersion == info.Version || UpdateBlocked(notify: false)) return;
+        }
+        await PromptAndInstallAsync(info, prepare);
+    }
+
+    /// <summary>The background download and extraction of <paramref name="info"/>, started once per version; a failed
+    /// attempt is started again.</summary>
+    private Task<string> PrepareUpdate(UpdateInfo info)
+    {
+        if (_prepareTask is { IsFaulted: false, IsCanceled: false } && _prepareVersion == info.Version) return _prepareTask;
+        _prepareVersion = info.Version;
+        return _prepareTask = PrepareUpdateAsync(info);
+    }
+
+    /// <summary>Downloads and extracts the update, showing progress on the update button, and in the status bar while
+    /// the user waits for it. Returns the extracted root; throws <see cref="UpdateDownloadException"/> when every
+    /// source fails.</summary>
+    private async Task<string> PrepareUpdateAsync(UpdateInfo info)
+    {
+        string zipPath;
+        try
+        {
+            int lastPercent = -1;
+            string source = "";
+            var progress = new Progress<int>(p =>
+            {
+                if (IsDisposed || p == lastPercent) return;
+                lastPercent = p;
+                _sideRail.UpdateTip = L.F("Downloading {0}%", p);
+                if (_updateWaiting) SetStatus(L.F("Downloading update {0} ({1}) {2}%", info.Tag, source, p), Theme.Warn);
+            });
+            zipPath = await Updater.DownloadAsync(info, progress,
+                s => { source = s; lastPercent = -1; },
+                // Show connection and source-switch stages when no byte progress is available.
+                stage => Ui(() =>
+                {
+                    if (IsDisposed) return;
+                    _sideRail.UpdateTip = L.T("Downloading...");
+                    if (_updateWaiting) SetStatus(L.F("Update {0} · {1}", info.Tag, stage), Theme.Warn);
+                }));
+        }
+        catch (Exception e)
+        {
+            Log.Write(L.F("Update download failed: {0}", e.Message), "WARN");
+            throw new UpdateDownloadException(e);
+        }
+        finally
+        {
+            RefreshUpdateTip();
+        }
+
+        try
+        {
+            return await Task.Run(() => Updater.ExtractAndVerify(zipPath));
+        }
+        catch (Exception e)
+        {
+            Log.Write(L.F("Failed to extract or verify the update: {0}", e.Message), "WARN");
+            throw;
+        }
+    }
+
+    private sealed class UpdateDownloadException(Exception inner) : Exception(inner.Message, inner);
+
+    /// <summary>Prompts for <paramref name="info"/>, waits for its download when it is still running, then installs it
+    /// and restarts.</summary>
+    private async Task PromptAndInstallAsync(UpdateInfo info, Task<string> prepare)
+    {
+        _updateBusy = true;
+        _promptedVersion = info.Version;
+        try
+        {
             bool update;
-            using (var prompt = BuildUpdatePrompt(info))
+            using (var prompt = BuildUpdatePrompt(info, ready: prepare.IsCompletedSuccessfully))
                 update = prompt.ShowDialog(Form.ActiveForm ?? this) == DialogResult.Yes;
             if (!update)
             {
@@ -1239,7 +1537,51 @@ internal sealed partial class MainForm : Form
             }
             if (UpdateBlocked(notify: true)) return;
 
-            await DownloadAndApplyAsync(info);
+            string newRoot;
+            try
+            {
+                _updateWaiting = true;
+                if (!prepare.IsCompleted) SetStatus(L.F("Downloading update {0}...", info.Tag), Theme.Warn);
+                newRoot = await prepare;
+            }
+            catch (UpdateDownloadException)
+            {
+                SetStatus(L.T("Update download failed"), Theme.Danger);
+                using (var dlg = BuildDownloadFailedDialog(info.Tag))
+                    dlg.ShowDialog(Form.ActiveForm ?? this);
+                return;
+            }
+            catch (Exception e)
+            {
+                SetStatus(L.T("Update package verification failed"), Theme.Danger);
+                ThemedDialog.Show(Form.ActiveForm ?? this, L.F("The update package can't be used: {0}\n\nThe installed version is unchanged.", e.Message), L.T("Update"));
+                return;
+            }
+            finally
+            {
+                _updateWaiting = false;
+            }
+            if (IsDisposed) return;
+
+            // A test, measurement or memory write started during the download keeps the installed version.
+            if (UpdateBlocked(notify: true)) return;
+
+            try
+            {
+                SetStatus(L.F("Installing update {0}...", info.Tag), Theme.Warn);
+                await Task.Run(() => Updater.InstallAndRestart(newRoot));
+            }
+            catch (Exception e)
+            {
+                SetStatus(L.T("Update failed"), Theme.Danger);
+                Log.Write(L.F("Failed to install the update: {0}", e.Message), "WARN");
+                ThemedDialog.Show(Form.ActiveForm ?? this, L.F("Cannot install the update: {0}\n\nThe installed version is unchanged.", e.Message), L.T("Update"));
+                return;
+            }
+
+            Log.Write(L.F("Update {0} installed, restarting", info.Tag));
+            _skipExitConfirm = true;
+            Close();
         }
         finally
         {
@@ -1357,8 +1699,8 @@ internal sealed partial class MainForm : Form
     }
 
     /// <summary>Update prompt: version headline and download size, the release notes, then a restart note.
-    /// Returns DialogResult.Yes to update.</summary>
-    private static Form BuildUpdatePrompt(UpdateInfo info)
+    /// <paramref name="ready"/> means the update is already downloaded. Returns DialogResult.Yes to update.</summary>
+    private static Form BuildUpdatePrompt(UpdateInfo info, bool ready)
     {
         const int width = NotesDialogWidth;
         var dlg = NewDialog(L.T("New Version"));
@@ -1371,9 +1713,11 @@ internal sealed partial class MainForm : Form
         root.Controls.Add(new Panel { Size = new Size(width, 1), BackColor = Theme.Border, Margin = new Padding(0, 14, 0, 12) });
         root.Controls.Add(BuildNotesScroller(info.Notes));
 
-        root.Controls.Add(NotesPara(L.T("The program closes during the update and restarts when it's installed."), 8.5F, Theme.TextLo, width, margin: new Padding(0, 6, 0, 0)));
+        root.Controls.Add(NotesPara(ready ? L.T("The update is downloaded; the program restarts to finish installing.")
+                                          : L.T("The program closes during the update and restarts when it's installed."),
+            8.5F, Theme.TextLo, width, margin: new Padding(0, 6, 0, 0)));
 
-        var ok = Pill(L.T("Update now"), 104, primary: true);
+        var ok = Pill(ready ? L.T("Restart now") : L.T("Update now"), 104, primary: true);
         var later = Pill(L.T("Later"), 104);
         ok.DialogResult = DialogResult.Yes;
         later.DialogResult = DialogResult.No;
@@ -1397,82 +1741,6 @@ internal sealed partial class MainForm : Form
         if (IsDisposed) return;
         _sideRail.UpdateTip = _knownNewVersion != null ? L.F("New version v{0}", _knownNewVersion) : L.T("Check for updates");
         _sideRail.UpdateAvailable = _knownNewVersion != null;
-    }
-
-    /// <summary>Downloads and extracts an update before exiting for the replacement script.</summary>
-    private async Task DownloadAndApplyAsync(UpdateInfo info)
-    {
-        string zipPath;
-        try
-        {
-            int lastPercent = -1;
-            string source = "";
-            var progress = new Progress<int>(p =>
-            {
-                if (IsDisposed || p == lastPercent) return;
-                lastPercent = p;
-                _sideRail.UpdateTip = L.F("Downloading {0}%", p);
-                SetStatus(L.F("Downloading update {0} ({1}) {2}%", info.Tag, source, p), Theme.Warn);
-            });
-            SetStatus(L.F("Downloading update {0}...", info.Tag), Theme.Warn);
-            zipPath = await Updater.DownloadAsync(info, progress,
-                s => { source = s; lastPercent = -1; },
-                // Show connection and source-switch stages when no byte progress is available.
-                stage => Ui(() =>
-                {
-                    if (IsDisposed) return;
-                    _sideRail.UpdateTip = L.T("Downloading...");
-                    SetStatus(L.F("Update {0} · {1}", info.Tag, stage), Theme.Warn);
-                }));
-        }
-        catch (Exception e)
-        {
-            RefreshUpdateTip();
-            SetStatus(L.T("Update download failed"), Theme.Danger);
-            Log.Write(L.F("Update download failed: {0}", e.Message), "WARN");
-            using (var dlg = BuildDownloadFailedDialog(info.Tag))
-                dlg.ShowDialog(Form.ActiveForm ?? this);
-            return;
-        }
-
-        string newRoot;
-        try
-        {
-            _sideRail.UpdateTip = L.T("Extracting...");
-            SetStatus(L.T("Extracting the update..."), Theme.Warn);
-            newRoot = await Task.Run(() => Updater.ExtractAndVerify(zipPath));
-        }
-        catch (Exception e)
-        {
-            RefreshUpdateTip();
-            SetStatus(L.T("Update package verification failed"), Theme.Danger);
-            Log.Write(L.F("Failed to extract or verify the update: {0}", e.Message), "WARN");
-            ThemedDialog.Show(Form.ActiveForm ?? this, L.F("The update package can't be used: {0}\n\nThe installed version is unchanged.", e.Message), L.T("Update"));
-            return;
-        }
-
-        // A test, measurement or memory write started during the download keeps the installed version.
-        if (UpdateBlocked(notify: true))
-        {
-            RefreshUpdateTip();
-            return;
-        }
-
-        // Replacement must wait until this process exits.
-        try
-        {
-            Updater.LaunchReplacerAndExit(newRoot);
-        }
-        catch (Exception e)
-        {
-            RefreshUpdateTip();
-            ThemedDialog.Show(Form.ActiveForm ?? this, L.F("Cannot start the updater: {0}\n\nThe installed version is unchanged.", e.Message), L.T("Update"));
-            return;
-        }
-
-        Log.Write(L.T("Update ready, exiting to finish installing"));
-        _skipExitConfirm = true;
-        Close();
     }
 
     /// <summary>Shown when GitHub and every mirror fail: points users to the QQ group for the latest version.</summary>
@@ -1594,7 +1862,7 @@ internal sealed partial class MainForm : Form
         box.BorderStyle = BorderStyle.None;
         box.BackColor = Theme.WellBg;
         box.ForeColor = Color.FromArgb(0xD8, 0xDE, 0xE9);
-        box.Font = new Font(Theme.FontFamily, box == _logBoxPbo ? 9.25F : 9.75F);
+        box.Font = new Font("Consolas", box == _logBoxPbo ? 9.25F : 9.75F);
         box.Dock = DockStyle.Fill;
         box.HandleCreated += (_, _) => DarkTitleBar.ApplyScrollBars(box.Handle);
 
@@ -2069,7 +2337,6 @@ internal sealed partial class MainForm : Form
             bool testRunning = _testTask is { IsCompleted: false };
             string reason = testRunning ? Journal.ManualInTest : Journal.ManualTakeover;
             SetStatus(L.T("Writing CO..."), Theme.Warn);
-            Log.Write(L.T("Writing CO..."));
             long started = Environment.TickCount64;
             // Per-core write and readback can take seconds while the SMU is busy under load.
             bool ok = await Task.Run(() => Tuning.Apply(vals, "MANUAL", null, reason));
@@ -2204,6 +2471,7 @@ internal sealed partial class MainForm : Form
                               : writeScalar ? $" / Scalar {scalarText}" : L.T(" / Scalar unchanged");
             Log.Write(L.T("Applied PBO limits: ") + $"{fmaxPart}PPT {ppt} W / EDC {edc} A / TDC {tdc} A{scalarPart}" +
                       (ok ? "" : L.T(" (some writes failed, see above)")));
+            if (!okP && !okE && !okT) Log.Write(RyzenSmu.InterfaceLockedHint, "WARN");
             if (IsDisposed) return;
             SetStatus(ok ? L.T("PBO limits applied (FMax/PPT/EDC/TDC/Scalar)") : L.T("PBO limits partly failed"),
                       ok ? Theme.Success : Theme.Danger);
@@ -2355,6 +2623,7 @@ internal sealed partial class MainForm : Form
         {
             bool cs = InitCsEditor();
             await OnCoRefresh();
+            if (!IsDisposed && !await Task.Run(RyzenSmu.ProbeCoInterface)) Log.Write(RyzenSmu.InterfaceLockedHint, "WARN");
             if (cs && !IsDisposed) await OnCsRefresh();
             if (!IsDisposed) await InitPboBoxesAsync();
         }
@@ -2537,22 +2806,106 @@ internal sealed partial class MainForm : Form
         }
     }
 
-    /// <summary>Updates the rounded window region after resizing.</summary>
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool RedrawWindow(IntPtr hwnd, IntPtr rect, IntPtr region, uint flags);
+
+    [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
+
+    private Size _regionSize;
+    private bool _wasMinimized;
+    private bool _dwmCorners;   // Windows 11 DWM draws antialiased rounded corners and the border.
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        DarkTitleBar.Apply(Handle);
+        _dwmCorners = TryDwmRoundCorners(Handle);
+        if (_dwmCorners && Region is { } region)
+        {
+            Region = null;
+            region.Dispose();
+        }
+    }
+
+    /// <summary>Requests DWM rounded corners with the theme border color; false where unsupported (Windows 10).</summary>
+    private static bool TryDwmRoundCorners(IntPtr hwnd)
+    {
+        try
+        {
+            int round = 2;   // DWMWCP_ROUND
+            if (DwmSetWindowAttribute(hwnd, 33, ref round, sizeof(int)) != 0)   // DWMWA_WINDOW_CORNER_PREFERENCE
+                return false;
+            int border = ColorTranslator.ToWin32(Theme.Border);
+            DwmSetWindowAttribute(hwnd, 34, ref border, sizeof(int));   // DWMWA_BORDER_COLOR
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    protected override void WndProc(ref Message m)
+    {
+        const int WM_NCPAINT = 0x0085, WM_NCACTIVATE = 0x0086, WM_ENTERSIZEMOVE = 0x0231, WM_EXITSIZEMOVE = 0x0232;
+        if (m.Msg == Program.ShowInstanceMessage)
+        {
+            if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+            Activate();
+            return;
+        }
+        if (m.Msg == WM_ENTERSIZEMOVE)
+            _inSizeMove = true;
+        else if (m.Msg == WM_EXITSIZEMOVE)
+        {
+            _inSizeMove = false;
+            base.WndProc(ref m);
+            RescaleIfScreenChanged();
+            return;
+        }
+        if (m.Msg == WM_NCPAINT)
+        {
+            m.Result = IntPtr.Zero;
+            return;
+        }
+        if (m.Msg == WM_NCACTIVATE && WindowState != FormWindowState.Minimized)
+        {
+            // Suppress DefWindowProc from drawing classic title-bar/frame chrome when WS_SYSMENU is set on a borderless form.
+            m.Result = (IntPtr)1;
+            return;
+        }
+        base.WndProc(ref m);
+    }
+
+    /// <summary>Updates the rounded window region after resizing and flushes child paints on restore.</summary>
     protected override void OnSizeChanged(EventArgs e)
     {
         base.OnSizeChanged(e);
-        if (Width <= 0 || Height <= 0) return;
-        using var path = Theme.RoundRect(new Rectangle(0, 0, Width, Height), 10);
-        var previous = Region;
-        Region = new Region(path);
-        previous?.Dispose();
+        if (WindowState == FormWindowState.Minimized)
+        {
+            _wasMinimized = true;
+            return;
+        }
+        bool restored = _wasMinimized;
+        _wasMinimized = false;
+        if (!_dwmCorners && Width > 0 && Height > 0 && Size != _regionSize)
+        {
+            _regionSize = Size;
+            using var path = Theme.RoundRect(new Rectangle(0, 0, Width, Height), 10);
+            var previous = Region;
+            Region = new Region(path);
+            previous?.Dispose();
+        }
+        if (restored && IsHandleCreated)
+            RedrawWindow(Handle, IntPtr.Zero, IntPtr.Zero, 0x0080 | 0x0100); // RDW_ALLCHILDREN | RDW_UPDATENOW
     }
 
-    /// <summary>Draws a one-pixel rounded window border.</summary>
+    /// <summary>Draws a one-pixel rounded window border where DWM does not.</summary>
     protected override void OnPaint(PaintEventArgs e)
     {
         base.OnPaint(e);
-        if (ClientSize.Width <= 1 || ClientSize.Height <= 1) return;
+        if (_dwmCorners || ClientSize.Width <= 1 || ClientSize.Height <= 1) return;
         using var pen = new Pen(Theme.Border);
         e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
         using var path = Theme.RoundRect(new Rectangle(0, 0, ClientSize.Width - 1, ClientSize.Height - 1), 10);
@@ -2566,15 +2919,17 @@ internal sealed partial class MainForm : Form
         bool any = false;
         while (_logQueue.TryDequeue(out var line))
         {
-            // Mirror log lines into both page-specific textboxes.
+            // Mirror log lines into every page-specific textbox.
             _logBox.AppendText(line + "\r\n");
             _logBoxPbo.AppendText(line + "\r\n");
+            _resultsPanel.LogBox.AppendText(line + "\r\n");
             any = true;
         }
         if (any)
         {
             _logBox.SelectionStart = _logBox.TextLength;
             _logBoxPbo.SelectionStart = _logBoxPbo.TextLength;
+            _resultsPanel.LogBox.SelectionStart = _resultsPanel.LogBox.TextLength;
         }
     }
 
@@ -3049,6 +3404,20 @@ internal sealed partial class MainForm : Form
         // An incomplete run must not produce final results unless the user stopped it.
         if (!allPassed && !_stopRequested)
         {
+            if (YCruncher.LaunchFailed)
+                Ui(() =>
+                {
+                    using var dlg = new CardDialog(L.T("y-cruncher failed to start"));
+                    dlg.AddCard(CardDialog.Tone.Risk, L.T("y-cruncher cannot start properly"),
+                        pill: L.F("Crashed {0} times in a row", YCruncher.MaxSilentExits),
+                        body: L.T("Check that the Visual C++ runtime is fully installed! The test stopped and CO was not changed."));
+                    dlg.AddCard(CardDialog.Tone.Warn, L.T("Steps to fix"), steps: new[]
+                    {
+                        L.T("Install or repair the Visual C++ runtime (x64)"),
+                        L.T("Start the test again"),
+                    });
+                    dlg.ShowDialog(this);
+                });
             Log.WriteCo(L.T("Test not completed, no final result. Current CO:"), offsets, level: "WARN");
             Workspace.ClearState();
             Workspace.ClearInProgress(); // Clear the marker to avoid a false backoff next run.
@@ -3072,10 +3441,9 @@ internal sealed partial class MainForm : Form
             if (!csReadable) cs = _csState.HasMargins ? _csState.ToGrid() : null;
             if (cs != null)
             {
-                Log.Write($"{"Curve Shaper",-12}{"LOW",5}{"MED",5}{"HIGH",5}");
                 string[] tiers = { "MIN", "LOW", "MED", "HIGH", "MAX" };
-                for (int t = 0; t < 5; t++)
-                    Log.Write($"{tiers[t],-12}{cs[t, 0],5}{cs[t, 1],5}{cs[t, 2],5}");
+                Log.Write($"{"Curve Shaper",-12}{"LOW",5}{"MED",5}{"HIGH",5}" + string.Concat(
+                    Enumerable.Range(0, 5).Select(t => $"\n{tiers[t],-12}{cs[t, 0],5}{cs[t, 1],5}{cs[t, 2],5}")));
             }
         }
 
@@ -3206,7 +3574,7 @@ internal sealed partial class MainForm : Form
         var cts = new CancellationTokenSource();
         _measureCts = cts;
         var win = _resultsPanel;
-        win.Begin(title);
+        win.Begin();
 
         SetControlsEnabled(false);
         _stopBtn.Enabled = true;
@@ -3344,6 +3712,7 @@ internal sealed partial class MainForm : Form
         while (_logQueue.TryDequeue(out _)) { }
         _logBox.Clear();
         _logBoxPbo.Clear();
+        _resultsPanel.LogBox.Clear();
     }
 
     /// <summary>Dispatches an action to the UI thread when the window is available.</summary>
@@ -3411,6 +3780,7 @@ internal sealed partial class MainForm : Form
             Workspace.ClearInProgress();
         OnClosingForAutostart(userClosing);
         YCruncher.Kill();
+        SaveWindowCenter();
         base.OnFormClosing(e);
     }
 }

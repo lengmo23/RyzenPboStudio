@@ -56,7 +56,7 @@ internal sealed partial class MainForm
 
     private bool ConfirmBootApplyRisk(IWin32Window owner)
     {
-        using var dialog = new Form
+        using var dialog = new DpiForm
         {
             Text = L.T("Apply PBO at startup"),
             FormBorderStyle = FormBorderStyle.FixedDialog,

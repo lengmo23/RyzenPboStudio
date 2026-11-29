@@ -751,9 +751,9 @@ internal sealed class SideRail : Panel
                 var r = BtnRect(i);
                 bool hot = _hoverBtn == i;
                 Color fill = hot ? Theme.SurfaceHover : Theme.SurfaceAlt;
-                using (var path = Theme.RoundRect(new Rectangle(r.X, r.Y, r.Width - 1, r.Height - 1), 7))
+                using (var path = Theme.RoundRect(new Rectangle(r.X, r.Y, r.Width - 1, r.Height - 1), Theme.Px(7, Theme.ScaleOf(this))))
                 using (var bg = new SolidBrush(fill))
-                using (var pen = new Pen(hot ? Theme.Border : Theme.BorderSubtle))
+                using (var pen = new Pen(hot ? Theme.Border : Theme.BorderSubtle, Theme.Stroke(Theme.ScaleOf(this))))
                 {
                     g.FillPath(bg, path);
                     g.DrawPath(pen, path);

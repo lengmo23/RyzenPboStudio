@@ -298,7 +298,7 @@ internal static class AutoStart
 /// Asks whether to continue an interrupted test. With a countdown (logon autostart) it continues on its own when the
 /// countdown ends; without one it waits for the user. Continue returns OK; Not now or closing returns Cancel.
 /// </summary>
-internal sealed class ResumePromptDialog : Form
+internal sealed class ResumePromptDialog : DpiForm
 {
     private readonly System.Windows.Forms.Timer _timer = new() { Interval = 1000 };
     private readonly PillButton _continueBtn;

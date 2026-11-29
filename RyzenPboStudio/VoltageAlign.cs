@@ -1,3 +1,4 @@
+using System.Drawing.Drawing2D;
 using System.Text;
 using ZenStates.Core;
 
@@ -70,41 +71,29 @@ internal static class VoltageAlign
         double bclk = SingleCoreBoost.ResolveBclk(monitor);
         bool raised = IsBclkRaised(bclk);
         int cores = Enumerable.Range(0, RyzenSmu.SlotCount).Count(s => !RyzenSmu.IsSlotDisabled(s));
-        int ccdCount = Math.Max(1, (int)RyzenSmu.SharedCpu.info.topology.ccds);
+        int ccdCount = CoreTopology.CcdCount; // OS L3 groups, so a BIOS-disabled CCD is not counted
         int minutes = (int)Math.Ceiling((cores * (2 + MaxIterations + MaxFreqAlignRounds) + ccdCount * 3 * (1 + MaxCoarseRounds + 3))
                                              * SingleCoreBoost.SecondsPerCore / 60.0);
 
-        var text = new StringBuilder();
-        text.Append(L.T("[Read before starting]\n"));
-        text.Append(L.T("· Save your documents and work and close programs you don't need. The PC may freeze during the test and unsaved data will be lost;\n"));
-        text.Append(L.T("· Close browsers, games, downloaders and other background programs, and pause Windows Update, antivirus scans and other background tasks;\n"));
-        text.Append(L.T("· Do not use the PC during the test. Any extra load disturbs the single-core measurement and skews the results.\n\n"));
+        // 1px accent strips and rounded badges match the V4.0.0 Studio card layout while keeping existing i18n keys.
+        Color bodyText = Color.FromArgb(0xCF, 0xD7, 0xE3);
+        Color stepText = Color.FromArgb(0xDC, 0xE3, 0xEE);
+        Color warnFill = Color.FromArgb(0x1A, 0x1A, 0x18), warnStroke = Color.FromArgb(0x52, 0x45, 0x1A);
+        Color warnTitle = Color.FromArgb(0xFA, 0xCC, 0x15), warnText = Color.FromArgb(0xEE, 0xD4, 0x8A);
+        Color riskFill = Color.FromArgb(0x1B, 0x17, 0x1D), riskStroke = Color.FromArgb(0x4E, 0x22, 0x25);
+        Color riskTitle = Color.FromArgb(0xF8, 0x71, 0x71), riskText = Color.FromArgb(0xD7, 0xDC, 0xE6);
+        Color bclkFill = Color.FromArgb(0x1B, 0x1C, 0x1B), bclkStroke = Color.FromArgb(0x5E, 0x4E, 0x1A);
 
-        text.Append(L.T("Voltage Alignment runs these steps automatically:\n"));
-        text.Append(raised ? L.T("1. Set every core's CO to the start CO below, CS unchanged;\n")
-                           : L.T("1. Set every core's CO to 0, CS unchanged;\n"));
-        text.Append(L.T("2. Run Single Core Boost to record each core's frequency and voltage, and pick a reference core per CCD;\n"));
-        text.Append(L.F("3. Voltage alignment: lower CO step by step on cores above the reference core until they converge to it (up to {0} rounds);\n", MaxIterations));
-        text.Append(L.T("4. Frequency alignment: lower CO per CCD to find the single-core frequency plateau, re-measure all cores, then fine-tune cores that run low.\n"));
-        text.Append(L.F("Takes up to about {0} min.", minutes));
+        using var bodyFont = new Font(Theme.FontFamily, 9.5F);
+        using var titleFont = new Font(Theme.FontFamily, 9.5F, FontStyle.Bold);
+        using var pillFont = new Font(Theme.FontFamily, 8.5F, FontStyle.Bold);
+        using var stepNumFont = new Font(Theme.FontFamily, 8.25F, FontStyle.Bold);
+        using var bclkFont = new Font(Theme.FontFamily, 9F);
+        using var spinFont = new Font(Theme.FontFamily, 10F, FontStyle.Bold);
+        using var btnPrimaryFont = new Font(Theme.FontFamily, 9.5F, FontStyle.Bold);
+        using var btnSecondaryFont = new Font(Theme.FontFamily, 9.5F);
 
-        // What the result means, set apart in the warning colour between the procedure and the risk statement.
-        var note = new StringBuilder();
-        note.Append(L.T("[About the result]\n"));
-        note.Append(L.T("· Voltage Alignment evens out the cores' single-core voltages; it does not find each core's CO limit;\n"));
-        note.Append(L.T("· The result reflects voltages under the single-core test load; all-core load and daily use need different voltages;\n"));
-        note.Append(L.T("· Starting from the result, raise or lower the CO of all cores based on stress tests and real use."));
-
-        var risk = new StringBuilder();
-        risk.Append(L.T("[Risk notice]\n"));
-        risk.Append(L.T("· Voltage Alignment writes CO to the CPU; too low a voltage can make the system unstable or freeze. The CO written here is lost after a restart;\n"));
-        risk.Append(L.T("· The result is based on single-core measurements only and is not verified for stability; stress test it before saving;\n"));
-        risk.Append(L.T("· The result is filled into the CO editor and is not saved automatically;\n"));
-        risk.Append(L.T("· Undervolting and overclocking carry hardware risk; you are responsible for any data loss or hardware damage."));
-        if (Workspace.WasInterrupted())
-            risk.Append(L.F("\n\nNote: an interrupted stress test was found. When a test starts later, it continues from this result with every core backed off by {0} steps.", Config.StepOnError));
-
-        using var dlg = new Form
+        using var dlg = new DpiForm
         {
             Text = L.T("Voltage Alignment"),
             FormBorderStyle = FormBorderStyle.FixedDialog,
@@ -112,79 +101,413 @@ internal static class VoltageAlign
             MinimizeBox = false,
             ShowInTaskbar = false,
             StartPosition = FormStartPosition.CenterParent,
-            BackColor = Theme.Surface,
+            BackColor = Theme.Bg,
             ForeColor = Theme.TextHi,
-            Font = new Font(Theme.FontFamily, 9.5F),
+            Font = bodyFont,
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            Padding = new Padding(18),
         };
         dlg.HandleCreated += (_, _) => DarkTitleBar.Apply(dlg.Handle);
-        var body = new FlowLayoutPanel
-        {
-            FlowDirection = FlowDirection.TopDown,
-            WrapContents = false,
-            AutoSize = true,
-            BackColor = Theme.Surface,
-        };
-        body.Controls.Add(new Label { Text = text.ToString(), AutoSize = true, MaximumSize = new Size(560, 0), Margin = new Padding(0, 0, 0, 12) });
-        body.Controls.Add(new Label { Text = note.ToString(), AutoSize = true, MaximumSize = new Size(560, 0), ForeColor = Theme.Warn, Margin = new Padding(0, 0, 0, 12) });
-        body.Controls.Add(new Label { Text = risk.ToString(), AutoSize = true, MaximumSize = new Size(560, 0), Margin = new Padding(0, 0, 0, 12) });
 
+        const int CardWidth = 740;
+        var root = new TableLayoutPanel
+        {
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            ColumnCount = 1,
+            BackColor = Theme.Bg,
+            Padding = new Padding(20, 16, 20, 18),
+        };
+        root.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, CardWidth));
+        // Add root before populating so child controls inherit dlg.Font prior to preferred-size measurement.
+        dlg.Controls.Add(root);
+
+        static string CleanTitle(string s) => s.Trim().Trim('[', ']', '【', '】', ':', '：');
+        static string StripStepPrefix(string s, int n)
+        {
+            string t = s.Trim();
+            string prefix = $"{n}. ";
+            return t.StartsWith(prefix, StringComparison.Ordinal) ? t[prefix.Length..] : t;
+        }
+
+        Card AddCard(Color fill, Color stroke, Color accentBar, Action<TableLayoutPanel, int> populate)
+        {
+            const int padX = 16, padY = 12;
+            int leftInset = accentBar != Color.Empty ? padX + 4 : padX;
+            int innerW = CardWidth - leftInset - padX;
+
+            var card = new Card
+            {
+                Fill = fill,
+                Stroke = stroke,
+                Radius = 10,
+                BackColor = Theme.Bg,
+                Margin = new Padding(0, 0, 0, 10),
+            };
+            var inner = new TableLayoutPanel
+            {
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                ColumnCount = 1,
+                BackColor = fill,
+                Location = new Point(leftInset, padY),
+                Margin = Padding.Empty,
+                Padding = Padding.Empty,
+            };
+            inner.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, innerW));
+            card.Controls.Add(inner);
+            root.Controls.Add(card);
+
+            populate(inner, innerW);
+
+            int h = inner.GetPreferredSize(new Size(innerW, 0)).Height + padY * 2;
+            card.Size = new Size(CardWidth, h);
+            if (accentBar != Color.Empty)
+            {
+                // Theme.Card skips base.OnPaint, so render the left accent strip as a child Panel inset from rounded corners.
+                var strip = new Panel
+                {
+                    Location = new Point(1, 10),
+                    Size = new Size(3, Math.Max(4, h - 20)),
+                    BackColor = accentBar,
+                };
+                card.Controls.Add(strip);
+                strip.BringToFront();
+            }
+            return card;
+        }
+
+        // Card 1: Read before starting
+        AddCard(Theme.Surface, Theme.Border, Color.Empty, (inner, innerW) =>
+        {
+            inner.Controls.Add(new Label
+            {
+                Text = CleanTitle(L.T("[Read before starting]\n")),
+                AutoSize = true,
+                ForeColor = Theme.TextHi,
+                BackColor = Theme.Surface,
+                Font = titleFont,
+                Margin = new Padding(0, 0, 0, 5),
+            });
+            string beforeBody = string.Join("\n",
+                L.T("· Save your documents and work and close programs you don't need. The PC may freeze during the test and unsaved data will be lost;\n").Trim(),
+                L.T("· Close browsers, games, downloaders and other background programs, and pause Windows Update, antivirus scans and other background tasks;\n").Trim(),
+                L.T("· Do not use the PC during the test. Any extra load disturbs the single-core measurement and skews the results.\n\n").Trim());
+            inner.Controls.Add(new Label
+            {
+                Text = beforeBody,
+                AutoSize = true,
+                MaximumSize = new Size(innerW, 0),
+                ForeColor = bodyText,
+                BackColor = Theme.Surface,
+                Margin = Padding.Empty,
+            });
+        });
+
+        // Card 2: Automatic steps + estimated duration pill
+        AddCard(Theme.Surface, Theme.Border, Color.Empty, (inner, innerW) =>
+        {
+            string pillText = L.F("Takes up to about {0} min.", minutes).TrimEnd('.', '。');
+            var pillSz = TextRenderer.MeasureText(pillText, pillFont, Size.Empty, TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
+            var pill = new Panel
+            {
+                Size = new Size(pillSz.Width + 18, pillSz.Height + 6),
+                BackColor = Theme.Surface,
+                Font = pillFont,   // painted with its own Font, which follows the DPI
+                Anchor = AnchorStyles.Right,
+                Margin = Padding.Empty,
+            };
+            pill.Paint += (_, e) =>
+            {
+                e.Graphics.Clear(Theme.Surface);
+                e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+                var r = new Rectangle(0, 0, pill.Width - 1, pill.Height - 1);
+                using var path = Theme.RoundRect(r, r.Height / 2);
+                using var bg = new SolidBrush(Theme.TelemetrySoft);
+                using var pen = new Pen(Color.FromArgb(90, Theme.Telemetry));
+                e.Graphics.FillPath(bg, path);
+                e.Graphics.DrawPath(pen, path);
+                TextRenderer.DrawText(e.Graphics, pillText, pill.Font, new Rectangle(0, 0, pill.Width, pill.Height),
+                    Theme.Telemetry, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
+            };
+
+            var hdr = new TableLayoutPanel
+            {
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                Width = innerW,
+                ColumnCount = 2,
+                BackColor = Theme.Surface,
+                Margin = new Padding(0, 0, 0, 7),
+                Padding = Padding.Empty,
+            };
+            hdr.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            hdr.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            hdr.Controls.Add(new Label
+            {
+                Text = CleanTitle(L.T("Voltage Alignment runs these steps automatically:\n")),
+                AutoSize = true,
+                MaximumSize = new Size(Math.Max(120, innerW - pill.Width - 12), 0),
+                ForeColor = Theme.TextHi,
+                BackColor = Theme.Surface,
+                Font = titleFont,
+                Anchor = AnchorStyles.Left,
+                Margin = Padding.Empty,
+            }, 0, 0);
+            hdr.Controls.Add(pill, 1, 0);
+            inner.Controls.Add(hdr);
+
+            string[] steps =
+            {
+                raised ? L.T("1. Set every core's CO to the start CO below, CS unchanged;\n")
+                       : L.T("1. Set every core's CO to 0, CS unchanged;\n"),
+                L.T("2. Run Single Core Boost to record each core's frequency and voltage, and pick a reference core per CCD;\n"),
+                L.F("3. Voltage alignment: lower CO step by step on cores above the reference core until they converge to it (up to {0} rounds);\n", MaxIterations),
+                L.T("4. Frequency alignment: lower CO per CCD to find the single-core frequency plateau, re-measure all cores, then fine-tune cores that run low.\n"),
+            };
+            var stepsGrid = new TableLayoutPanel
+            {
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                Width = innerW,
+                ColumnCount = 2,
+                BackColor = Theme.Surface,
+                Margin = Padding.Empty,
+                Padding = Padding.Empty,
+            };
+            stepsGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 26));
+            stepsGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, innerW - 26));
+            for (int i = 0; i < steps.Length; i++)
+            {
+                int stepNum = i + 1;
+                string badgeText = stepNum.ToString();
+                var badge = new Panel
+                {
+                    Size = new Size(18, 18),
+                    BackColor = Theme.Surface,
+                    Font = stepNumFont,
+                    Margin = new Padding(0, 2, 8, i == steps.Length - 1 ? 0 : 4),
+                };
+                badge.Paint += (_, e) =>
+                {
+                    e.Graphics.Clear(Theme.Surface);
+                    e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+                    using var path = Theme.RoundRect(new Rectangle(0, 0, badge.Width - 1, badge.Height - 1), badge.Height * 5 / 18);
+                    using var bg = new SolidBrush(Theme.SurfaceAlt);
+                    using var pen = new Pen(Theme.SpinBorder);
+                    e.Graphics.FillPath(bg, path);
+                    e.Graphics.DrawPath(pen, path);
+                    TextRenderer.DrawText(e.Graphics, badgeText, badge.Font, badge.ClientRectangle,
+                        Theme.Telemetry, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
+                };
+                stepsGrid.Controls.Add(badge, 0, i);
+                stepsGrid.Controls.Add(new Label
+                {
+                    Text = StripStepPrefix(steps[i], stepNum),
+                    AutoSize = true,
+                    MaximumSize = new Size(innerW - 26, 0),
+                    ForeColor = stepText,
+                    BackColor = Theme.Surface,
+                    Margin = new Padding(0, 1, 0, i == steps.Length - 1 ? 0 : 4),
+                }, 1, i);
+            }
+            inner.Controls.Add(stepsGrid);
+        });
+
+        // Card 3: About the result
+        AddCard(warnFill, warnStroke, Theme.Warn, (inner, innerW) =>
+        {
+            inner.Controls.Add(new Label
+            {
+                Text = CleanTitle(L.T("[About the result]\n")),
+                AutoSize = true,
+                ForeColor = warnTitle,
+                BackColor = warnFill,
+                Font = titleFont,
+                Margin = new Padding(0, 0, 0, 5),
+            });
+            string noteBody = string.Join("\n",
+                L.T("· Voltage Alignment evens out the cores' single-core voltages; it does not find each core's CO limit;\n").Trim(),
+                L.T("· The result reflects voltages under the single-core test load; all-core load and daily use need different voltages;\n").Trim(),
+                L.T("· Starting from the result, raise or lower the CO of all cores based on stress tests and real use.").Trim());
+            inner.Controls.Add(new Label
+            {
+                Text = noteBody,
+                AutoSize = true,
+                MaximumSize = new Size(innerW, 0),
+                ForeColor = warnText,
+                BackColor = warnFill,
+                Margin = Padding.Empty,
+            });
+        });
+
+        // Card 4: Risk notice (+ optional interrupted-test note)
+        AddCard(riskFill, riskStroke, Theme.Accent, (inner, innerW) =>
+        {
+            inner.Controls.Add(new Label
+            {
+                Text = CleanTitle(L.T("[Risk notice]\n")),
+                AutoSize = true,
+                ForeColor = riskTitle,
+                BackColor = riskFill,
+                Font = titleFont,
+                Margin = new Padding(0, 0, 0, 5),
+            });
+            string riskBody = string.Join("\n",
+                L.T("· Voltage Alignment writes CO to the CPU; too low a voltage can make the system unstable or freeze. The CO written here is lost after a restart;\n").Trim(),
+                L.T("· The result is based on single-core measurements only and is not verified for stability; stress test it before saving;\n").Trim(),
+                L.T("· The result is filled into the CO editor and is not saved automatically;\n").Trim(),
+                L.T("· Undervolting and overclocking carry hardware risk; you are responsible for any data loss or hardware damage.").Trim());
+            inner.Controls.Add(new Label
+            {
+                Text = riskBody,
+                AutoSize = true,
+                MaximumSize = new Size(innerW, 0),
+                ForeColor = riskText,
+                BackColor = riskFill,
+                Margin = Padding.Empty,
+            });
+            if (Workspace.WasInterrupted())
+            {
+                inner.Controls.Add(new Label
+                {
+                    Text = L.F("\n\nNote: an interrupted stress test was found. When a test starts later, it continues from this result with every core backed off by {0} steps.", Config.StepOnError).Trim(),
+                    AutoSize = true,
+                    MaximumSize = new Size(innerW, 0),
+                    ForeColor = Theme.Warn,
+                    BackColor = riskFill,
+                    Margin = new Padding(0, 8, 0, 0),
+                });
+            }
+        });
+
+        // Card 5 (raised BCLK only): horizontal bar with warning on left and Start CO spinbox on right
         NumericUpDown? startBox = null;
         if (raised)
         {
             // Default to the highest positive CO now in effect, usually what the BIOS needs for this BCLK
             int current = Math.Max(0, RyzenSmu.ReadOffsets(RyzenSmu.SlotCount).DefaultIfEmpty(0).Max());
-            body.Controls.Add(new Label
+            AddCard(bclkFill, bclkStroke, Color.Empty, (inner, innerW) =>
             {
-                Text = L.F("Core BCLK is {0:F2} MHz. With a raised BCLK some cores may need a positive CO to be stable, so enter a start CO: " +
-                           "alignment starts with every core at this value and never ends above it; with a start above 0 each step lowers CO by at most " +
-                           "{1}. The default is the highest positive CO now in effect.", bclk, MaxStepPerIterationPositive),
-                AutoSize = true,
-                MaximumSize = new Size(560, 0),
-                ForeColor = Theme.Warn,
-                Margin = new Padding(0, 0, 0, 6),
+                var ctrlFlow = new FlowLayoutPanel
+                {
+                    FlowDirection = FlowDirection.LeftToRight,
+                    WrapContents = false,
+                    AutoSize = true,
+                    BackColor = Theme.Surface,
+                    Location = new Point(10, 6),
+                    Margin = Padding.Empty,
+                    Padding = Padding.Empty,
+                };
+                ctrlFlow.Controls.Add(new Label
+                {
+                    Text = L.T("Start CO"),
+                    AutoSize = true,
+                    ForeColor = Theme.TextHi,
+                    BackColor = Theme.Surface,
+                    Font = titleFont,
+                    Margin = new Padding(0, 5, 8, 0),
+                });
+                startBox = new NumericUpDown
+                {
+                    Minimum = 0,
+                    Maximum = MaxStartCo,
+                    Value = Math.Min(current, MaxStartCo),
+                    Width = 66,
+                    BackColor = Theme.SurfaceAlt,
+                    ForeColor = Theme.TextHi,
+                    BorderStyle = BorderStyle.FixedSingle,
+                    TextAlign = HorizontalAlignment.Center,
+                    Font = spinFont,
+                    Margin = Padding.Empty,
+                };
+                DarkSpin.Apply(startBox);
+                ctrlFlow.Controls.Add(startBox);
+
+                var ctrlCard = new Card
+                {
+                    Fill = Theme.Surface,
+                    Stroke = Theme.Border,
+                    Radius = 8,
+                    BackColor = bclkFill,
+                    Anchor = AnchorStyles.Right,
+                    Margin = new Padding(16, 0, 0, 0),
+                };
+                ctrlCard.Controls.Add(ctrlFlow);
+                Size ctrlPref = ctrlFlow.PreferredSize;
+                ctrlCard.Size = new Size(ctrlPref.Width + 20, ctrlPref.Height + 12);
+
+                int rightColW = ctrlCard.Width + 16;
+                int leftColW = Math.Max(200, innerW - rightColW);
+                var bclkRow = new TableLayoutPanel
+                {
+                    AutoSize = true,
+                    AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                    Width = innerW,
+                    ColumnCount = 2,
+                    BackColor = bclkFill,
+                    Margin = Padding.Empty,
+                    Padding = Padding.Empty,
+                };
+                bclkRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, leftColW));
+                bclkRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, rightColW));
+                bclkRow.Controls.Add(new Label
+                {
+                    Text = L.F("Core BCLK is {0:F2} MHz. With a raised BCLK some cores may need a positive CO to be stable, so enter a start CO: " +
+                               "alignment starts with every core at this value and never ends above it; with a start above 0 each step lowers CO by at most " +
+                               "{1}. The default is the highest positive CO now in effect.", bclk, MaxStepPerIterationPositive),
+                    AutoSize = true,
+                    MaximumSize = new Size(leftColW, 0),
+                    ForeColor = warnText,
+                    BackColor = bclkFill,
+                    Font = bclkFont,
+                    Anchor = AnchorStyles.Left,
+                    Margin = Padding.Empty,
+                }, 0, 0);
+                bclkRow.Controls.Add(ctrlCard, 1, 0);
+                inner.Controls.Add(bclkRow);
             });
-            var row = new FlowLayoutPanel { FlowDirection = FlowDirection.LeftToRight, AutoSize = true, BackColor = Theme.Surface, Margin = new Padding(0, 0, 0, 12) };
-            row.Controls.Add(new Label { Text = L.T("Start CO"), AutoSize = true, Margin = new Padding(0, 5, 8, 0) });
-            startBox = new NumericUpDown
-            {
-                Minimum = 0,
-                Maximum = MaxStartCo,
-                Value = Math.Min(current, MaxStartCo),
-                Width = 62,
-                BackColor = Theme.SurfaceAlt,
-                ForeColor = Theme.TextHi,
-                BorderStyle = BorderStyle.FixedSingle,
-                TextAlign = HorizontalAlignment.Center,
-                Font = new Font(Theme.FontFamily, 10F),
-            };
-            DarkSpin.Apply(startBox);
-            row.Controls.Add(startBox);
-            body.Controls.Add(row);
         }
 
-        var buttons = new FlowLayoutPanel { FlowDirection = FlowDirection.RightToLeft, AutoSize = true, Anchor = AnchorStyles.Right, BackColor = Theme.Surface };
-        PillButton Btn(string t, DialogResult r, bool primary) => new()
+        var buttons = new FlowLayoutPanel
         {
-            Text = t,
-            DialogResult = r,
-            Size = new Size(98, 32),
-            Radius = 8,
-            BackColor = Theme.Surface,
-            Normal = primary ? Theme.Accent : Theme.SurfaceAlt,
-            Hover = primary ? Theme.AccentHover : Theme.SurfaceHover,
-            ForeColor = primary ? Theme.AccentText : Theme.TextHi,
-            Font = new Font(Theme.FontFamily, 9.5F, primary ? FontStyle.Bold : FontStyle.Regular),
-            Margin = new Padding(primary ? 0 : 8, 0, 0, 0),
+            FlowDirection = FlowDirection.RightToLeft,
+            AutoSize = true,
+            WrapContents = false,
+            Anchor = AnchorStyles.Right,
+            BackColor = Theme.Bg,
+            Margin = new Padding(0, 4, 0, 0),
         };
-        var ok = Btn(L.T("Start"), DialogResult.OK, primary: true);
-        var cancel = Btn(L.T("Cancel"), DialogResult.Cancel, primary: false);
+        var ok = new PillButton
+        {
+            Text = L.T("Start"),
+            DialogResult = DialogResult.OK,
+            Size = new Size(104, 34),
+            Radius = 8,
+            BackColor = Theme.Bg,
+            Normal = Theme.Accent,
+            Hover = Theme.AccentHover,
+            ForeColor = Theme.AccentText,
+            Font = btnPrimaryFont,
+            Margin = Padding.Empty,
+        };
+        var cancel = new PillButton
+        {
+            Text = L.T("Cancel"),
+            DialogResult = DialogResult.Cancel,
+            Size = new Size(104, 34),
+            Radius = 8,
+            BackColor = Theme.Bg,
+            Normal = Theme.SurfaceAlt,
+            Hover = Theme.SurfaceHover,
+            Outline = Theme.Border,
+            ForeColor = Theme.TextHi,
+            Font = btnSecondaryFont,
+            Margin = new Padding(10, 0, 0, 0),
+        };
         buttons.Controls.Add(cancel);
         buttons.Controls.Add(ok);
-        body.Controls.Add(buttons);
-        dlg.Controls.Add(body);
+        root.Controls.Add(buttons);
         dlg.AcceptButton = ok;
         dlg.CancelButton = cancel;
 
@@ -238,7 +561,7 @@ internal static class VoltageAlign
                 continue;
             }
             targets[ccd] = t;
-            Log.Write(L.F("CCD{0} reference core: Core {1}, {2:F3} V @ {3:F0} MHz", ccd, t, tr.AlignV, tr.Freq));
+            Log.Write(L.F("CCD{0} reference core: Core {1}, {2:F3} V @ {3:F0} MHz", ccd, $"{t:D2}", tr.AlignV, tr.Freq));
         }
 
         var k = slots.ToDictionary(s => s, _ => InitialK);
@@ -252,7 +575,7 @@ internal static class VoltageAlign
         {
             if (!r.Valid) continue;
             if (r.Errors == 0) lastGood[s] = (startCo, r);
-            else if (stopped.Add(s)) Log.Write(L.F("Core {0}: computation error at the start CO {1}, not lowered", s, CoLabel(startCo)), "WARN");
+            else if (stopped.Add(s)) Log.Write(L.F("Core {0}: computation error at the start CO {1}, not lowered", $"{s:D2}", CoLabel(startCo)), "WARN");
         }
 
         for (int iter = 1; iter <= MaxIterations && !ct.IsCancellationRequested; iter++)
@@ -263,7 +586,7 @@ internal static class VoltageAlign
             {
                 if (!latest.TryGetValue(t, out var tr) || !tr.Valid)
                 {
-                    Log.Write(L.F("CCD{0}: reference Core {1} measurement invalid, round skipped", ccd, t), "WARN");
+                    Log.Write(L.F("CCD{0}: reference Core {1} measurement invalid, round skipped", ccd, $"{t:D2}"), "WARN");
                     continue;
                 }
                 foreach (int s in ccds[ccd])
@@ -328,9 +651,9 @@ internal static class VoltageAlign
                     latest[s] = g.Row;
                     clamped.Remove(s);
                     anyReverted = true;
-                    Log.Write(L.F("Core {0}: computation error, back to {1} and no further lowering", s, CoLabel(g.Co)), "WARN");
+                    Log.Write(L.F("Core {0}: computation error, back to {1} and no further lowering", $"{s:D2}", CoLabel(g.Co)), "WARN");
                 }
-                else Log.Write(L.F("Core {0}: computation error, no further lowering", s), "WARN");
+                else Log.Write(L.F("Core {0}: computation error, no further lowering", $"{s:D2}"), "WARN");
             }
             if (anyReverted)
             {
@@ -394,7 +717,7 @@ internal static class VoltageAlign
             int lastValidShift = 0;
             int noGain = 0;
             string stopReason = L.T("CO lower limit reached");
-            string probes = string.Join(L.T(", "), probeCores);
+            string probes = string.Join(L.T(", "), probeCores.Select(s => $"{s:D2}"));
             Log.Write(L.F("CCD{0}: probe cores Core {1}, start {2:F0} MHz", ccd, probes, peakMHz));
 
             for (int round = 1; round <= MaxCoarseRounds && !ct.IsCancellationRequested; round++)
@@ -503,7 +826,7 @@ internal static class VoltageAlign
             Log.Write(L.F("CCD{0}: every core reaches the target frequency", ccd));
             return true;
         }
-        string activeList = string.Join(L.T(", "), active.OrderBy(s => s));
+        string activeList = string.Join(L.T(", "), active.OrderBy(s => s).Select(s => $"{s:D2}"));
         Log.Write(L.F("CCD{0} per-core frequency alignment: target {1:F0} MHz, Core {2}", ccd, targetMHz, activeList));
 
         // Core → CO and frequency before an unconfirmed weak step; the step is kept until the next one decides
@@ -528,9 +851,9 @@ internal static class VoltageAlign
                 if (pending.Remove(s, out var p))
                 {
                     revertTo[s] = p.Co;
-                    Log.Write(L.F("CCD{0} Core {1}: CO lower limit reached, back to {2}", ccd, s, p.Co), "WARN");
+                    Log.Write(L.F("CCD{0} Core {1}: CO lower limit reached, back to {2}", ccd, $"{s:D2}", p.Co), "WARN");
                 }
-                else Log.Write(L.F("CCD{0} Core {1}: CO lower limit reached", ccd, s), "WARN");
+                else Log.Write(L.F("CCD{0} Core {1}: CO lower limit reached", ccd, $"{s:D2}"), "WARN");
                 active.Remove(s);
             }
             if (!ApplyReverts(L.F("CCD{0} back-off", ccd))) return false;
@@ -552,7 +875,7 @@ internal static class VoltageAlign
                 {
                     // Back to the last step that measured valid and actually helped
                     int back = hasPending ? p.Co : offsets[s] + FreqAlignStep;
-                    Log.Write(L.F("CCD{0} Core {1}: invalid measurement, back to {2}", ccd, s, back), "WARN");
+                    Log.Write(L.F("CCD{0} Core {1}: invalid measurement, back to {2}", ccd, $"{s:D2}", back), "WARN");
                     revertTo[s] = back;
                     pending.Remove(s);
                     active.Remove(s);
@@ -562,7 +885,7 @@ internal static class VoltageAlign
                     latest[s] = r;
                     pending.Remove(s);
                     active.Remove(s);
-                    Log.Write(L.F("CCD{0} Core {1}: {2}, {3:F0} MHz, on target", ccd, s, offsets[s], r.Freq));
+                    Log.Write(L.F("CCD{0} Core {1}: {2}, {3:F0} MHz, on target", ccd, $"{s:D2}", offsets[s], r.Freq));
                 }
                 else if (hasPending)
                 {
@@ -570,20 +893,20 @@ internal static class VoltageAlign
                     pending.Remove(s);
                     if (gain2 < FreqAlignMinGain2StepMHz)
                     {
-                        Log.Write(L.F("CCD{0} Core {1}: no frequency gain, back to {2}", ccd, s, p.Co));
+                        Log.Write(L.F("CCD{0} Core {1}: no frequency gain, back to {2}", ccd, $"{s:D2}", p.Co));
                         revertTo[s] = p.Co;
                         active.Remove(s);
                     }
                     else
                     {
                         latest[s] = r;
-                        Log.Write(L.F("CCD{0} Core {1}: {2}, {3:F0} MHz", ccd, s, offsets[s], r.Freq));
+                        Log.Write(L.F("CCD{0} Core {1}: {2}, {3:F0} MHz", ccd, $"{s:D2}", offsets[s], r.Freq));
                     }
                 }
                 else if (r.Freq - latest[s].Freq < FreqAlignMinGainMHz)
                 {
                     pending[s] = (offsets[s] + FreqAlignStep, latest[s].Freq);
-                    Log.Write(L.F("CCD{0} Core {1}: {2}, {3:F0} MHz", ccd, s, offsets[s], r.Freq));
+                    Log.Write(L.F("CCD{0} Core {1}: {2}, {3:F0} MHz", ccd, $"{s:D2}", offsets[s], r.Freq));
                 }
                 else latest[s] = r;
             }
@@ -596,7 +919,7 @@ internal static class VoltageAlign
             foreach (var (s, p) in pending)
             {
                 revertTo[s] = p.Co;
-                Log.Write(L.F("CCD{0} Core {1}: back to {2}", ccd, s, p.Co));
+                Log.Write(L.F("CCD{0} Core {1}: back to {2}", ccd, $"{s:D2}", p.Co));
             }
             pending.Clear();
             if (!ApplyReverts(L.F("CCD{0} back-off", ccd))) return false;
@@ -606,10 +929,10 @@ internal static class VoltageAlign
         var lines = new List<string> { changed.Count == 0 ? L.F("CCD{0} per-core frequency alignment: no changes", ccd)
                                                          : L.F("CCD{0} per-core frequency alignment:", ccd) };
         lines.AddRange(changed.Select(s =>
-            $"Core {s,-3} {startCo[s],3} → {offsets[s],3}   {startMHz[s]:F0} → {latest[s].Freq:F0} MHz"));
+            $"Core {s:D2}  {startCo[s],3} → {offsets[s],3}   {startMHz[s]:F0} → {latest[s].Freq:F0} MHz"));
         var lagging = valid.Where(s => latest[s].Freq < targetMHz - FreqAlignTolMHz).OrderBy(s => s).ToList();
-        if (lagging.Count > 0) lines.Add(L.T("Below target: Core ") + string.Join(L.T(", "), lagging));
-        foreach (string line in lines) Log.Write(line);
+        if (lagging.Count > 0) lines.Add(L.T("Below target: Core ") + string.Join(L.T(", "), lagging.Select(s => $"{s:D2}")));
+        Log.Write(string.Join("\n", lines));
         notes.Add(string.Join("\n", lines));
         return true;
     }
@@ -727,14 +1050,14 @@ internal static class VoltageAlign
             foreach (string note in frequencyNotes) sb.Append($"\n{note}");
         // Per-core final CO is a table column, so the summary leaves it out; the log keeps it.
         string sep = L.T(", ");
-        if (clamped.Count > 0) sb.Append(L.T("\nReached the CO lower limit: Core ") + string.Join(sep, clamped.OrderBy(s => s)));
-        if (stopped.Count > 0) sb.Append(L.T("\nLowering stopped after computation errors: Core ") + string.Join(sep, stopped.OrderBy(s => s)));
-        if (unconverged.Count > 0) sb.Append(L.T("\nNot converged: Core ") + string.Join(sep, unconverged));
+        if (clamped.Count > 0) sb.Append(L.T("\nReached the CO lower limit: Core ") + string.Join(sep, clamped.OrderBy(s => s).Select(s => $"{s:D2}")));
+        if (stopped.Count > 0) sb.Append(L.T("\nLowering stopped after computation errors: Core ") + string.Join(sep, stopped.OrderBy(s => s).Select(s => $"{s:D2}")));
+        if (unconverged.Count > 0) sb.Append(L.T("\nNot converged: Core ") + string.Join(sep, unconverged.Select(s => $"{s:D2}")));
         sb.Append(L.T("\nThe result is in the CO editor (not saved); pass a stress test before saving it."));
 
         string text = sb.ToString();
         string level = cancelled || unconverged.Count > 0 ? "WARN" : "INFO";
-        foreach (string line in text.Split('\n')) Log.Write(line, level);
+        Log.Write(text, level);
         Log.WriteCo(L.T("Voltage Alignment final CO:"), offsets, level: level);
         win.SetSummary(text);
         return offsets;

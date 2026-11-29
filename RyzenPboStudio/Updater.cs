@@ -4,7 +4,6 @@ using System.Net.Http;
 using System.Net.Http.Json;
 using System.Reflection;
 using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 
@@ -40,9 +39,8 @@ internal sealed record UpdateInfo(Version Version, string Tag, IReadOnlyList<Rel
 /// <summary>
 /// Checks GitHub Releases and applies updates.
 ///
-/// Download and extraction finish while the application can report failures.
-/// File replacement waits until exit because Windows locks running binaries.
-/// Exclude logs and profiles from replacement to preserve recovery history.
+/// Download and extraction finish while the application can report failures. Installation renames the running files
+/// aside and copies the new ones in, then the new version starts; logs and profiles are never replaced.
 /// </summary>
 internal static class Updater
 {
@@ -273,27 +271,32 @@ internal static class Updater
         return Version.TryParse(t, out Version? parsed) && (version = parsed) != null;
     }
 
-    /// <summary>Downloads an archive through GitHub or mirrors and reports percent
-    /// progress, active source, and connection stage.</summary>
+    /// <summary>Downloads an archive from whichever of GitHub and the mirrors answers first, falls back to the others when
+    /// a transfer fails, and reports percent progress, the active source and the connection stage. An archive already
+    /// downloaded for this release is reused.</summary>
     public static async Task<string> DownloadAsync(UpdateInfo info, IProgress<int>? progress,
         Action<string>? onSource = null, Action<string>? onStage = null, CancellationToken token = default)
     {
-        string dir = Path.Combine(Path.GetTempPath(), "RyzenPboStudioUpdate");
-        Directory.CreateDirectory(dir);
-        string zipPath = Path.Combine(dir, $"update-{info.Tag}.zip");
+        Directory.CreateDirectory(WorkDir);
+        string zipPath = Path.Combine(WorkDir, $"update-{info.Tag}.zip");
+        if (await IsCompleteAsync(zipPath, info.Size, info.Sha256, token))
+            return zipPath;
 
         var errors = new List<string>();
-        foreach ((string prefix, string name) in DownloadSources)
+        var remaining = DownloadSources.ToList();
+        while (remaining.Count > 0)
         {
             token.ThrowIfCancellationRequested();
-            onSource?.Invoke(name);
-            onStage?.Invoke(L.F("Connecting to {0}…", name));
+            onStage?.Invoke(L.T("Connecting to the download sources…"));
+            using var attempt = await ConnectFirstAsync(remaining, info.DownloadUrl, errors, token);
+            if (attempt == null) break;
+            remaining.Remove(attempt.Source);
+            onSource?.Invoke(attempt.Source.Name);
             try
             {
-                await FetchAsync(prefix.Length == 0 ? info.DownloadUrl : prefix + info.DownloadUrl,
-                    zipPath, info.Size, info.Sha256, progress, onStage, name, token);
-                Log.Write(info.Sha256 != null ? L.F("Update downloaded ({0}, SHA-256 verified)", name)
-                                              : L.F("Update downloaded ({0})", name));
+                await ReceiveAsync(attempt.Response!, zipPath, info.Size, info.Sha256, progress, onStage, attempt.Source.Name, token);
+                Log.Write(info.Sha256 != null ? L.F("Update downloaded ({0}, SHA-256 verified)", attempt.Source.Name)
+                                              : L.F("Update downloaded ({0})", attempt.Source.Name));
                 return zipPath;
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested)
@@ -302,52 +305,132 @@ internal static class Updater
             }
             catch (Exception e)
             {
-                Log.Write(L.F("Failed to download the update from {0}: {1}", name, e.Message), "WARN");
-                errors.Add($"{name}: {e.Message}");
-                onStage?.Invoke(L.F("{0} {1}, trying another source…", name, ShortReason(e)));
+                Log.Write(L.F("Failed to download the update from {0}: {1}", attempt.Source.Name, e.Message), "WARN");
+                errors.Add($"{attempt.Source.Name}: {e.Message}");
+                onStage?.Invoke(L.F("{0} {1}, trying another source…", attempt.Source.Name, ShortReason(e)));
             }
         }
 
         throw new IOException(L.T("All download sources failed.\n") + string.Join("\n", errors));
     }
 
-    /// <summary>Checks the download against GitHub metadata: SHA-256 when the Release publishes a digest, otherwise
-    /// only the size. The digest comes from the GitHub API, so a mirror cannot pass off a different file.</summary>
-    private static async Task FetchAsync(string url, string zipPath, long expectedSize, string? expectedSha256,
-        IProgress<int>? progress, Action<string>? onStage, string sourceName, CancellationToken token)
+    /// <summary>True when <paramref name="zipPath"/> is a complete earlier download of the same archive.</summary>
+    private static async Task<bool> IsCompleteAsync(string zipPath, long expectedSize, string? expectedSha256, CancellationToken token)
     {
-        // Use the system proxy for GitHub.
-        using var handler = new HttpClientHandler
-        {
-            UseProxy = true,
-            Proxy = HttpClient.DefaultProxy,
-            UseDefaultCredentials = true,
-        };
-        // Separate connection and idle-transfer timeouts avoid a total download deadline.
-        using var http = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
-        http.DefaultRequestHeaders.UserAgent.ParseAdd($"RyzenPboStudio/{CurrentVersion}");
-
-        using var headCts = CancellationTokenSource.CreateLinkedTokenSource(token);
-        headCts.CancelAfter(ConnectTimeout);
-        HttpResponseMessage resp;
         try
         {
-            resp = await http.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, headCts.Token);
+            if (!File.Exists(zipPath) || expectedSize <= 0 || new FileInfo(zipPath).Length != expectedSize) return false;
+            if (expectedSha256 == null) return true;
+            await using var fs = File.OpenRead(zipPath);
+            return Convert.ToHexString(await SHA256.HashDataAsync(fs, token)).Equals(expectedSha256, StringComparison.OrdinalIgnoreCase);
         }
-        catch (OperationCanceledException) when (!token.IsCancellationRequested)
+        catch (IOException) { return false; }
+    }
+
+    /// <summary>One source's request; owns its client, connection timeout and response.</summary>
+    private sealed class SourceAttempt : IDisposable
+    {
+        public readonly (string Prefix, string Name) Source;
+        public readonly Task<HttpResponseMessage> Request;
+        public HttpResponseMessage? Response;
+        private readonly HttpClient _http;
+        private readonly CancellationTokenSource _cts;
+
+        public SourceAttempt((string Prefix, string Name) source, string url, CancellationToken token)
         {
-            throw new TimeoutException(L.F("no response for {0:0} s", ConnectTimeout.TotalSeconds));
+            Source = source;
+            // Use the system proxy for GitHub.
+            var handler = new HttpClientHandler { UseProxy = true, Proxy = HttpClient.DefaultProxy, UseDefaultCredentials = true };
+            // Separate connection and idle-transfer timeouts avoid a total download deadline.
+            _http = new HttpClient(handler) { Timeout = Timeout.InfiniteTimeSpan };
+            _http.DefaultRequestHeaders.UserAgent.ParseAdd($"RyzenPboStudio/{CurrentVersion}");
+            _cts = CancellationTokenSource.CreateLinkedTokenSource(token);
+            _cts.CancelAfter(ConnectTimeout);
+            Request = _http.GetAsync(source.Prefix.Length == 0 ? url : source.Prefix + url,
+                HttpCompletionOption.ResponseHeadersRead, _cts.Token);
         }
 
-        using (resp)
+        /// <summary>Cancels a request that lost the race; a response that still arrives is released.</summary>
+        public void Abandon()
         {
-            resp.EnsureSuccessStatusCode();
-            long total = resp.Content.Headers.ContentLength ?? expectedSize;
-            onStage?.Invoke(L.F("Downloading from {0}…", sourceName));
+            _cts.Cancel();
+            Request.ContinueWith(t =>
+            {
+                if (t.IsCompletedSuccessfully) t.Result.Dispose();
+                Dispose();
+            }, TaskScheduler.Default);
+        }
 
-            using Stream src = await resp.Content.ReadAsStreamAsync(token);
-            using var dst = new FileStream(zipPath, FileMode.Create, FileAccess.Write, FileShare.None, 81920, true);
+        public void Dispose()
+        {
+            Response?.Dispose();
+            _http.Dispose();
+            _cts.Dispose();
+        }
+    }
 
+    /// <summary>Requests the archive from every source at once and keeps the first successful response; the other
+    /// requests are cancelled. Sources that fail are removed from <paramref name="sources"/>. Null when none answered.</summary>
+    private static async Task<SourceAttempt?> ConnectFirstAsync(List<(string Prefix, string Name)> sources, string url,
+        List<string> errors, CancellationToken token)
+    {
+        var waiting = sources.Select(s => new SourceAttempt(s, url, token)).ToList();
+        SourceAttempt? winner = null;
+        try
+        {
+            while (waiting.Count > 0 && winner == null)
+            {
+                var finished = await Task.WhenAny(waiting.Select(a => a.Request));
+                var attempt = waiting.First(a => a.Request == finished);
+                waiting.Remove(attempt);
+                string? error = null;
+                try
+                {
+                    attempt.Response = await attempt.Request;
+                    if (attempt.Response.IsSuccessStatusCode)
+                        winner = attempt;
+                    else
+                        error = L.F("returned {0}", (int)attempt.Response.StatusCode);
+                }
+                catch (OperationCanceledException) when (token.IsCancellationRequested)
+                {
+                    attempt.Dispose();
+                    throw;
+                }
+                catch (OperationCanceledException)
+                {
+                    error = L.F("no response for {0:0} s", ConnectTimeout.TotalSeconds);
+                }
+                catch (Exception e)
+                {
+                    error = e.Message;
+                }
+                if (error == null) continue;
+                Log.Write(L.F("Failed to download the update from {0}: {1}", attempt.Source.Name, error), "WARN");
+                errors.Add($"{attempt.Source.Name}: {error}");
+                sources.Remove(attempt.Source);
+                attempt.Dispose();
+            }
+            return winner;
+        }
+        finally
+        {
+            foreach (var loser in waiting) loser.Abandon();
+        }
+    }
+
+    /// <summary>Reads the response body into <paramref name="zipPath"/> and checks it against GitHub metadata: SHA-256
+    /// when the Release publishes a digest, otherwise only the size. The digest comes from the GitHub API, so a mirror
+    /// cannot pass off a different file.</summary>
+    private static async Task ReceiveAsync(HttpResponseMessage resp, string zipPath, long expectedSize, string? expectedSha256,
+        IProgress<int>? progress, Action<string>? onStage, string sourceName, CancellationToken token)
+    {
+        long total = resp.Content.Headers.ContentLength ?? expectedSize;
+        onStage?.Invoke(L.F("Downloading from {0}…", sourceName));
+
+        await using (Stream src = await resp.Content.ReadAsStreamAsync(token))
+        await using (var dst = new FileStream(zipPath, FileMode.Create, FileAccess.Write, FileShare.None, 81920, true))
+        {
             byte[] buffer = new byte[81920];
             long done = 0;
             using var idleCts = CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -377,7 +460,7 @@ internal static class Updater
         if (expectedSha256 != null)
         {
             string hash;
-            using (var fs = File.OpenRead(zipPath)) hash = Convert.ToHexString(await SHA256.HashDataAsync(fs, token));
+            await using (var fs = File.OpenRead(zipPath)) hash = Convert.ToHexString(await SHA256.HashDataAsync(fs, token));
             if (!hash.Equals(expectedSha256, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException(L.F("SHA-256 mismatch: expected {0}, got {1}", expectedSha256.ToLowerInvariant(), hash.ToLowerInvariant()));
         }
@@ -420,74 +503,125 @@ internal static class Updater
         return root;
     }
 
-    /// <summary>
-    /// Writes a replacement script and launches it after download; caller then exits.
-    /// The script backs up the installed files, copies the new version over them and restarts the application.
-    /// robocopy replaces file by file, so a failure midway would leave a mix of old and new files; in that case the
-    /// backup is copied back and the old version restarted. logs and profiles are never touched.
-    /// </summary>
-    public static void LaunchReplacerAndExit(string newVersionRoot)
+    /// <summary>Argument the updated program is started with, followed by the pid of the instance it replaces.</summary>
+    public const string AfterUpdateArg = "--after-update";
+
+    private static string WorkDir => Path.Combine(Path.GetTempPath(), "RyzenPboStudioUpdate");
+
+    /// <summary>Runtime data the update never touches.</summary>
+    private static bool IsRuntimeData(string relativePath)
     {
-        string installDir = AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar);
+        string first = relativePath.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)[0];
+        return first.Equals("logs", StringComparison.OrdinalIgnoreCase) || first.Equals("profiles", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// Installs an extracted update over the running program and starts the new version, which waits for this process
+    /// to exit. Each installed file the package replaces is first renamed to *.old (Windows allows renaming a running
+    /// executable and loaded DLLs), then the new file is copied in. Any failure renames the old files back, so the
+    /// installation is either complete or unchanged. Files the package lacks, logs and profiles stay as they are; the
+    /// *.old files are removed when the next instance starts.
+    /// </summary>
+    public static void InstallAndRestart(string newVersionRoot)
+    {
+        string installDir = AppContext.BaseDirectory;
         string exePath = Environment.ProcessPath ?? Path.Combine(installDir, "AMD Ryzen PBO Studio.exe");
-        string workDir = Path.GetDirectoryName(newVersionRoot)!;
-        string backupDir = Path.Combine(workDir, "backup");
-        string script = Path.Combine(workDir, "apply-update.cmd");
-        // An update package without tools leaves y-cruncher alone, so there is no need to back it up.
-        string excludeDirs = Directory.Exists(Path.Combine(newVersionRoot, "tools")) ? "logs profiles" : "logs profiles tools";
-
-        // /E includes empty directories; /IS /IT overwrite files robocopy would treat as unchanged; /XD excludes runtime
-        // data; /R and /W limit retries; exit code 8+ is a failure.
-        var sb = new StringBuilder();
-        sb.AppendLine("@echo off");
-        sb.AppendLine("chcp 65001 >nul");
-        sb.AppendLine("echo " + L.T("Waiting for AMD Ryzen PBO Studio to exit..."));
-        sb.AppendLine(":waitloop");
-        sb.AppendLine($"tasklist /FI \"PID eq {Environment.ProcessId}\" 2>nul | find \"{Environment.ProcessId}\" >nul");
-        sb.AppendLine("if not errorlevel 1 (");
-        sb.AppendLine("  timeout /t 1 /nobreak >nul");
-        sb.AppendLine("  goto waitloop");
-        sb.AppendLine(")");
-        sb.AppendLine("echo " + L.T("Backing up the current version..."));
-        sb.AppendLine($"rd /s /q \"{backupDir}\" 2>nul");   // a leftover from an earlier failed update
-        sb.AppendLine($"robocopy \"{installDir}\" \"{backupDir}\" /E /XD {excludeDirs} /R:2 /W:1 >nul");
-        sb.AppendLine("if errorlevel 8 (");
-        sb.AppendLine("  echo " + L.T("Backup failed. The update was cancelled and the installed version is unchanged."));
-        sb.AppendLine($"  start \"\" \"{exePath}\"");
-        sb.AppendLine("  goto failed");
-        sb.AppendLine(")");
-        sb.AppendLine("echo " + L.T("Replacing the installed files..."));
-        sb.AppendLine($"robocopy \"{newVersionRoot}\" \"{installDir}\" /E /IS /IT /XD logs profiles /R:5 /W:2 >nul");
-        sb.AppendLine("if errorlevel 8 (");
-        sb.AppendLine("  echo " + L.T("Install failed, restoring the previous version..."));
-        sb.AppendLine($"  robocopy \"{backupDir}\" \"{installDir}\" /E /IS /IT /XD logs profiles /R:5 /W:2 >nul");
-        sb.AppendLine("  if errorlevel 8 (");
-        // Quoted: a ")" in an unquoted path, e.g. "Program Files (x86)", would end the if block early.
-        sb.AppendLine("    echo " + L.F("Restore failed. The backup is in \"{0}\"; copy it back to \"{1}\" manually.", backupDir, installDir));
-        sb.AppendLine("    goto failed");
-        sb.AppendLine("  )");
-        sb.AppendLine("  echo " + L.T("The previous version was restored."));
-        sb.AppendLine($"  start \"\" \"{exePath}\"");
-        sb.AppendLine("  goto failed");
-        sb.AppendLine(")");
-        sb.AppendLine($"start \"\" \"{exePath}\"");
-        sb.AppendLine("cd /d \"%TEMP%\"");
-        sb.AppendLine($"rd /s /q \"{workDir}\" 2>nul");
-        sb.AppendLine("exit /b 0");
-        sb.AppendLine(":failed");
-        sb.AppendLine("echo " + L.F("For the latest version, join QQ group {0}. Press any key to close.", QqGroup));
-        sb.AppendLine("pause >nul");
-        sb.AppendLine("exit /b 1");
-
-        // No BOM: cmd would read it as part of the first command.
-        File.WriteAllText(script, sb.ToString(), new UTF8Encoding(false));
-
-        Process.Start(new ProcessStartInfo
+        var replaced = new List<(string Dest, string? Old)>();
+        try
         {
-            FileName = script,
-            WorkingDirectory = workDir,
-            UseShellExecute = true,
-            CreateNoWindow = false, // Keep the console visible if replacement fails.
-        });
+            foreach (string src in Directory.EnumerateFiles(newVersionRoot, "*", SearchOption.AllDirectories))
+            {
+                string rel = Path.GetRelativePath(newVersionRoot, src);
+                if (IsRuntimeData(rel)) continue;
+                string dest = Path.Combine(installDir, rel);
+                Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
+                string? old = null;
+                if (File.Exists(dest))
+                {
+                    old = FreeOldName(dest);
+                    File.Move(dest, old);
+                }
+                replaced.Add((dest, old));
+                File.Copy(src, dest);
+            }
+
+            var start = new ProcessStartInfo(exePath) { UseShellExecute = false, WorkingDirectory = installDir };
+            start.ArgumentList.Add(AfterUpdateArg);
+            start.ArgumentList.Add(Environment.ProcessId.ToString());
+            using var process = Process.Start(start) ?? throw new InvalidOperationException(exePath);
+        }
+        catch
+        {
+            for (int i = replaced.Count - 1; i >= 0; i--)
+            {
+                var (dest, old) = replaced[i];
+                try
+                {
+                    if (File.Exists(dest)) File.Delete(dest);
+                    if (old != null) File.Move(old, dest);
+                }
+                catch (Exception e)
+                {
+                    Log.Write(L.F("Failed to restore {0}: {1}", dest, e.Message), "ERROR");
+                }
+            }
+            throw;
+        }
+    }
+
+    /// <summary>A free "*.old" name next to <paramref name="path"/>; a leftover that cannot be deleted gets a numbered sibling.</summary>
+    private static string FreeOldName(string path)
+    {
+        string old = path + ".old";
+        for (int n = 1; File.Exists(old); n++)
+        {
+            try
+            {
+                File.Delete(old);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                old = $"{path}.{n}.old";
+            }
+        }
+        return old;
+    }
+
+    /// <summary>Preset folders under dram\ shipped up to 4.0.0 and replaced by the current ones.</summary>
+    private static readonly string[] LegacyDramPresetDirs =
+    {
+        "台式海力士a代expo(超频有风险，黑屏自行扣BIOS电池)",
+        "台式海力士m代expo(超频有风险，黑屏自行扣BIOS电池)",
+        "笔记本expozc(超频有风险，黑屏自行扣BIOS电池)",
+    };
+
+    /// <summary>
+    /// Called at startup once this is the only instance: deletes the *.old files an update left in the installation,
+    /// the legacy DRAM preset folders and, right after an update, the downloaded package.
+    /// </summary>
+    public static void RemoveLeftovers(bool afterUpdate)
+    {
+        string installDir = AppContext.BaseDirectory;
+        // Also covers updates installed by the 4.0.0 script, which copies the new presets but keeps the old folders.
+        foreach (string name in LegacyDramPresetDirs)
+        {
+            try
+            {
+                string dir = Path.Combine(Workspace.DramDir, name);
+                if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        }
+        try
+        {
+            foreach (string file in Directory.EnumerateFiles(installDir, "*.old", SearchOption.AllDirectories))
+            {
+                if (IsRuntimeData(Path.GetRelativePath(installDir, file))) continue;
+                try { File.Delete(file); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+            }
+            if (afterUpdate && Directory.Exists(WorkDir)) Directory.Delete(WorkDir, recursive: true);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
 }

@@ -334,7 +334,7 @@ internal sealed partial class MainForm
 
     private static Form NewDialog(string title)
     {
-        var dlg = new Form
+        var dlg = new DpiForm
         {
             Text = title,
             FormBorderStyle = FormBorderStyle.FixedDialog,

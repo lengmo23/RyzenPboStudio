@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Drawing.Drawing2D;
 using System.IO.Compression;
 using System.Reflection;
 using System.Runtime.InteropServices;
@@ -11,7 +12,7 @@ namespace RyzenPboStudio;
 // CONTRACT LOCK NOTICE:
 // The prebuilt closed-source MemOcNative.dll embeds an encrypted managed module compiled against
 // the exact CLR type identities, member signatures, and handshake salts defined in this file
-// (IMemoryOcButton, IMemoryOcHost, IMemoryOcPage, IMemoryOcEntry, and MemoryOcLoader constants).
+// (IMemoryOcButton, IMemoryOcCardDialog, IMemoryOcHost, IMemoryOcPage, IMemoryOcEntry, and MemoryOcLoader constants).
 // Do NOT rename, reorder, remove, or change the signatures of these interfaces/salts when
 // modifying the open-source host, or MemOcNative.dll will fail verification and fall back to unavailable.
 
@@ -26,9 +27,23 @@ public interface IMemoryOcButton
     DockStyle Dock { get; set; }
     bool Enabled { get; set; }
     bool SoftDisabled { get; set; }
+    DialogResult DialogResult { get; set; }
     event EventHandler Click;
     void SetExpoStyle(bool active);
     void Invalidate();
+}
+
+/// <summary>Host-provided card notice dialog abstraction.</summary>
+public interface IMemoryOcCardDialog : IDisposable
+{
+    Font Body { get; }
+    Font Bold { get; }
+    Font Small { get; }
+    Font Strike { get; }
+    (Color Fill, Color Text) GetToneColors(int tone);
+    void AddCard(int tone, string title, string? pill = null, string? body = null, string[]? steps = null,
+                 Action<TableLayoutPanel, int>? extra = null);
+    void ShowDialog(IWin32Window owner);
 }
 
 /// <summary>Host services exposed to the closed-source Memory OC module.</summary>
@@ -38,6 +53,7 @@ public interface IMemoryOcHost
     ToolTip Tips { get; }
     Control WorkspaceHost { get; }
     float UiScale { get; }
+    int SystemDpi { get; }
     Cpu? SharedCpu { get; }
     object IoLock { get; }
     bool IsExpertMode { get; }
@@ -50,9 +66,17 @@ public interface IMemoryOcHost
     Color Bg { get; }
     Color Surface { get; }
     Color SurfaceAlt { get; }
+    Color WellBg { get; }
+    Color Border { get; }
+    Color BorderSubtle { get; }
     Color TextHi { get; }
+    Color TextMid { get; }
     Color TextLo { get; }
+    Color Accent { get; }
+    Color AccentHover { get; }
     Color Warn { get; }
+    Color Danger { get; }
+    Color Success { get; }
     string FontFamily { get; }
 
     string Translate(string key);
@@ -61,10 +85,15 @@ public interface IMemoryOcHost
     void WriteDurableText(string path, string content);
 
     Panel CreateCard();
+    Panel CreateStyledCard(Color fill, Color stroke, int radius, Color backColor);
     Label CreateSectionTitle(string text);
     IMemoryOcButton CreatePrimaryButton(string text);
     IMemoryOcButton CreateGhostButton(string text);
+    IMemoryOcButton CreatePillButton(string text, int width, bool primary);
     IMemoryOcButton CreateExpoChipButton(string text, Font font, int radius, Size size, Padding margin, bool enabled);
+    Form CreateDialog(string title);
+    IMemoryOcCardDialog CreateCardDialog(string title, int width = 520);
+    GraphicsPath CreateRoundRect(Rectangle r, int radius);
     void StyleUpDown(UpDownBase box, int width);
     void ApplyDarkCombo(ComboBox cb, bool center);
     void ApplyDarkSpin(NumericUpDown box);
@@ -80,6 +109,7 @@ public interface IMemoryOcPage
     Control Panel { get; }
     bool IsWriting { get; }
     void RefreshCommitButton();
+    void ResetGridColumns();
 }
 
 /// <summary>Entry contract implemented by the protected closed-source Memory OC module.</summary>
@@ -274,6 +304,7 @@ internal static class MemoryOcLoader
         public Control Panel { get; }
         public bool IsWriting => false;
         public void RefreshCommitButton() { }
+        public void ResetGridColumns() { }
 
         public UnavailableMemoryOcPage(IMemoryOcHost host)
         {
@@ -327,6 +358,7 @@ internal sealed partial class MainForm
         public DockStyle Dock { get => _btn.Dock; set => _btn.Dock = value; }
         public bool Enabled { get => _btn.Enabled; set => _btn.Enabled = value; }
         public bool SoftDisabled { get => _btn.SoftDisabled; set => _btn.SoftDisabled = value; }
+        public DialogResult DialogResult { get => _btn.DialogResult; set => _btn.DialogResult = value; }
         public event EventHandler Click { add => _btn.Click += value; remove => _btn.Click -= value; }
         public void Invalidate() => _btn.Invalidate();
 
@@ -340,6 +372,27 @@ internal sealed partial class MainForm
         }
     }
 
+    private sealed class CardDialogAdapter : IMemoryOcCardDialog
+    {
+        private readonly CardDialog _dlg;
+
+        public CardDialogAdapter(string title, int width) => _dlg = new CardDialog(title, width);
+
+        public Font Body => _dlg.Body;
+        public Font Bold => _dlg.Bold;
+        public Font Small => _dlg.Small;
+        public Font Strike => _dlg.Strike;
+
+        public (Color Fill, Color Text) GetToneColors(int tone) => CardDialog.Colors((CardDialog.Tone)tone);
+
+        public void AddCard(int tone, string title, string? pill = null, string? body = null, string[]? steps = null,
+                            Action<TableLayoutPanel, int>? extra = null)
+            => _dlg.AddCard((CardDialog.Tone)tone, title, pill, body, steps, extra);
+
+        public void ShowDialog(IWin32Window owner) => _dlg.ShowDialog(owner);
+        public void Dispose() => _dlg.Dispose();
+    }
+
     private sealed class MemoryOcHostAdapter : IMemoryOcHost
     {
         private readonly MainForm _owner;
@@ -350,6 +403,7 @@ internal sealed partial class MainForm
         public ToolTip Tips => _owner._tips;
         public Control WorkspaceHost => _owner._workspaceHost;
         public float UiScale => _owner._uiScale;
+        public int SystemDpi => MainForm.SystemDpi;
         public Cpu? SharedCpu
         {
             get
@@ -369,9 +423,17 @@ internal sealed partial class MainForm
         public Color Bg => Theme.Bg;
         public Color Surface => Theme.Surface;
         public Color SurfaceAlt => Theme.SurfaceAlt;
+        public Color WellBg => Theme.WellBg;
+        public Color Border => Theme.Border;
+        public Color BorderSubtle => Theme.BorderSubtle;
         public Color TextHi => Theme.TextHi;
+        public Color TextMid => Theme.TextMid;
         public Color TextLo => Theme.TextLo;
+        public Color Accent => Theme.Accent;
+        public Color AccentHover => Theme.AccentHover;
         public Color Warn => Theme.Warn;
+        public Color Danger => Theme.Danger;
+        public Color Success => Theme.Success;
         public string FontFamily => Theme.FontFamily;
 
         public string Translate(string key) => L.T(key);
@@ -380,9 +442,17 @@ internal sealed partial class MainForm
         public void WriteDurableText(string path, string content) => DurableIO.WriteAllText(path, content);
 
         public Panel CreateCard() => NewCard();
+        public Panel CreateStyledCard(Color fill, Color stroke, int radius, Color backColor) => new Card
+        {
+            Fill = fill,
+            Stroke = stroke,
+            Radius = radius,
+            BackColor = backColor,
+        };
         public Label CreateSectionTitle(string text) => SectionTitle(text);
         public IMemoryOcButton CreatePrimaryButton(string text) => new PillButtonAdapter(Primary(text));
         public IMemoryOcButton CreateGhostButton(string text) => new PillButtonAdapter(Ghost(text));
+        public IMemoryOcButton CreatePillButton(string text, int width, bool primary) => new PillButtonAdapter(Pill(text, width, primary));
 
         public IMemoryOcButton CreateExpoChipButton(string text, Font font, int radius, Size size, Padding margin, bool enabled)
         {
@@ -403,6 +473,10 @@ internal sealed partial class MainForm
             };
             return new PillButtonAdapter(chip);
         }
+
+        public Form CreateDialog(string title) => NewDialog(title);
+        public IMemoryOcCardDialog CreateCardDialog(string title, int width = 520) => new CardDialogAdapter(title, width);
+        public GraphicsPath CreateRoundRect(Rectangle r, int radius) => Theme.RoundRect(r, radius);
 
         public void StyleUpDown(UpDownBase box, int width) => MainForm.StyleUpDown(box, width);
         public void ApplyDarkCombo(ComboBox cb, bool center) => DarkCombo.Apply(cb, center);

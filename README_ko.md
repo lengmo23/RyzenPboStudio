@@ -134,7 +134,7 @@ CO 조정 방식:
 왼쪽 사이드바 하단의 **톱니바퀴 아이콘**을 눌러 **설정**을 엽니다:
 
 - **일반**: 언어, 종료 전 확인, **전문가 모드**(일반 테스트 / 복구 / 시작 적용 팝업 생략 및 **BIOS에 쓰기** 잠금 해제)
-- **업데이트**: 시작 시 자동 업데이트 확인
+- **업데이트**: 시작 시 자동 업데이트 확인. 새 버전은 백그라운드에서 다운로드되며 한 번 다시 시작하면 설치됩니다(콘솔 창 없음)
 - **모니터**: 갱신 간격(`100~10000 ms`, 기본 `500 ms`)
 - **데이터**: `profiles`와 `logs` 폴더 바로 열기
 
@@ -147,7 +147,7 @@ CO 조정 방식:
 | 프로세서  | AMD Ryzen 5000 / 7000 / 9000 시리즈                                                               |
 | 운영체제  | Windows 10 / 11 x64                                                                               |
 | 런타임    | [.NET 8 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/8.0)(`-net8contained.zip` 다운로드 시 불필요) |
-| 드라이버  | [PawnIO](https://pawnio.eu)(필수, 미설치 시 실행 불가)                                            |
+| 드라이버  | [PawnIO](https://pawnio.eu)(필수, 미설치 시 동봉된 설치 파일로 자동 설치를 안내) |
 | 권한      | 관리자                                                                                            |
 
 세대별 기능 지원:
@@ -166,7 +166,7 @@ CO 조정 방식:
    - **`-lite.zip`**: y-cruncher 포함, .NET 8 Desktop Runtime 설치 필요
    - **`-net8contained.zip`**: .NET 8 런타임과 y-cruncher 내장, .NET 8 미설치 환경에서 바로 실행 가능
    - `-update.zip`과 `-net8patch-rt*.zip`은 앱 내 자동 업데이트 전용이며 y-cruncher가 없으므로 최초 설치에 사용하지 마세요
-2. [PawnIO](https://pawnio.eu)를 설치한 뒤 `AMD Ryzen PBO Studio.exe`를 관리자 권한으로 실행
+2. `AMD Ryzen PBO Studio.exe`를 관리자 권한으로 실행. [PawnIO](https://pawnio.eu)가 없으면 「동의」를 눌러 자동 설치
 3. **PBO 튜닝** 페이지에서 코어별 클럭, CO 값, 전력 수치가 정상인지 확인
 4. **안정성 테스트** 페이지에서 테스트 방식, 범위, CO 조정 방식을 고른 뒤 「시작」 클릭
 5. 모두 통과하면 **실행 로그**에 통과한 CO와 CS 값이 출력되며 최종 CO는 `profiles\final_offsets.txt`에도 저장됩니다
@@ -224,6 +224,6 @@ AMD Ryzen PBO Studio는 여가 시간에 개인적으로 개발하는 오픈소�
 - [SMUDebugTool](https://github.com/irusanov/SMUDebugTool)(GPL-3.0): SMU 명령 정의 및 PM Table 레이아웃 참조 구현
 - [ryzen-smu-cli](https://github.com/rawhide-kobayashi/ryzen-smu-cli)(GPL-3.0): `inpoutx64.dll` 하드웨어 접근 구성 요소 제공
 - [y-cruncher](https://www.numberworld.org/y-cruncher/): 스트레스 테스트 엔진, Copyright Alexander J. Yee
-- [PawnIO](https://pawnio.eu): 사용자가 별도로 설치하는 필수 커널 드라이버
+- [PawnIO](https://pawnio.eu)(GPL-2.0): 필수 커널 드라이버. 공식 설치 파일을 동봉하며 드라이버가 없을 때 자동으로 설치
 
 전체 고지는 [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt)를 참조하세요.

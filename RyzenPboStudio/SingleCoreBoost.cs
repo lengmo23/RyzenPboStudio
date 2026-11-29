@@ -194,14 +194,14 @@ internal sealed class SingleCoreBoost : IDisposable
             for (int attempt = 0; attempt < 2 && !ct.IsCancellationRequested; attempt++)
             {
                 if (!WaitForLoad(slot, ct) && !ct.IsCancellationRequested)
-                    Log.Write(L.F("Core {0}: timed out waiting for the load", slot), "WARN");
+                    Log.Write(L.F("Core {0}: timed out waiting for the load", $"{slot:D2}"), "WARN");
                 long err0 = load.Errors;
                 if (ct.WaitHandle.WaitOne(SettleMs)) break;
                 r = Sample(slot, ct);
                 if (ct.IsCancellationRequested) { r = null; break; }
                 r = r with { Errors = load.Errors - err0 };
                 if (r.Valid || attempt == 1) break;
-                Log.Write(L.F("Core {0}: invalid sample, measuring again", slot), "WARN");
+                Log.Write(L.F("Core {0}: invalid sample, measuring again", $"{slot:D2}"), "WARN");
             }
             if (r == null) break;
 
@@ -404,7 +404,7 @@ internal sealed class SingleCoreBoost : IDisposable
     }
 
     private static string InvalidReason(ScbRow r) =>
-        r.BusiestSlot >= 0 && r.BusiestSlot != r.Slot ? L.F("load on Core {0}", r.BusiestSlot)
+        r.BusiestSlot >= 0 && r.BusiestSlot != r.Slot ? L.F("load on Core {0}", $"{r.BusiestSlot:D2}")
         : r.Occ < MinOcc ? L.F("load {0:F0}%", r.Occ)
         : L.F("power {0:F1} W", r.Power);
 
@@ -428,7 +428,7 @@ internal sealed class SingleCoreBoost : IDisposable
     /// <summary>One data line per core; the pass it belongs to is logged once before the rows.</summary>
     public void LogRow(ScbRow r)
     {
-        var sb = new StringBuilder($"CCD{r.Ccd} Core {r.Slot,-2} {RankLabel(CcdRank(r.Slot)),-5} " +
+        var sb = new StringBuilder($"CCD{r.Ccd} Core {r.Slot:D2} {RankLabel(CcdRank(r.Slot)),-5} " +
                                    $"FREQ {r.Freq,5:F0}  EFF {r.EffFreq,5:F0}  VID {r.Vid:F3}  TEL {r.Tel:F3}  CORE VID {r.CoreVid:F3}  " +
                                    $"TEMP {r.Temp,4:F1}  PWR {r.Power,4:F1}W");
         if (r.Errors > 0) sb.Append($"  ERR {r.Errors}");
@@ -456,7 +456,7 @@ internal sealed class SingleCoreBoost : IDisposable
             }, ct);
 
         string text = scb.Summary(rows, ct.IsCancellationRequested);
-        foreach (string line in text.Split('\n')) Log.Write(line);
+        Log.Write(text);
         win.SetSummary(text);
         return true;
     }
@@ -478,14 +478,14 @@ internal sealed class SingleCoreBoost : IDisposable
             var hi = g.MaxBy(volt)!;
             string vid = perCore ? "Core VID" : "VID";
             double fMin = g.Min(r => r.Freq), fMax = g.Max(r => r.Freq), vLo = volt(lo), vHi = volt(hi);
-            sb.Append(L.F("\nCCD{0}: frequency {1:F0}–{2:F0} MHz, {3} {4:F3} V (Core {5}) – {6:F3} V (Core {7})", g.Key, fMin, fMax, vid, vLo, lo.Slot, vHi, hi.Slot));
+            sb.Append(L.F("\nCCD{0}: frequency {1:F0}–{2:F0} MHz, {3} {4:F3} V (Core {5}) – {6:F3} V (Core {7})", g.Key, fMin, fMax, vid, vLo, $"{lo.Slot:D2}", vHi, $"{hi.Slot:D2}"));
         }
         var errs = rows.Where(r => r.Errors > 0).ToList();
         if (errs.Count > 0)
-            sb.Append(L.T("\nComputation errors: ") + string.Join(L.T(", "), errs.Select(r => $"Core {r.Slot} ×{r.Errors}")));
+            sb.Append(L.T("\nComputation errors: ") + string.Join(L.T(", "), errs.Select(r => $"Core {r.Slot:D2} ×{r.Errors}")));
         var invalid = rows.Where(r => !r.Valid).Select(r => r.Slot).ToList();
         if (invalid.Count > 0)
-            sb.Append(L.T("\nInvalid: Core ") + string.Join(L.T(", "), invalid));
+            sb.Append(L.T("\nInvalid: Core ") + string.Join(L.T(", "), invalid.Select(s => $"{s:D2}")));
         return sb.ToString();
     }
 

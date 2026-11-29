@@ -60,11 +60,11 @@ internal static class RyzenSmu
         return ((uint)index / coresPerCcd, (uint)index % coresPerCcd);
     }
 
-    // SMU slots include fused-off cores and follow CCD-major MakeCoreMask addressing.
-    private static bool[]? _slotDisabled; // Fused-off status by SMU slot.
+    // SMU slots include fused-off and BIOS-disabled cores and follow CCD-major MakeCoreMask addressing.
+    private static bool[]? _slotDisabled; // Fused-off or BIOS-disabled status by SMU slot.
     private static int[]? _slotOsCore; // SMU slot to OS core; -1 when disabled.
 
-    /// <summary>Builds and caches SMU slots from coreDisableMap; caller holds IoLock.</summary>
+    /// <summary>Builds and caches SMU slots from coreDisableMap plus BIOS-disabled cores; caller holds IoLock.</summary>
     private static void EnsureSlotMap(Cpu cpu)
     {
         if (_slotDisabled != null) return;
@@ -74,17 +74,37 @@ internal static class RyzenSmu
         if (perCcd <= 0) perCcd = 8;
         int n = ccds * perCcd;
         var dis = new bool[n];
-        var os = new int[n];
-        int next = 0;
         for (int s = 0; s < n; s++)
         {
             int ccd = s / perCcd;
             uint map = topo.coreDisableMap != null && ccd < topo.coreDisableMap.Length ? topo.coreDisableMap[ccd] : 0;
             dis[s] = ((map >> (s % perCcd)) & 1) != 0;
-            os[s] = dis[s] ? -1 : next++;
         }
+        MaskBiosDisabled(cpu, dis);
+        var os = new int[n];
+        int next = 0;
+        for (int s = 0; s < n; s++) os[s] = dis[s] ? -1 : next++;
         _slotDisabled = dis;
         _slotOsCore = os;
+    }
+
+    /// <summary>BIOS CCD Control powers cores off without changing the fuses, so the fused map still lists them and
+    /// their CO reads fail. When the OS sees fewer cores than the fused map, the slots whose CO read fails are marked
+    /// disabled, but only if their count equals the shortfall; a locked SMU interface fails every slot and is left alone.</summary>
+    private static void MaskBiosDisabled(Cpu cpu, bool[] dis)
+    {
+        int missing = dis.Count(d => !d) - SystemInfo.GetPhysicalCoreCount();
+        if (missing <= 0) return;
+        var failed = Enumerable.Range(0, dis.Length).Where(s => !dis[s]).ToList();
+        // Re-probe the failures: a busy mailbox can fail an active core, a powered-off core fails every time.
+        for (int round = 0; round < 3 && failed.Count > missing; round++)
+            failed = failed.Where(s =>
+            {
+                var (ccd, core) = MapIndex(cpu, s);
+                return TryReadMargin(cpu, ccd, core) == null;
+            }).ToList();
+        if (failed.Count != missing) return;
+        foreach (int s in failed) dis[s] = true;
     }
 
     /// <summary>Counts SMU slots including disabled cores; falls back to OS core count.</summary>
@@ -151,6 +171,31 @@ internal static class RyzenSmu
             if (raw.HasValue) return DecodeMargin(raw.Value);
         }
         return null;
+    }
+
+    /// <summary>Logged when the board keeps the SMU CO / PBO interface locked (A620, B840, most laptops).</summary>
+    public static string InterfaceLockedHint =>
+        L.T("This board has not enabled the SMU interface (common on A620 / B840 boards and laptops); CO / PBO cannot be adjusted");
+
+    /// <summary>Reads CO on the first active core; false when the CPU cannot be initialized or the SMU rejects the read.</summary>
+    public static bool ProbeCoInterface()
+    {
+        try
+        {
+            lock (IoLock)
+            {
+                var cpu = GetCpu();
+                EnsureSlotMap(cpu);
+                for (int i = 0; i < _slotDisabled!.Length; i++)
+                {
+                    if (_slotDisabled[i]) continue;
+                    var (ccd, core) = MapIndex(cpu, i);
+                    return TryReadMargin(cpu, ccd, core).HasValue;
+                }
+                return false;
+            }
+        }
+        catch { return false; }
     }
 
     /// <summary>Reads all physical-core CO offsets; failed reads produce zero.</summary>

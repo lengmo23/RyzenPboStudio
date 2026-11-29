@@ -134,7 +134,7 @@ Ajuste de CO:
 Clique no **ícone de engrenagem** no canto inferior esquerdo para abrir **Configurações**:
 
 - **Geral**: idioma, confirmar antes de sair e **Modo avançado** (pula avisos rotineiros de teste / recuperação / inicialização e desbloqueia **Gravar na BIOS**)
-- **Atualizações**: verificar atualizações ao iniciar
+- **Atualizações**: verificar atualizações ao iniciar; a nova versão é baixada em segundo plano e instalada com uma reinicialização, sem janela de console
 - **Monitor**: intervalo de atualização (`100–10000 ms`, padrão `500 ms`)
 - **Dados**: atalhos para abrir `profiles` e `logs`
 
@@ -147,7 +147,7 @@ O inglês é embutido e a pasta `lang\` traz 9 traduções (`zh-Hans`, `zh-Hant`
 | Processador | AMD Ryzen séries 5000 / 7000 / 9000                                                                      |
 | Sistema     | Windows 10 / 11 x64                                                                                      |
 | Runtime     | [.NET 8 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/8.0) (dispensável com `-net8contained.zip`) |
-| Driver      | [PawnIO](https://pawnio.eu) (obrigatório; sem ele o programa não inicia)                                 |
+| Driver      | [PawnIO](https://pawnio.eu) (obrigatório; se faltar, o programa oferece a instalação silenciosa do instalador incluído) |
 | Permissão   | Administrador                                                                                            |
 
 Suporte por geração:
@@ -166,7 +166,7 @@ Suporte por geração:
    - **`-lite.zip`**: inclui y-cruncher, precisa de .NET 8 Desktop Runtime instalado
    - **`-net8contained.zip`**: traz .NET 8 Runtime e y-cruncher embutidos, roda direto sem instalar .NET 8
    - `-update.zip` e `-net8patch-rt*.zip` são apenas para atualização automática, não incluem y-cruncher e não servem para a primeira instalação
-2. Instale o [PawnIO](https://pawnio.eu) e execute `AMD Ryzen PBO Studio.exe` como administrador
+2. Execute `AMD Ryzen PBO Studio.exe` como administrador; se o [PawnIO](https://pawnio.eu) não estiver instalado, clique em **Concordar** para instalá-lo
 3. Em **Ajuste de PBO**, verifique se frequências por núcleo, CO e leituras de energia estão normais
 4. Vá para **Teste de estabilidade**, escolha modo, escopo e ajuste de CO e clique em **Iniciar**
 5. Ao passar tudo, o **Log de execução** lista os CO e CS aprovados e o CO final também é gravado em `profiles\final_offsets.txt`
@@ -224,6 +224,6 @@ Este projeto é distribuído sob a [GNU General Public License v3.0](LICENSE). C
 - [SMUDebugTool](https://github.com/irusanov/SMUDebugTool) (GPL-3.0): referência de comandos SMU e layout de PM Table
 - [ryzen-smu-cli](https://github.com/rawhide-kobayashi/ryzen-smu-cli) (GPL-3.0): fornece `inpoutx64.dll`
 - [y-cruncher](https://www.numberworld.org/y-cruncher/): motor de testes de estresse, copyright Alexander J. Yee
-- [PawnIO](https://pawnio.eu): driver de kernel obrigatório instalado separadamente pelo usuário
+- [PawnIO](https://pawnio.eu) (GPL-2.0): driver de kernel obrigatório; o instalador oficial está incluído e é executado silenciosamente quando o driver falta
 
 Consulte [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt) para os avisos completos.

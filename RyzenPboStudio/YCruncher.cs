@@ -171,6 +171,11 @@ internal static partial class YCruncher
         CloseHandle(job);
     }
 
+    public const int MaxSilentExits = 3;
+
+    /// <summary>True when the last stress run stopped because y-cruncher crashed on launch every time.</summary>
+    public static bool LaunchFailed { get; private set; }
+
     /// <summary>
     /// Runs the requested algorithms for the requested iterations.
     /// Automatic errors back off the mapped physical core and restart the round;
@@ -189,6 +194,8 @@ internal static partial class YCruncher
         string ycDir = Path.GetDirectoryName(yc)!;
         var current = new List<int>(offsets);
         string algoLabel = string.Join("+", algorithms); // Used in durable history and logs.
+        LaunchFailed = false;
+        int silentExits = 0;   // consecutive abnormal exits with no output: y-cruncher crashes on launch
 
         while (true)
         {
@@ -196,7 +203,6 @@ internal static partial class YCruncher
                 return (false, current);
 
             string scope = scopeLabel ?? L.T("all cores");
-            Log.Write(L.F("=== Starting {0} rounds of {1} · {2} s per round · Scope {3} ===", iterations, algoLabel, durationSeconds, scope));
             List<string> args;
             if (logicalCores is { Count: > 0 })
             {
@@ -210,7 +216,8 @@ internal static partial class YCruncher
                 args = new List<string> { "skip-warnings", "stress", $"-D:{durationSeconds}" };
                 args.AddRange(algorithms);
             }
-            Log.Write(L.T("Run: ") + $"{yc} {string.Join(' ', args)}");
+            Log.Write(L.F("=== Starting {0} rounds of {1} · {2} s per round · Scope {3} ===", iterations, algoLabel, durationSeconds, scope)
+                      + "\n" + L.T("Run: ") + $"{yc} {string.Join(' ', args)}");
 
             var ycLog = new StringBuilder();
             bool testStarted = false;
@@ -358,6 +365,13 @@ internal static partial class YCruncher
                 string full = ycLog.ToString();
                 string tail = full.Length > 500 ? full[^500..] : full;
                 Log.Write($"yc_log: {tail}");
+                silentExits = full.Length == 0 ? silentExits + 1 : 0;
+                if (silentExits >= MaxSilentExits)
+                {
+                    LaunchFailed = true;
+                    Log.Write(L.F("y-cruncher crashed on launch {0} times in a row; test stopped. Check that the Visual C++ runtime is fully installed", MaxSilentExits), "ERROR");
+                    return (false, current);
+                }
                 Log.Write(L.F("Restarting {0} rounds in 3 s...", iterations));
                 if (token.WaitHandle.WaitOne(3000))
                     return (false, current);
@@ -382,8 +396,8 @@ internal static partial class YCruncher
             .Select(RyzenSmu.OsCoreToSlot)
             .Distinct().OrderBy(x => x).ToList();
 
-        Log.Write(L.F("Failing logical cores: [{0}]", string.Join(", ", crashedLogical)), "WARN");
-        Log.Write(L.F("Physical cores: [{0}]", string.Join(", ", crashedSlots)), "WARN");
+        Log.Write(L.F("Failing logical cores: [{0}]", string.Join(", ", crashedLogical)) + "  "
+                  + L.F("Physical cores: [{0}]", string.Join(", ", crashedSlots)), "WARN");
 
         if (!autoAdjust)
         {

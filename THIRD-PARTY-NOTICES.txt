@@ -55,9 +55,16 @@ notice ("Read Me.txt" inside the y-cruncher distribution).
 PawnIO
 ------
 Website: https://pawnio.eu
+Source: https://github.com/namazso/PawnIO
+Installer releases: https://github.com/namazso/PawnIO.Setup
+License: GNU General Public License v2.0
 
-PawnIO is a required runtime dependency (kernel driver) installed separately by
-the user. It is not distributed with this application.
+PawnIO is a required runtime dependency (kernel driver). The official,
+unmodified PawnIO installer (PawnIO_setup.exe, signed by namazso) ships with
+this application as tools\PawnIO\PawnIO_setup.exe. When the driver is missing,
+the application asks the user and then runs the installer silently as a separate
+process. The PawnIO source
+code is available at the URLs above.
 
 ---
 
