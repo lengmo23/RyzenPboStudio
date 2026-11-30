@@ -134,7 +134,7 @@ CO-Anpassung:
 Klicken Sie auf das **Zahnrad-Symbol** unten in der linken Seitenleiste, um die **Einstellungen** zu öffnen:
 
 - **Allgemein**: Sprache, Vor dem Beenden bestätigen und **Expertenmodus** (überspringt Routine-Dialoge für Test / Wiederherstellung / Autostart und entsperrt **Ins BIOS schreiben**)
-- **Updates**: beim Start nach Updates suchen
+- **Updates**: beim Start nach Updates suchen; eine neue Version wird im Hintergrund heruntergeladen und mit einem Neustart installiert, ohne Konsolenfenster
 - **Monitor**: Aktualisierungsintervall (`100–10000 ms`, Standard `500 ms`)
 - **Daten**: Schnellzugriff auf die Ordner `profiles` und `logs`
 
@@ -147,7 +147,7 @@ Englisch ist integriert; `lang\` enthält 9 Übersetzungen (`zh-Hans`, `zh-Hant`
 | Prozessor     | AMD Ryzen 5000 / 7000 / 9000 Serie                                                                     |
 | Betriebssystem | Windows 10 / 11 x64                                                                                    |
 | Laufzeit      | [.NET 8 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/8.0) (bei `-net8contained.zip` nicht nötig) |
-| Treiber       | [PawnIO](https://pawnio.eu) (erforderlich; ohne Treiber startet das Programm nicht)                    |
+| Treiber       | [PawnIO](https://pawnio.eu) (erforderlich; fehlt er, bietet das Programm die stille Installation des mitgelieferten Installers an) |
 | Berechtigung  | Administrator                                                                                          |
 
 Funktionsunterstützung nach Generation:
@@ -166,7 +166,7 @@ Funktionsunterstützung nach Generation:
    - **`-lite.zip`**: mit y-cruncher, benötigt installiertes .NET 8 Desktop Runtime
    - **`-net8contained.zip`**: mit integrierter .NET 8 Runtime und y-cruncher, ohne separates .NET 8 lauffähig
    - `-update.zip` und `-net8patch-rt*.zip` sind nur für die In-App-Aktualisierung gedacht, enthalten kein y-cruncher und sind nicht für die Erstinstallation geeignet
-2. Installieren Sie [PawnIO](https://pawnio.eu) und starten Sie `AMD Ryzen PBO Studio.exe` als Administrator
+2. Starten Sie `AMD Ryzen PBO Studio.exe` als Administrator; ist [PawnIO](https://pawnio.eu) nicht installiert, klicken Sie auf **Zustimmen**, um es zu installieren
 3. Prüfen Sie auf **PBO-Tuning**, ob Kerntakte, CO-Werte und Leistungsanzeigen normal gelesen werden
 4. Wählen Sie auf **Stabilitätstest** Modus, Bereich und CO-Anpassung und klicken Sie auf **Start**
 5. Nach bestandenem Test stehen CO und CS im **Laufprotokoll**; die endgültigen CO-Werte werden zusätzlich in `profiles\final_offsets.txt` geschrieben
@@ -224,6 +224,6 @@ Dieses Projekt erscheint unter der [GNU General Public License v3.0](LICENSE). D
 - [SMUDebugTool](https://github.com/irusanov/SMUDebugTool) (GPL-3.0): Referenz für SMU-Befehlsdefinitionen und PM-Table-Layouts
 - [ryzen-smu-cli](https://github.com/rawhide-kobayashi/ryzen-smu-cli) (GPL-3.0): stellt `inpoutx64.dll` bereit
 - [y-cruncher](https://www.numberworld.org/y-cruncher/): Stresstest-Engine, Copyright Alexander J. Yee
-- [PawnIO](https://pawnio.eu): erforderlicher Kernel-Treiber, separat vom Benutzer zu installieren
+- [PawnIO](https://pawnio.eu) (GPL-2.0): erforderlicher Kernel-Treiber; der offizielle Installer ist enthalten und wird bei fehlendem Treiber still ausgeführt
 
 Vollständige Hinweise siehe [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt).

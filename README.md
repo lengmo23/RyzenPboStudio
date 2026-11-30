@@ -134,7 +134,7 @@ CO adjustment:
 Click the **gear icon** at the bottom of the left sidebar to open **Settings**:
 
 - **General**: language, confirm before exit, and **Expert mode** (skips routine test, recovery, and boot-apply prompts and unlocks **Write to BIOS**)
-- **Updates**: check for updates at startup
+- **Updates**: check for updates at startup; a new version downloads in the background and installs with one restart, without a console window
 - **Monitor**: refresh interval (`100–10000 ms`, default `500 ms`)
 - **Data**: shortcuts to open `profiles` and `logs`
 
@@ -147,7 +147,7 @@ English is built in, and `lang\` includes 9 translations (`zh-Hans`, `zh-Hant`, 
 | CPU       | AMD Ryzen 5000 / 7000 / 9000 series                                                              |
 | OS        | Windows 10 / 11 x64                                                                              |
 | Runtime   | [.NET 8 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/8.0) (not needed for `-net8contained.zip`) |
-| Driver    | [PawnIO](https://pawnio.eu) (required; the program will not start without it)                    |
+| Driver    | [PawnIO](https://pawnio.eu) (required; if missing, the program offers to install the bundled installer silently) |
 | Privilege | Administrator                                                                                    |
 
 Feature support by generation:
@@ -166,7 +166,7 @@ Feature support by generation:
    - **`-lite.zip`**: includes y-cruncher; requires .NET 8 Desktop Runtime installed
    - **`-net8contained.zip`**: bundles .NET 8 Runtime and y-cruncher; runs directly without installing .NET 8
    - `-update.zip` and `-net8patch-rt*.zip` are only for in-app updates and do not include y-cruncher
-2. Install [PawnIO](https://pawnio.eu), then run `AMD Ryzen PBO Studio.exe` as administrator
+2. Run `AMD Ryzen PBO Studio.exe` as administrator; if [PawnIO](https://pawnio.eu) is not installed, click **Agree** to install it
 3. On **PBO Tuning**, confirm that per-core frequencies, CO values, and power readings look normal
 4. Switch to **Stability Test**, choose the mode, scope, and CO adjustment mode, then click **Start**
 5. Once all tests pass, **Run Log** lists the passing CO and CS values, and the final CO is also written to `profiles\final_offsets.txt`
@@ -224,6 +224,6 @@ This project is released under the [GNU General Public License v3.0](LICENSE). B
 - [SMUDebugTool](https://github.com/irusanov/SMUDebugTool) (GPL-3.0): reference implementation for SMU command definitions and PM Table layouts
 - [ryzen-smu-cli](https://github.com/rawhide-kobayashi/ryzen-smu-cli) (GPL-3.0): provides the `inpoutx64.dll` hardware access component
 - [y-cruncher](https://www.numberworld.org/y-cruncher/): stress test engine, copyright Alexander J. Yee
-- [PawnIO](https://pawnio.eu): required kernel driver installed separately by the user
+- [PawnIO](https://pawnio.eu) (GPL-2.0): required kernel driver; the official installer is bundled and runs silently when the driver is missing
 
 See [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt) for full license notices.

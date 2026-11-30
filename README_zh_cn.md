@@ -134,7 +134,7 @@ CO 调整方式：
 点击左侧栏底部的 **齿轮图标** 打开 **设置**：
 
 - **常规**：语言、退出前确认，以及 **专家模式**（跳过常规测试 / 恢复 / 开机应用弹窗，并解锁 **写入 BIOS**）
-- **更新**：启动时自动检查更新
+- **更新**：启动时自动检查更新；新版本在后台下载，下载完成后重启一次即完成安装，不再弹出命令行窗口
 - **监控**：刷新间隔（`100～10000 ms`，默认 `500 ms`）
 - **数据**：快捷打开 `profiles` 和 `logs` 目录
 
@@ -147,7 +147,7 @@ CO 调整方式：
 | 处理器   | AMD Ryzen 5000 / 7000 / 9000 系                                                                                   |
 | 操作系统 | Windows 10 / 11 x64                                                                                               |
 | 运行库   | [.NET 8 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/8.0)（下载 `-net8contained.zip` 时免安装） |
-| 驱动     | [PawnIO](https://pawnio.eu)（必需，未安装时程序无法启动）                                                          |
+| 驱动     | [PawnIO](https://pawnio.eu)（必需，未安装时程序会提示并静默安装随附的安装包） |
 | 权限     | 管理员                                                                                                            |
 
 各代处理器的功能支持情况：
@@ -166,7 +166,7 @@ CO 调整方式：
    - **`-lite.zip`**：含 y-cruncher，需系统已安装 .NET 8 Desktop Runtime
    - **`-net8contained.zip`**：内置 .NET 8 运行时与 y-cruncher，未安装 .NET 8 可直接运行
    - `-update.zip` 与 `-net8patch-rt*.zip` 仅供程序内自动更新使用，不含 y-cruncher，请勿用于首次安装
-2. 安装 [PawnIO](https://pawnio.eu)，然后以管理员身份运行 `AMD Ryzen PBO Studio.exe`
+2. 以管理员身份运行 `AMD Ryzen PBO Studio.exe`；若未安装 [PawnIO](https://pawnio.eu)，在提示框中点「同意」即可自动安装
 3. 在 **PBO 调参** 页确认每核频率、CO 值和功耗读数正常
 4. 切换到 **稳定性测试** 页，选好测试方式、范围和 CO 调整方式，点击「开始测试」
 5. 全部通过后，**运行日志** 会列出通过的 CO 与 CS 数值，最终 CO 同时写入 `profiles\final_offsets.txt`
@@ -224,6 +224,6 @@ AMD Ryzen PBO Studio 是我利用业余时间独立开发的开源工具，每�
 - [SMUDebugTool](https://github.com/irusanov/SMUDebugTool)（GPL-3.0）：SMU 命令定义与 PM Table 布局的参考实现
 - [ryzen-smu-cli](https://github.com/rawhide-kobayashi/ryzen-smu-cli)（GPL-3.0）：提供 `inpoutx64.dll` 硬件访问组件
 - [y-cruncher](https://www.numberworld.org/y-cruncher/)：压力测试引擎，版权归 Alexander J. Yee 所有
-- [PawnIO](https://pawnio.eu)：必需的内核驱动组件，由用户单独安装
+- [PawnIO](https://pawnio.eu)（GPL-2.0）：必需的内核驱动，官方安装包随程序附带于 `tools\PawnIO\`，缺少驱动时静默安装
 
 完整声明见 [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt)。

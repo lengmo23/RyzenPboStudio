@@ -31,7 +31,7 @@ internal static class DarkTitleBar
 }
 
 /// <summary>Dark message and confirmation dialog matching the main window.</summary>
-internal sealed class ThemedDialog : Form
+internal sealed class ThemedDialog : DpiForm
 {
     private CheckBox? _check;
 
@@ -147,10 +147,11 @@ internal sealed class ThemedDialog : Form
     }
 
     /// <summary>Asks with an optional warning shown in red above the message.</summary>
-    public static bool Ask(IWin32Window owner, string text, string title, string acceptText, string cancelText, string? warning = null)
+    public static bool Ask(IWin32Window? owner, string text, string title, string acceptText, string cancelText, string? warning = null)
     {
         using var dlg = new ThemedDialog(text, title, acceptText, cancelText, warning: warning);
-        return dlg.ShowDialog(owner) == DialogResult.Yes;
+        if (owner == null) dlg.StartPosition = FormStartPosition.CenterScreen;
+        return (owner == null ? dlg.ShowDialog() : dlg.ShowDialog(owner)) == DialogResult.Yes;
     }
 
     /// <summary>Ask with a checkbox under the message; ticking it disables the accept button.</summary>

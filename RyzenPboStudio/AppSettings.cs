@@ -15,6 +15,12 @@ internal sealed class AppSettings
     /// <summary>Hidden easter egg: reveals the PBO page Write to BIOS button after the two-stage unlock.</summary>
     [JsonPropertyName("pbo_bios_unlocked"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool PboBiosUnlocked { get; set; }
+    /// <summary>Window center [x, y] at the last close; the next launch opens on that screen.</summary>
+    [JsonPropertyName("window_center"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int[]? WindowCenter { get; set; }
+    /// <summary>Window size as a multiple of the default size, set by dragging the window border; 0 is the default size.</summary>
+    [JsonPropertyName("window_zoom"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public float WindowZoom { get; set; }
 
     /// <summary>Range of the monitor sampling window entered in the settings dialog.</summary>
     public const int MinMonitorIntervalMs = 100, MaxMonitorIntervalMs = 10000;

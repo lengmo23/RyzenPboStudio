@@ -46,6 +46,16 @@ internal static class Theme
             g.FillRectangle(brush, left + i, up ? top + rows - 1 - i : top + i, 2 * (rows - i) - 1, 1);
     }
 
+    /// <summary>DPI factor for fixed pixel sizes in custom painting (radii, strokes, paddings), so a screen above 100%
+    /// looks as it did when DWM stretched the window there and 100% screens are unchanged.</summary>
+    public static float ScaleOf(Control c) => c.DeviceDpi / 96f;
+
+    /// <summary>Design pixels scaled by <paramref name="s"/>.</summary>
+    public static int Px(int px, float s) => (int)Math.Round(px * s);
+
+    /// <summary>Whole-pixel line width for a scale, so 1 px lines stay sharp.</summary>
+    public static int Stroke(float s) => Math.Max(1, (int)Math.Round(s));
+
     public static GraphicsPath RoundRect(Rectangle r, int radius)
     {
         var path = new GraphicsPath();
@@ -92,10 +102,12 @@ internal sealed class Card : Panel
         e.Graphics.Clear(Parent?.BackColor ?? BackColor);
         if (Width <= 1 || Height <= 1) return;
         e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-        var r = new Rectangle(0, 0, Width - 1, Height - 1);
-        using var path = Theme.RoundRect(r, Radius);
+        float s = Theme.ScaleOf(this);
+        int sw = Theme.Stroke(s), inset = sw / 2;
+        var r = new Rectangle(inset, inset, Width - 1 - 2 * inset, Height - 1 - 2 * inset);
+        using var path = Theme.RoundRect(r, Theme.Px(Radius, s));
         using var b = new SolidBrush(Fill);
-        using var pen = new Pen(Stroke);
+        using var pen = new Pen(Stroke, sw);
         e.Graphics.FillPath(b, path);
         e.Graphics.DrawPath(pen, path);
     }
@@ -164,7 +176,9 @@ internal sealed class PillButton : Button
         if (Width <= 1 || Height <= 1) return;
         e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
         var r = new Rectangle(0, 0, Width - 1, Height - 1);
-        using var path = Theme.RoundRect(r, Radius);
+        float s = Theme.ScaleOf(this);
+        int radius = Theme.Px(Radius, s);
+        using var path = Theme.RoundRect(r, radius);
         bool active = IsInteractive;
         Color fill = !active ? Disabled : (_pressed ? BlendDown(_hover ? Hover : Normal) : (_hover ? Hover : Normal));
         using var b = new SolidBrush(fill);
@@ -172,8 +186,9 @@ internal sealed class PillButton : Button
         if (Outline != Color.Empty)
         {
             // Inset the outline so its stroke stays within the control bounds.
-            using var op = Theme.RoundRect(new Rectangle(1, 1, Width - 3, Height - 3), Math.Max(1, Radius - 1));
-            using var pen = new Pen(active ? Outline : Theme.Border, 1.35f);
+            int sw = Theme.Stroke(s);
+            using var op = Theme.RoundRect(new Rectangle(sw, sw, Width - 1 - 2 * sw, Height - 1 - 2 * sw), Math.Max(1, radius - sw));
+            using var pen = new Pen(active ? Outline : Theme.Border, 1.35f * sw);
             e.Graphics.DrawPath(pen, op);
         }
         TextRenderer.DrawText(e.Graphics, Text, Font, r,
@@ -218,20 +233,22 @@ internal sealed class NavRailButton : Button
         g.Clear(Parent?.BackColor ?? BackColor);
         if (Width <= 2 || Height <= 2) return;
         g.SmoothingMode = SmoothingMode.AntiAlias;
+        float dpi = Theme.ScaleOf(this);
 
         if (Active || _hover)
         {
             var r = new Rectangle(0, 0, Width - 1, Height - 1);
-            using var path = Theme.RoundRect(r, 8);
+            using var path = Theme.RoundRect(r, Theme.Px(8, dpi));
             using var bg = new SolidBrush(Active ? ActiveFill : HoverFill);
             g.FillPath(bg, path);
         }
 
         if (Active)
         {
-            int barH = Math.Max(10, Height - 16);
-            var bar = new Rectangle(3, (Height - barH) / 2, 3, barH);
-            using var barPath = Theme.RoundRect(bar, 1);
+            int barH = Math.Max(10, Height - Theme.Px(16, dpi));
+            int barW = Theme.Px(3, dpi);
+            var bar = new Rectangle(barW, (Height - barH) / 2, barW, barH);
+            using var barPath = Theme.RoundRect(bar, Theme.Px(1, dpi));
             using var accent = new SolidBrush(Theme.Accent);
             g.FillPath(accent, barPath);
         }
@@ -362,7 +379,7 @@ internal sealed class AccentToggle : Control
 
         if (_hover)
         {
-            using var hoverPath = Theme.RoundRect(new Rectangle(0, 0, Width - 1, Height - 1), 6);
+            using var hoverPath = Theme.RoundRect(new Rectangle(0, 0, Width - 1, Height - 1), Theme.Px(6, Theme.ScaleOf(this)));
             using var hoverBg = new SolidBrush(Color.FromArgb(0x15, 0x1B, 0x26));
             g.FillPath(hoverBg, hoverPath);
         }
@@ -378,7 +395,7 @@ internal sealed class AccentToggle : Control
         g.FillPath(trackBrush, trackPath);
         if (!_checked)
         {
-            using var borderPen = new Pen(_hover ? Theme.SpinBorder : Theme.Border, 1f);
+            using var borderPen = new Pen(_hover ? Theme.SpinBorder : Theme.Border, Theme.Stroke(Theme.ScaleOf(this)));
             g.DrawPath(borderPen, trackPath);
         }
 
@@ -397,9 +414,23 @@ internal sealed class DarkCombo : NativeWindow
 {
     private const int FadeMs = 200;
     private const int GWL_EXSTYLE = -20, WS_EX_LAYERED = 0x80000, LWA_ALPHA = 2;
+    private const int GWL_STYLE = -16, ES_CENTER = 0x1;
+    private const int WM_PAINT = 0x000F, WM_ERASEBKGND = 0x0014, WM_SIZE = 0x0005;
 
     [StructLayout(LayoutKind.Sequential)]
     private struct RECT { public int Left, Top, Right, Bottom; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct PAINTSTRUCT
+    {
+        public IntPtr hdc;
+        public bool fErase;
+        public RECT rcPaint;
+        public bool fRestore;
+        public bool fIncUpdate;
+        [MarshalAs(UnmanagedType.ByValArray, SizeConst = 32)]
+        public byte[] rgbReserved;
+    }
 
     [StructLayout(LayoutKind.Sequential)]
     private struct COMBOBOXINFO
@@ -414,23 +445,53 @@ internal sealed class DarkCombo : NativeWindow
     [DllImport("user32.dll")] private static extern int GetWindowLong(IntPtr hwnd, int index);
     [DllImport("user32.dll")] private static extern int SetWindowLong(IntPtr hwnd, int index, int value);
     [DllImport("user32.dll")] private static extern bool SetLayeredWindowAttributes(IntPtr hwnd, uint key, byte alpha, uint flags);
+    [DllImport("user32.dll")] private static extern IntPtr BeginPaint(IntPtr hwnd, out PAINTSTRUCT lpPaint);
+    [DllImport("user32.dll")] private static extern bool EndPaint(IntPtr hwnd, ref PAINTSTRUCT lpPaint);
 
     private readonly ComboBox _combo;
+    private readonly bool _center;
     private readonly System.Windows.Forms.Timer _fade = new() { Interval = 15 };
     private readonly Stopwatch _fadeClock = new();
     private IntPtr _list;
 
-    private DarkCombo(ComboBox combo)
+    private DarkCombo(ComboBox combo, bool center)
     {
         _combo = combo;
+        _center = center;
         // The handlers keep this instance alive for as long as the combo.
-        combo.HandleCreated += (_, _) => AssignHandle(combo.Handle);
+        combo.HandleCreated += (_, _) =>
+        {
+            AssignHandle(combo.Handle);
+            CenterEdit();
+        };
         combo.HandleDestroyed += (_, _) => ReleaseHandle();
-        if (combo.IsHandleCreated) AssignHandle(combo.Handle);
+        if (combo.IsHandleCreated)
+        {
+            AssignHandle(combo.Handle);
+            CenterEdit();
+        }
         combo.DropDown += (_, _) => StartFade();
         combo.DropDownClosed += (_, _) => EndFade();
         combo.Disposed += (_, _) => _fade.Dispose();
+        combo.FontChanged += (_, _) => DropSelection();
         _fade.Tick += (_, _) => StepFade();
+    }
+
+    /// <summary>An editable combo selects its whole text when resized or given a new font; this drops that highlight
+    /// unless the user is in the box.</summary>
+    private void DropSelection()
+    {
+        if (_combo.DropDownStyle == ComboBoxStyle.DropDown && _combo.IsHandleCreated && !_combo.Focused)
+            _combo.SelectionLength = 0;
+    }
+
+    /// <summary>Centers the text of an editable (DropDown) combo's edit box.</summary>
+    private void CenterEdit()
+    {
+        if (!_center || _combo.DropDownStyle != ComboBoxStyle.DropDown) return;
+        var info = new COMBOBOXINFO { cbSize = Marshal.SizeOf<COMBOBOXINFO>() };
+        if (!GetComboBoxInfo(_combo.Handle, ref info) || info.hwndItem == IntPtr.Zero) return;
+        SetWindowLong(info.hwndItem, GWL_STYLE, GetWindowLong(info.hwndItem, GWL_STYLE) | ES_CENTER);
     }
 
     /// <summary>The drop-down list fades in: CBN_DROPDOWN arrives before the list is shown, so it starts transparent
@@ -466,7 +527,10 @@ internal sealed class DarkCombo : NativeWindow
         combo.DrawMode = DrawMode.OwnerDrawFixed;
         combo.DrawItem += (_, e) => DrawItem(combo, e, center);
         combo.EnabledChanged += (_, _) => combo.Invalidate();
-        _ = new DarkCombo(combo);
+        combo.SelectedIndexChanged += (_, _) => combo.Invalidate();
+        combo.TextChanged += (_, _) => combo.Invalidate();
+        combo.ForeColorChanged += (_, _) => combo.Invalidate();
+        _ = new DarkCombo(combo, center);
     }
 
     /// <summary>The list highlight uses the hover color instead of the system blue.</summary>
@@ -484,14 +548,24 @@ internal sealed class DarkCombo : NativeWindow
                               inList ? Theme.TextHi : cb.Enabled ? cb.ForeColor : Theme.TextLo, flags);
     }
 
-    protected override void WndProc(ref Message m)
+    private void PaintClosed(IntPtr hdc)
     {
-        base.WndProc(ref m);
-        if (m.Msg != 0x000F || !_combo.IsHandleCreated || _combo.Width <= 2 || _combo.Height <= 2) return;   // WM_PAINT
-        using var g = Graphics.FromHwnd(_combo.Handle);
+        using var g = Graphics.FromHdc(hdc);
         int bw = SystemInformation.VerticalScrollBarWidth;
         var btn = new Rectangle(_combo.Width - bw - 2, 1, bw + 1, _combo.Height - 2);
-        using (var bg = new SolidBrush(Theme.SpinButton)) g.FillRectangle(bg, btn);
+        using (var textBg = new SolidBrush(Theme.SurfaceAlt)) g.FillRectangle(textBg, 0, 0, btn.Left, _combo.Height);
+        using (var btnBg = new SolidBrush(Theme.SpinButton)) g.FillRectangle(btnBg, btn);
+
+        // An editable combo's edit box draws its own text.
+        string text = _combo.DropDownStyle == ComboBoxStyle.DropDown ? ""
+            : (_combo.SelectedIndex >= 0 ? _combo.GetItemText(_combo.Items[_combo.SelectedIndex]) : _combo.Text) ?? "";
+        var flags = TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis
+                  | (_center ? TextFormatFlags.HorizontalCenter : TextFormatFlags.Left);
+        var textRect = _center
+            ? Rectangle.FromLTRB(2, 1, btn.Left - 1, _combo.Height - 1)
+            : Rectangle.FromLTRB(6, 1, btn.Left - 2, _combo.Height - 1);
+        TextRenderer.DrawText(g, text, _combo.Font, textRect, _combo.Enabled ? _combo.ForeColor : Theme.TextLo, flags);
+
         using (var pen = new Pen(Theme.SpinBorder))
         {
             g.DrawLine(pen, btn.Left, 1, btn.Left, _combo.Height - 2);
@@ -499,12 +573,54 @@ internal sealed class DarkCombo : NativeWindow
         }
         Theme.FillArrow(g, btn, up: false, _combo.Enabled);
     }
+
+    protected override void WndProc(ref Message m)
+    {
+        if (m.Msg == WM_ERASEBKGND)
+        {
+            m.Result = (IntPtr)1;
+            return;
+        }
+        if (m.Msg == WM_SIZE && _combo.DropDownStyle == ComboBoxStyle.DropDown)
+        {
+            base.WndProc(ref m);
+            DropSelection();
+            return;
+        }
+        if (m.Msg == WM_PAINT && _combo.IsHandleCreated && _combo.Width > 2 && _combo.Height > 2)
+        {
+            // Paint the closed DropDownList directly so Win32 never flashes system white/gray chrome first.
+            BeginPaint(Handle, out var ps);
+            try { PaintClosed(ps.hdc); }
+            finally { EndPaint(Handle, ref ps); }
+            m.Result = IntPtr.Zero;
+            return;
+        }
+        base.WndProc(ref m);
+    }
 }
 
 /// <summary>Dark look for NumericUpDown: draws the border and the up / down buttons, which WinForms paints in system
-/// colors, over each WM_PAINT of the box and of its button child.</summary>
+/// colors, using BeginPaint on the spin buttons so Win32 never flashes light-gray buttons first.</summary>
 internal sealed class DarkSpin : NativeWindow
 {
+    private const int WM_PAINT = 0x000F, WM_ERASEBKGND = 0x0014;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct PAINTSTRUCT
+    {
+        public IntPtr hdc;
+        public bool fErase;
+        public int rcLeft, rcTop, rcRight, rcBottom;
+        public bool fRestore;
+        public bool fIncUpdate;
+        [MarshalAs(UnmanagedType.ByValArray, SizeConst = 32)]
+        public byte[] rgbReserved;
+    }
+
+    [DllImport("user32.dll")] private static extern IntPtr BeginPaint(IntPtr hwnd, out PAINTSTRUCT lpPaint);
+    [DllImport("user32.dll")] private static extern bool EndPaint(IntPtr hwnd, ref PAINTSTRUCT lpPaint);
+
     private readonly Control _target;
     private readonly NumericUpDown _box;
     private readonly bool _buttons;
@@ -530,23 +646,46 @@ internal sealed class DarkSpin : NativeWindow
         }
     }
 
-    protected override void WndProc(ref Message m)
+    private void PaintButtons(IntPtr hdc)
     {
-        base.WndProc(ref m);
-        if (m.Msg != 0x000F || !_target.IsHandleCreated || _target.Width <= 1 || _target.Height <= 1) return;   // WM_PAINT
-        using var g = Graphics.FromHwnd(_target.Handle);
-        using var pen = new Pen(Theme.SpinBorder);
-        if (!_buttons)
-        {
-            g.DrawRectangle(pen, 0, 0, _target.Width - 1, _target.Height - 1);
-            return;
-        }
+        using var g = Graphics.FromHdc(hdc);
         var r = _target.ClientRectangle;
         int half = r.Height / 2;
         using (var bg = new SolidBrush(Theme.SpinButton)) g.FillRectangle(bg, r);
-        g.DrawLine(pen, 0, 0, 0, r.Height);
-        g.DrawLine(pen, 0, half, r.Width, half);
+        using (var pen = new Pen(Theme.SpinBorder))
+        {
+            g.DrawLine(pen, 0, 0, 0, r.Height);
+            g.DrawLine(pen, 0, half, r.Width, half);
+        }
         Theme.FillArrow(g, new Rectangle(0, 0, r.Width, half), up: true, _box.Enabled);
         Theme.FillArrow(g, new Rectangle(0, half, r.Width, r.Height - half), up: false, _box.Enabled);
+    }
+
+    protected override void WndProc(ref Message m)
+    {
+        if (_buttons)
+        {
+            if (m.Msg == WM_ERASEBKGND)
+            {
+                m.Result = (IntPtr)1;
+                return;
+            }
+            if (m.Msg == WM_PAINT && _target.IsHandleCreated && _target.Width > 1 && _target.Height > 1)
+            {
+                BeginPaint(Handle, out var ps);
+                try { PaintButtons(ps.hdc); }
+                finally { EndPaint(Handle, ref ps); }
+                m.Result = IntPtr.Zero;
+                return;
+            }
+            base.WndProc(ref m);
+            return;
+        }
+
+        base.WndProc(ref m);
+        if (m.Msg != WM_PAINT || !_target.IsHandleCreated || _target.Width <= 1 || _target.Height <= 1) return;
+        using var g = Graphics.FromHwnd(_target.Handle);
+        using var pen = new Pen(Theme.SpinBorder);
+        g.DrawRectangle(pen, 0, 0, _target.Width - 1, _target.Height - 1);
     }
 }

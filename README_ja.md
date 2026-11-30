@@ -134,7 +134,7 @@ CO 調整方式：
 左サイドバー下部の **歯車アイコン** から **設定** を開きます：
 
 - **全般**：言語、終了前の確認、**エキスパートモード**（定型のテスト / 復旧 / 起動適用ダイアログを省略し、**BIOS に書き込み** のロックを解除）
-- **更新**：起動時にアップデートを自動確認
+- **更新**：起動時にアップデートを自動確認。新バージョンはバックグラウンドでダウンロードされ、再起動 1 回でインストールされます（コンソール画面は表示されません）
 - **モニタ**：更新間隔（`100～10000 ms`、既定 `500 ms`）
 - **データ**：`profiles` と `logs` フォルダを開くショートカット
 
@@ -147,7 +147,7 @@ CO 調整方式：
 | CPU      | AMD Ryzen 5000 / 7000 / 9000 シリーズ                                                             |
 | OS       | Windows 10 / 11 x64                                                                               |
 | ランタイム | [.NET 8 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/8.0)（`-net8contained.zip` は不要） |
-| ドライバ | [PawnIO](https://pawnio.eu)（必須。未インストールでは起動不可）                                   |
+| ドライバ | [PawnIO](https://pawnio.eu)（必須。未インストール時は同梱のインストーラーでサイレントインストールを提案） |
 | 権限     | 管理者                                                                                            |
 
 世代別の対応機能：
@@ -166,7 +166,7 @@ CO 調整方式：
    - **`-lite.zip`**：y-cruncher 同梱（.NET 8 Desktop Runtime の事前インストールが必要）
    - **`-net8contained.zip`**：.NET 8 ランタイムと y-cruncher を同梱（.NET 8 未導入でもそのまま実行可能）
    - `-update.zip` と `-net8patch-rt*.zip` はアプリ内自動更新用で y-cruncher を含まないため初回導入には使わないでください
-2. [PawnIO](https://pawnio.eu) をインストールし、`AMD Ryzen PBO Studio.exe` を管理者として実行
+2. `AMD Ryzen PBO Studio.exe` を管理者として実行。[PawnIO](https://pawnio.eu) が未インストールの場合は「同意する」をクリックすると自動でインストール
 3. **PBO 調整** ページで各コアの周波数、CO 値、電力表示が正常であることを確認
 4. **安定性テスト** ページでテスト方式・範囲・CO 調整方式を選び「開始」をクリック
 5. すべて通過すると、**実行ログ** に合格した CO と CS が表示され、最終 CO は `profiles\final_offsets.txt` にも書き込まれます
@@ -224,6 +224,6 @@ AMD Ryzen PBO Studio は余暇を使って個人で開発しているオープ�
 - [SMUDebugTool](https://github.com/irusanov/SMUDebugTool)（GPL-3.0）：SMU コマンド定義と PM Table レイアウトの参照実装
 - [ryzen-smu-cli](https://github.com/rawhide-kobayashi/ryzen-smu-cli)（GPL-3.0）：`inpoutx64.dll` ハードウェアアクセスコンポーネントの提供元
 - [y-cruncher](https://www.numberworld.org/y-cruncher/)：ストレステストエンジン、Copyright Alexander J. Yee
-- [PawnIO](https://pawnio.eu)：ユーザーが別途インストールする必須カーネルドライバ
+- [PawnIO](https://pawnio.eu)（GPL-2.0）：必須カーネルドライバ。公式インストーラーを同梱し、ドライバがない場合にサイレントインストール
 
 完全な表記は [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt) を参照してください。

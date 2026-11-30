@@ -27,14 +27,25 @@ internal static class Log
         $"run_{DateTime.Now:yyyyMMdd_HHmmss_fff}_{Environment.ProcessId}.log");
     private static StreamWriter? _writer;
     private static bool _writeFailureReported;
+    private static DateTime _lastDay;
 
     public static event Action<string>? OnLine;
 
+    /// <summary>
+    /// Writes one entry stamped with the time, and the date on the first entry of each day. INFO carries no level tag.
+    /// Further lines of a multi-line message are indented under the first; a leading newline adds a blank line before it.
+    /// </summary>
     public static void Write(string msg, string level = "INFO")
     {
-        string line = $"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] [{level}] {msg}";
+        msg = msg.Replace("\r\n", "\n");
+        bool gap = msg.StartsWith('\n');
+        var now = DateTime.Now;
         lock (FileLock)
         {
+            string stamp = now.Date != _lastDay ? $"{now:yyyy-MM-dd HH:mm:ss}" : $"{now:HH:mm:ss}";
+            _lastDay = now.Date;
+            string line = (gap ? "\r\n" : "") + $"[{stamp}] " + (level == "INFO" ? "" : $"[{level}] ")
+                          + string.Join("\r\n  ", msg.TrimStart('\n').Split('\n'));
             try
             {
                 if (_writer == null)
@@ -51,7 +62,7 @@ internal static class Log
                 if (!_writeFailureReported)
                 {
                     _writeFailureReported = true;
-                    OnLine?.Invoke($"[{DateTime.Now:yyyy-MM-dd HH:mm:ss}] [WARN] " + L.F("Failed to save the run log: {0}", e.Message));
+                    OnLine?.Invoke($"[{now:HH:mm:ss}] [WARN] " + L.F("Failed to save the run log: {0}", e.Message));
                 }
             }
             OnLine?.Invoke(line);
@@ -59,8 +70,9 @@ internal static class Log
     }
 
     /// <summary>
-    /// Per-core CO as a title line plus one aligned line per core; fused-off slots are skipped. With
-    /// <paramref name="before"/> only the changed cores are listed as "Core n  a → b".
+    /// Per-core CO as one entry: the title, then one aligned line per core; fused-off slots are skipped. A full list on
+    /// a two-CCD CPU puts CCD1 beside CCD0. With <paramref name="before"/> only the changed cores are listed, one per
+    /// line, as "Core n  a → b".
     /// </summary>
     public static void WriteCo(string title, IReadOnlyList<int> co, IReadOnlyList<int>? before = null, string level = "INFO")
     {
@@ -72,9 +84,19 @@ internal static class Log
             Write(L.F("{0} unchanged", title), level);
             return;
         }
-        Write(title, level);
-        foreach (int i in slots)
-            Write(before != null && i < before.Count ? $"Core {i,-3} {before[i],3} → {co[i],3}" : $"Core {i,-3} {co[i],3}", level);
+        var lines = new List<string> { title };
+        if (before != null)
+            lines.AddRange(slots.Select(i => i < before.Count ? $"Core {i:D2}  {before[i],3} → {co[i],3}" : $"Core {i:D2}  {co[i],3}"));
+        else
+        {
+            // The SMU numbers CCD1's slots after CCD0's.
+            int half = CoreTopology.CcdCount == 2 ? co.Count / 2 : co.Count;
+            var left = slots.Where(i => i < half).Select(i => $"Core {i:D2}  {co[i],3}").ToList();
+            var right = slots.Where(i => i >= half).Select(i => $"Core {i:D2}  {co[i],3}").ToList();
+            for (int r = 0; r < Math.Max(left.Count, right.Count); r++)
+                lines.Add(r >= right.Count ? left[r] : (r < left.Count ? left[r] : "").PadRight(16) + right[r]);
+        }
+        Write(string.Join("\n", lines), level);
     }
 }
 

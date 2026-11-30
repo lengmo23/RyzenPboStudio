@@ -19,31 +19,80 @@ namespace ZenStates.Core
         private const uint IOCTL_PIO_EXECUTE_FN = 0x841 << 2;
         private const uint IOCTL_PIO_LOAD_BINARY = 0x821 << 2;
 
+        private const string UninstallKeyPath = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\PawnIO";
+
         private readonly SafeFileHandle _handle;
         private static readonly Version _version;
 
         static PawnIo()
         {
-            // .NET 2.0 framework defaults to system architecture (x86 or x64)
-            using (RegistryKey subKey = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\PawnIO"))
+            // A throw here would be wrapped in a TypeInitializationException and poison the type
+            // for the life of the process, so every path is guarded.
+            try
             {
-                if (subKey != null)
+                _version = ReadInstalledVersion();
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Debug.WriteLine("Could not determine the installed PawnIO version: " + ex.Message);
+                _version = null;
+            }
+        }
+
+        private static Version ReadInstalledVersion()
+        {
+#if NET20
+            // .NET 2.0 framework defaults to system architecture (x86 or x64)
+            using (RegistryKey subKey = Registry.LocalMachine.OpenSubKey(UninstallKeyPath))
+            {
+                if (subKey != null && TryParseVersion(subKey.GetValue("DisplayVersion"), out Version parsed))
+                    return parsed;
+            }
+
+            return null;
+#else
+            // The uninstall key may live in either registry view depending on the installer's
+            // bitness; check the native 64-bit view first, then the 32-bit one.
+            RegistryView[] views = Utils.Is64Bit
+                ? new[] { RegistryView.Registry64, RegistryView.Registry32 }
+                : new[] { RegistryView.Registry32 };
+
+            foreach (RegistryView view in views)
+            {
+                using (RegistryKey baseKey = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, view))
+                using (RegistryKey subKey = baseKey?.OpenSubKey(UninstallKeyPath))
                 {
-                    object val = subKey.GetValue("DisplayVersion");
-                    if (!TryParseVersion(val, out _version))
-                    {
-                        _version = null;
-                    }
+                    if (subKey != null && TryParseVersion(subKey.GetValue("DisplayVersion"), out Version parsed))
+                        return parsed;
                 }
             }
+
+            return null;
+#endif
         }
 
         private PawnIo(SafeFileHandle handle) => _handle = handle;
 
         /// <summary>
         /// Gets a value indicating whether PawnIO is installed on the system.
+        /// The device check covers drivers installed without the official uninstall entry.
         /// </summary>
-        public static bool IsInstalled => Version != null;
+        public static bool IsInstalled => Version != null || IsDeviceAvailable;
+
+        /// <summary>
+        /// Whether the PawnIO device can be opened, i.e. the driver is loaded right now.
+        /// </summary>
+        public static bool IsDeviceAvailable
+        {
+            get
+            {
+                IntPtr handle = CreateFile(@"\\?\GLOBALROOT\Device\PawnIO", FileAccess.GENERIC_READ | FileAccess.GENERIC_WRITE, 0x00000003, IntPtr.Zero, CreationDisposition.OPEN_EXISTING, FileAttributes.None, IntPtr.Zero);
+                if (handle == IntPtr.Zero || handle.ToInt64() == -1)
+                    return false;
+                CloseRawHandle(handle);
+                return true;
+            }
+        }
 
         /// <summary>
         /// Retrieves the version information for the installed PawnIO.

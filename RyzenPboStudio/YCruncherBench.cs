@@ -64,6 +64,7 @@ internal static partial class YCruncher
         string yc = FindExe();
         string ycDir = Path.GetDirectoryName(yc)!;
         var current = new List<int>(offsets);
+        LaunchFailed = false;
 
         Log.Write(L.T("YC018 is a fixed-size benchmark: it always uses all cores, Rounds is the number of runs, and Seconds per round is ignored"));
         string size = PickBenchSize();

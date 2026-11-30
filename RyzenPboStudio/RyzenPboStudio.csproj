@@ -10,14 +10,16 @@
     <RootNamespace>RyzenPboStudio</RootNamespace>
     <AssemblyName>AMD Ryzen PBO Studio</AssemblyName>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <ApplicationIcon>..\ICON.ico</ApplicationIcon>
-    <Version>4.0.0</Version>
+    <Version>4.0.2</Version>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <!-- Assembly metadata shown in the executable's Details properties. -->
     <Product>AMD Ryzen PBO Studio</Product>
     <Authors>@lengmo23</Authors>
     <Company>@lengmo23</Company>
     <Copyright>Copyright © 2026 @lengmo23. Licensed under GPL-3.0.</Copyright>
-    <Description>AMD Ryzen Curve Optimizer（CO）测试与自动调整工具</Description>
+    <Description>AMD Ryzen PBO 调参、稳定性测试与内存超频工具</Description>
     <!-- Fix the build date at compile time instead of reading file timestamps at runtime. -->
     <BuildDate>$([System.DateTime]::Now.ToString("yyyy-MM-dd"))</BuildDate>
     <!-- CPU detection uses registry and Win32 APIs instead of wmic. -->
@@ -75,7 +77,7 @@
 
   <Target Name="ReportMemOcContractLock" BeforeTargets="Build">
     <Message Condition="'$(ActiveMemOcNativePath)' != ''" Importance="high"
-             Text="[MemoryOC Contract Lock] Bundling prebuilt closed-source MemOcNative.dll ($(ActiveMemOcNativePath)). Its encrypted payload is contract-locked to MemoryOcBridge.cs (IMemoryOcHost, IMemoryOcButton, IMemoryOcPage, IMemoryOcEntry, and handshake constants). Modifying those bridge interfaces, signatures, or salts will break compatibility and cause Memory OC to fall back to unavailable." />
+             Text="[MemoryOC Contract Lock] Bundling prebuilt closed-source MemOcNative.dll ($(ActiveMemOcNativePath)). Its encrypted payload is contract-locked to MemoryOcBridge.cs (IMemoryOcHost, IMemoryOcButton, IMemoryOcCardDialog, IMemoryOcPage, IMemoryOcEntry, and handshake constants). Modifying those bridge interfaces, signatures, or salts will break compatibility and cause Memory OC to fall back to unavailable." />
     <Message Condition="'$(ActiveMemOcNativePath)' == ''" Importance="high"
              Text="[MemoryOC Contract Lock] MemOcNative.dll not found; building with the built-in Memory OC unavailable placeholder." />
   </Target>
@@ -105,11 +107,39 @@
              Text="y-cruncher not found locally; published without it (user supplies it in tools\y-cruncher\)." />
   </Target>
 
-  <!-- Publish bundled DRAM preset folders under dram\ when present. -->
+  <!-- The official PawnIO installer ships as tools\PawnIO\PawnIO_setup.exe; its SHA-256 is stored in assembly
+       metadata so the program runs only this exact file. -->
+  <PropertyGroup>
+    <PawnIoSetupPath>$(MSBuildProjectDirectory)\..\PawnIO_setup.exe</PawnIoSetupPath>
+  </PropertyGroup>
+
+  <Target Name="EmbedPawnIoSetupHash" BeforeTargets="GetAssemblyAttributes" Condition="Exists('$(PawnIoSetupPath)')">
+    <GetFileHash Files="$(PawnIoSetupPath)" Algorithm="SHA256">
+      <Output TaskParameter="Hash" PropertyName="PawnIoSetupSha256" />
+    </GetFileHash>
+    <ItemGroup>
+      <AssemblyMetadata Include="PawnIoSetupSha256" Value="$(PawnIoSetupSha256)" />
+    </ItemGroup>
+  </Target>
+
+  <Target Name="CopyPawnIoToPublish" AfterTargets="Publish">
+    <!-- Ship only the installer signed by the PawnIO author. -->
+    <Exec Condition="Exists('$(PawnIoSetupPath)')"
+          Command="powershell.exe -NoProfile -ExecutionPolicy Bypass -Command &quot;Import-Module (Join-Path $PSHOME 'Modules\Microsoft.PowerShell.Security\Microsoft.PowerShell.Security.psd1'); $s = Get-AuthenticodeSignature -LiteralPath '$(PawnIoSetupPath)'; if ($s.Status -ne 'Valid' -or $s.SignerCertificate.Subject -notmatch 'CN=namazso\.eu') { Write-Error ('Invalid PawnIO installer signature: ' + $s.Status); exit 1 }&quot;" />
+    <Copy Condition="Exists('$(PawnIoSetupPath)')"
+          SourceFiles="$(PawnIoSetupPath)"
+          DestinationFolder="$(PublishDir)tools\PawnIO"
+          SkipUnchangedFiles="true" />
+    <Message Condition="!Exists('$(PawnIoSetupPath)')" Importance="high"
+             Text="PawnIO_setup.exe not found; published without it." />
+  </Target>
+
+  <!-- Publish bundled DRAM preset folders under dram\ when present, replacing what an earlier publish left. -->
   <Target Name="CopyDramPresetsToPublish" AfterTargets="Publish">
     <ItemGroup>
       <DramPresetFile Include="..\dram-presets\**\*" />
     </ItemGroup>
+    <RemoveDir Condition="'@(DramPresetFile)' != ''" Directories="$(PublishDir)dram" />
     <Copy Condition="'@(DramPresetFile)' != ''"
           SourceFiles="@(DramPresetFile)"
           DestinationFiles="@(DramPresetFile->'$(PublishDir)dram\%(RecursiveDir)%(Filename)%(Extension)')"

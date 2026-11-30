@@ -10,7 +10,7 @@ internal sealed partial class MainForm
     private void ShowSettingsDialog()
     {
         var settings = AppSettings.Current;
-        using var dialog = new Form
+        using var dialog = new DpiForm
         {
             Text = L.T("Settings"),
             FormBorderStyle = FormBorderStyle.FixedDialog,
