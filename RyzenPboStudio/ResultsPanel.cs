@@ -11,7 +11,8 @@ internal sealed class ResultsPanel : Panel
     private readonly Label status;
     private readonly DataGridView grid;
     private readonly TextBox summary;
-    private readonly Panel stage, resultsView, logView;
+    private readonly TableLayoutPanel headerBar;
+    private readonly Panel stage, resultsView, logView, headerDivider;
     private PageFade? _fade;
     private Font? _gridHdrFont;
     private Font? _gridCellFont;
@@ -67,7 +68,7 @@ internal sealed class ResultsPanel : Panel
             Margin = new Padding(8, 0, 0, 0),
         };
 
-        var headerBar = new TableLayoutPanel
+        headerBar = new TableLayoutPanel
         {
             Dock = DockStyle.Top,
             Height = 38,
@@ -82,7 +83,7 @@ internal sealed class ResultsPanel : Panel
         headerBar.Controls.Add(status, 0, 0);
         headerBar.Controls.Add(HeaderActions, 1, 0);
 
-        var headerDivider = new Panel
+        headerDivider = new Panel
         {
             Dock = DockStyle.Top,
             Height = 1,
@@ -245,7 +246,8 @@ internal sealed class ResultsPanel : Panel
         }
         resultsView.Visible = results;
         logView.Visible = !results;
-        HeaderActions.Visible = results;
+        headerBar.Visible = results;   // status line and measure buttons belong to the result table
+        headerDivider.Visible = results;
         if (!results)
         {
             LogBox.SelectionStart = LogBox.TextLength;

@@ -1,9 +1,9 @@
-using System.Collections.Concurrent;
+﻿using System.Collections.Concurrent;
 using System.Text;
 
 namespace RyzenPboStudio;
 
-internal sealed partial class MainForm : Form
+internal sealed partial class MainForm : Form, IMessageFilter
 {
     // Controls
     private readonly ComboBox _modeCombo = new();
@@ -96,7 +96,7 @@ internal sealed partial class MainForm : Form
         _autostartLaunch = autostartLaunch;
         Config.StepOnError = _multi.BackoffStep; // Before crash recovery reads it.
         Text = "AMD Ryzen PBO Studio";
-        ClientSize = new Size(1420, 790);
+        ClientSize = DesignSize;
         FormBorderStyle = FormBorderStyle.None;
         Padding = new Padding(1);
         MaximizeBox = false;
@@ -107,6 +107,8 @@ internal sealed partial class MainForm : Form
         TrySetIcon();
         BuildUi();
         FormClosed += (_, _) => _infoDialog.Dispose();
+        Application.AddMessageFilter(this);
+        FormClosed += (_, _) => Application.RemoveMessageFilter(this);
         SetStatus(L.T("Ready"), Theme.Success);
         Shown += async (_, _) => await RunStartupAsync();
         Load += (_, _) => FitToScreen();
@@ -163,9 +165,13 @@ internal sealed partial class MainForm : Form
     private TableLayoutPanel _rootLayout = null!;
     private Panel _pageHost = null!;
     private const int MonitorH = 256; // Keeps CCD rows tall enough to show the VID row.
-    private float _uiScale = 1f;      // Total layout scale applied by ScaleForScreen (DPI x screen).
+    private static readonly Size DesignSize = new(1420, 790);   // window size at 96 DPI and zoom 1
+    private float _uiScale = 1f;      // Total layout scale (DPI x zoom).
+    private float _zoom = Math.Max(1f, AppSettings.Current.WindowZoom);   // zoom chosen by dragging the border
     private string? _scaledScreen;    // DeviceName of the screen the layout is scaled for.
     private bool _inSizeMove;
+    private bool _resizing;           // in a border drag; the layout waits until it ends
+    private ResizePreview? _resizePreview;
     private readonly HeaderBar _headerBar = new() { Dock = DockStyle.Top, Height = 42 };
     private Control _pboPanel = null!;
     private Control _testingPanel = null!;
@@ -200,7 +206,7 @@ internal sealed partial class MainForm : Form
         return dpi > 1.01f ? dpi : 1f;
     }
 
-    /// <summary>Rescales the current layout for a screen: grown on screens larger than 1080p, shrunk to fit the work area.
+    /// <summary>Rescales the current layout for a screen: the chosen zoom, shrunk to fit the work area.
     /// Scale does not resize fonts, so font scaling is handled separately.</summary>
     private void ScaleForScreen(Screen screen)
     {
@@ -215,15 +221,21 @@ internal sealed partial class MainForm : Form
     /// <summary>Dialogs follow the extra screen scale; they are not shrunk where the window is fitted to a small screen.</summary>
     private void SyncDialogScale() => DpiForm.ScreenScale = Math.Max(1f, _uiScale / DpiFactor());
 
-    /// <summary>Scales the layout by <paramref name="rel"/>, and the control fonts too unless WinForms already did.</summary>
-    private void ApplyScale(float rel, bool fonts)
+    /// <summary>Scales the layout by <paramref name="rel"/> to the current <see cref="_uiScale"/>, and sets the control
+    /// fonts to that scale unless WinForms already scaled them. With <paramref name="windowSized"/> the window is already
+    /// at its new size, so only its contents are scaled.</summary>
+    private void ApplyScale(float rel, bool fonts, bool windowSized = false)
     {
         // Each font change would otherwise lay out its parent again; lay out the whole tree once at the end.
         SuspendLayoutTree(this);
-        if (Math.Abs(rel - 1f) > 0.005f)
+        if (fonts)
+            SetFontScale(this, _uiScale / rel, _uiScale);
+        if (Math.Abs(rel - 1f) > 0.0005f)
         {
-            if (fonts) ScaleAllFonts(this, rel);
-            Scale(new SizeF(rel, rel));
+            if (windowSized)
+                foreach (Control c in Controls) c.Scale(new SizeF(rel, rel));
+            else
+                Scale(new SizeF(rel, rel));
         }
         _memOcPage?.ResetGridColumns();
         ResumeLayoutTree(this);
@@ -241,21 +253,111 @@ internal sealed partial class MainForm : Form
         }
     }
 
-    /// <summary>Total layout scale for a screen: DPI, grown on screens larger than 1080p, shrunk to fit the work area.
+    /// <summary>Total layout scale for a screen: DPI x the chosen zoom, shrunk to fit the work area.
     /// The DPI is the window's, so it is called once the window is on that screen.</summary>
     private float TargetScale(Screen screen)
     {
-        var wa = screen.WorkingArea;
         float dpi = DpiFactor();
-        // Screens larger than 1920x1080 (work area 1032 px tall) get the share the window has there;
-        // 1080p and smaller keep the DPI scale.
-        float ratio = Math.Min(wa.Width / 1920f, wa.Height / 1032f);
-        float grow = ratio > 1.01f ? ratio / dpi : 1f;
-        float w = Width * dpi / _uiScale, h = Height * dpi / _uiScale;   // window size at the DPI scale alone
-        float extra = Math.Min(Math.Min(wa.Width / w, wa.Height / h), Math.Max(grow, 1f));
-        if (Math.Abs(extra - 1f) <= 0.01f)
-            extra = 1f;
-        return dpi * extra;
+        float zoom = Math.Min(_zoom, FitZoom(screen.WorkingArea, dpi));
+        if (Math.Abs(zoom - 1f) <= 0.01f)
+            zoom = 1f;
+        return dpi * zoom;
+    }
+
+    /// <summary>Largest zoom at which the window fits the work area.</summary>
+    private static float FitZoom(Rectangle wa, float dpi) =>
+        Math.Min(wa.Width / (DesignSize.Width * dpi), wa.Height / (DesignSize.Height * dpi));
+
+    /// <summary>Keeps a border drag at the default aspect ratio, between the default size (or the largest that fits)
+    /// and the work area, anchored at the edge or corner opposite the one dragged; returns the resulting bounds.</summary>
+    private Rectangle ConstrainSizing(int edge, IntPtr lParam)
+    {
+        const int WmszLeft = 1, WmszRight = 2, WmszTop = 3, WmszTopLeft = 4, WmszTopRight = 5, WmszBottom = 6, WmszBottomLeft = 7;
+        var r = System.Runtime.InteropServices.Marshal.PtrToStructure<SizingRect>(lParam);
+        float dpi = DpiFactor();
+        float fit = FitZoom(Screen.FromControl(this).WorkingArea, dpi);
+        float sw = (r.Right - r.Left) / (float)DesignSize.Width, sh = (r.Bottom - r.Top) / (float)DesignSize.Height;
+        float s = edge is WmszLeft or WmszRight ? sw : edge is WmszTop or WmszBottom ? sh : Math.Max(sw, sh);
+        s = Math.Clamp(s, dpi * Math.Min(1f, fit), dpi * Math.Max(1f, fit));
+        int w = (int)Math.Round(DesignSize.Width * s), h = (int)Math.Round(DesignSize.Height * s);
+        if (edge is WmszLeft or WmszTopLeft or WmszBottomLeft) r.Left = r.Right - w; else r.Right = r.Left + w;
+        if (edge is WmszTop or WmszTopLeft or WmszTopRight) r.Top = r.Bottom - h; else r.Bottom = r.Top + h;
+        System.Runtime.InteropServices.Marshal.StructureToPtr(r, lParam, false);
+        return Rectangle.FromLTRB(r.Left, r.Top, r.Right, r.Bottom);
+    }
+
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    private struct SizingRect { public int Left, Top, Right, Bottom; }
+
+    /// <summary>Child controls cover the window edges, so mouse input near an edge is taken here: the cursor shows the
+    /// resize arrow and a press starts a border drag.</summary>
+    public bool PreFilterMessage(ref Message m)
+    {
+        const int WM_MOUSEMOVE = 0x0200, WM_LBUTTONDOWN = 0x0201, WM_SYSCOMMAND = 0x0112, SC_SIZE = 0xF000;
+        if (m.Msg is not (WM_MOUSEMOVE or WM_LBUTTONDOWN) || _inSizeMove || _switchingScreen
+            || WindowState != FormWindowState.Normal || !IsHandleCreated || GetAncestor(m.HWnd, 2) != Handle)   // GA_ROOT
+            return false;
+        int ht = BorderHitTest(Cursor.Position);
+        if (ht == 0) return false;
+        if (m.Msg == WM_MOUSEMOVE)
+        {
+            Cursor.Current = ht switch
+            {
+                10 or 11 => Cursors.SizeWE,
+                12 or 15 => Cursors.SizeNS,
+                13 or 17 => Cursors.SizeNWSE,
+                _ => Cursors.SizeNESW,
+            };
+            return false;
+        }
+        // WM_NCLBUTTONDOWN with a border hit code is ignored: WS_SYSMENU without WS_THICKFRAME greys out Size.
+        ReleaseCapture();
+        SendMessage(Handle, WM_SYSCOMMAND, (IntPtr)(SC_SIZE | (ht - 9)), IntPtr.Zero);   // HTLEFT..HTBOTTOMRIGHT -> WMSZ_LEFT..WMSZ_BOTTOMRIGHT
+        return true;
+    }
+
+    /// <summary>Resize hit-test code (HTLEFT..HTBOTTOMRIGHT) for a screen point in the window's edge band; 0 elsewhere.</summary>
+    private int BorderHitTest(Point p)
+    {
+        const int HTLEFT = 10, HTRIGHT = 11, HTTOP = 12, HTTOPLEFT = 13, HTTOPRIGHT = 14, HTBOTTOM = 15, HTBOTTOMLEFT = 16, HTBOTTOMRIGHT = 17;
+        var b = Bounds;
+        if (!b.Contains(p)) return 0;
+        float dpi = DeviceDpi / 96f;
+        int grip = (int)Math.Round(5 * dpi), corner = (int)Math.Round(12 * dpi);
+        bool l = p.X < b.Left + grip, r = p.X >= b.Right - grip, t = p.Y < b.Top + grip, bt = p.Y >= b.Bottom - grip;
+        bool lc = p.X < b.Left + corner, rc = p.X >= b.Right - corner, tc = p.Y < b.Top + corner, bc = p.Y >= b.Bottom - corner;
+        if ((t && lc) || (l && tc)) return HTTOPLEFT;
+        if ((t && rc) || (r && tc)) return HTTOPRIGHT;
+        if ((bt && lc) || (l && bc)) return HTBOTTOMLEFT;
+        if ((bt && rc) || (r && bc)) return HTBOTTOMRIGHT;
+        return l ? HTLEFT : r ? HTRIGHT : t ? HTTOP : bt ? HTBOTTOM : 0;
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool ReleaseCapture();
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern IntPtr GetAncestor(IntPtr hwnd, uint flags);
+
+    /// <summary>A border drag ended: scales the layout and fonts to the new window size and keeps it as the zoom.</summary>
+    private void FinishResize()
+    {
+        float s = Width / (float)DesignSize.Width;
+        float rel = s / _uiScale;
+        _uiScale = s;
+        _zoom = Math.Max(1f, s / DpiFactor());
+        SyncDialogScale();
+        SendMessage(Handle, WM_SETREDRAW, IntPtr.Zero, IntPtr.Zero);
+        try
+        {
+            ResumeLayout(false);
+            ApplyScale(rel, fonts: true, windowSized: true);
+        }
+        finally
+        {
+            SendMessage(Handle, WM_SETREDRAW, (IntPtr)1, IntPtr.Zero);
+            RedrawWindow(Handle, IntPtr.Zero, IntPtr.Zero, 0x0001 | 0x0004 | 0x0080 | 0x0100 | 0x0400); // RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW | RDW_FRAME
+        }
     }
 
     /// <summary>Bounds of the given size centered on <paramref name="center"/>, kept inside <paramref name="wa"/>.</summary>
@@ -282,6 +384,12 @@ internal sealed partial class MainForm : Form
             var center = new Point(Left + Width / 2, Top + Height / 2);
             var wa = screen.WorkingArea;
             float rel = TargetScale(screen) / _uiScale;
+            if (Math.Abs(rel - 1f) <= 0.005f)
+            {
+                _scaledScreen = screen.DeviceName;
+                Location = PlaceInside(Size, center, wa).Location;
+                return;
+            }
             var target = PlaceInside(new Size((int)Math.Round(Width * rel), (int)Math.Round(Height * rel)), center, wa);
 
             // The overlay animates on its own thread while this one rescales the cloaked window.
@@ -401,12 +509,14 @@ internal sealed partial class MainForm : Form
         return Screen.AllScreens.FirstOrDefault(s => s.Bounds.Contains(center));
     }
 
-    private void SaveWindowCenter()
+    private void SaveWindowPlacement()
     {
         var b = WindowState == FormWindowState.Normal ? Bounds : RestoreBounds;
         int[] center = { b.X + b.Width / 2, b.Y + b.Height / 2 };
-        if (AppSettings.Current.WindowCenter is { } old && old.SequenceEqual(center)) return;
+        float zoom = _zoom > 1.005f ? MathF.Round(_zoom, 3) : 0f;
+        if (AppSettings.Current.WindowCenter is { } old && old.SequenceEqual(center) && AppSettings.Current.WindowZoom == zoom) return;
         AppSettings.Current.WindowCenter = center;
+        AppSettings.Current.WindowZoom = zoom;
         AppSettings.Current.Save();
     }
 
@@ -418,6 +528,32 @@ internal sealed partial class MainForm : Form
         _ = root.Handle;
         foreach (Control c in root.Controls) ScaleAllFonts(c, s);
         root.Font = new Font(root.Font.FontFamily, Math.Max(1f, root.Font.Size * s), root.Font.Style);
+    }
+
+    /// <summary>Font size of a control at layout scale 1, and the font last set from it.</summary>
+    private sealed class FontBase
+    {
+        public float Size;
+        public Font? Applied;
+    }
+
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Control, FontBase> FontBases = new();
+
+    /// <summary>Sets every control's font to its size at scale 1 times <paramref name="to"/>, so repeated rescaling never
+    /// drifts. A control seen for the first time, or whose font was replaced since (new controls, WinForms DPI scaling),
+    /// is taken to be laid out at <paramref name="from"/>. Handles are created first, as in <see cref="ScaleAllFonts"/>.</summary>
+    private static void SetFontScale(Control root, float from, float to)
+    {
+        _ = root.Handle;
+        foreach (Control c in root.Controls) SetFontScale(c, from, to);
+        var font = root.Font;
+        var b = FontBases.GetValue(root, _ => new FontBase());
+        if (!ReferenceEquals(b.Applied, font))
+            b.Size = font.Size / from;
+        float size = Math.Max(1f, b.Size * to);
+        if (ReferenceEquals(b.Applied, font) && Math.Abs(font.Size - size) < 0.001f) return;
+        root.Font = new Font(font.FontFamily, size, font.Style);
+        b.Applied = root.Font;
     }
 
     private void BuildUi()
@@ -2848,7 +2984,7 @@ internal sealed partial class MainForm : Form
 
     protected override void WndProc(ref Message m)
     {
-        const int WM_NCPAINT = 0x0085, WM_NCACTIVATE = 0x0086, WM_ENTERSIZEMOVE = 0x0231, WM_EXITSIZEMOVE = 0x0232;
+        const int WM_NCPAINT = 0x0085, WM_NCACTIVATE = 0x0086, WM_SIZING = 0x0214, WM_ENTERSIZEMOVE = 0x0231, WM_EXITSIZEMOVE = 0x0232;
         if (m.Msg == Program.ShowInstanceMessage)
         {
             if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
@@ -2857,10 +2993,30 @@ internal sealed partial class MainForm : Form
         }
         if (m.Msg == WM_ENTERSIZEMOVE)
             _inSizeMove = true;
+        else if (m.Msg == WM_SIZING)
+        {
+            if (!_resizing)
+            {
+                // A stretched snapshot follows the drag; the layout is scaled once when it ends.
+                _resizing = true;
+                SuspendLayout();
+                _resizePreview = ResizePreview.Start(this);
+            }
+            _resizePreview?.Track(ConstrainSizing((int)m.WParam, m.LParam));
+            m.Result = (IntPtr)1;
+            return;
+        }
         else if (m.Msg == WM_EXITSIZEMOVE)
         {
             _inSizeMove = false;
             base.WndProc(ref m);
+            if (_resizing)
+            {
+                _resizing = false;
+                FinishResize();
+                _resizePreview?.Reveal(Handle);
+                _resizePreview = null;
+            }
             RescaleIfScreenChanged();
             return;
         }
@@ -3262,6 +3418,20 @@ internal sealed partial class MainForm : Form
         bool eachCcd = _testScope == "EACH" && CoreTopology.CcdCount > 1;
         int scopeStart = eachCcd ? Math.Clamp(_scopeCcd, 0, CoreTopology.CcdCount - 1) : 0;
         int scopeEnd = eachCcd ? CoreTopology.CcdCount - 1 : 0;
+
+        // Rough y-cruncher run time of the remaining plan, without back-off reruns; YC018's time depends on the CPU.
+        if (_testMode != YCruncher.BenchMode)
+        {
+            int seqStart = Math.Max(0, _runPlan.Sequence.FindIndex(p => p.Test == seqResumePhase));
+            long PassSeconds(bool first) => _testMode switch
+            {
+                "SEQ" => _runPlan.Sequence.Skip(first ? seqStart : 0).Sum(p => (long)p.Seconds * p.Rounds),
+                "COMBO" => (long)_runPlan.ComboSeconds * _runPlan.ComboRounds * _runPlan.ComboTests.Count,
+                _ => (long)_durationSeconds * _singleRounds,
+            };
+            long seconds = PassSeconds(true) + PassSeconds(false) * (scopeEnd - scopeStart);
+            Log.Write(L.F("Estimated {0} minutes; failing cores add more time", (seconds + 59) / 60));
+        }
 
         bool allPassed = true;
         for (int pass = scopeStart; pass <= scopeEnd; pass++)
@@ -3780,7 +3950,7 @@ internal sealed partial class MainForm : Form
             Workspace.ClearInProgress();
         OnClosingForAutostart(userClosing);
         YCruncher.Kill();
-        SaveWindowCenter();
+        SaveWindowPlacement();
         base.OnFormClosing(e);
     }
 }

@@ -414,7 +414,8 @@ internal sealed class DarkCombo : NativeWindow
 {
     private const int FadeMs = 200;
     private const int GWL_EXSTYLE = -20, WS_EX_LAYERED = 0x80000, LWA_ALPHA = 2;
-    private const int WM_PAINT = 0x000F, WM_ERASEBKGND = 0x0014;
+    private const int GWL_STYLE = -16, ES_CENTER = 0x1;
+    private const int WM_PAINT = 0x000F, WM_ERASEBKGND = 0x0014, WM_SIZE = 0x0005;
 
     [StructLayout(LayoutKind.Sequential)]
     private struct RECT { public int Left, Top, Right, Bottom; }
@@ -458,13 +459,39 @@ internal sealed class DarkCombo : NativeWindow
         _combo = combo;
         _center = center;
         // The handlers keep this instance alive for as long as the combo.
-        combo.HandleCreated += (_, _) => AssignHandle(combo.Handle);
+        combo.HandleCreated += (_, _) =>
+        {
+            AssignHandle(combo.Handle);
+            CenterEdit();
+        };
         combo.HandleDestroyed += (_, _) => ReleaseHandle();
-        if (combo.IsHandleCreated) AssignHandle(combo.Handle);
+        if (combo.IsHandleCreated)
+        {
+            AssignHandle(combo.Handle);
+            CenterEdit();
+        }
         combo.DropDown += (_, _) => StartFade();
         combo.DropDownClosed += (_, _) => EndFade();
         combo.Disposed += (_, _) => _fade.Dispose();
+        combo.FontChanged += (_, _) => DropSelection();
         _fade.Tick += (_, _) => StepFade();
+    }
+
+    /// <summary>An editable combo selects its whole text when resized or given a new font; this drops that highlight
+    /// unless the user is in the box.</summary>
+    private void DropSelection()
+    {
+        if (_combo.DropDownStyle == ComboBoxStyle.DropDown && _combo.IsHandleCreated && !_combo.Focused)
+            _combo.SelectionLength = 0;
+    }
+
+    /// <summary>Centers the text of an editable (DropDown) combo's edit box.</summary>
+    private void CenterEdit()
+    {
+        if (!_center || _combo.DropDownStyle != ComboBoxStyle.DropDown) return;
+        var info = new COMBOBOXINFO { cbSize = Marshal.SizeOf<COMBOBOXINFO>() };
+        if (!GetComboBoxInfo(_combo.Handle, ref info) || info.hwndItem == IntPtr.Zero) return;
+        SetWindowLong(info.hwndItem, GWL_STYLE, GetWindowLong(info.hwndItem, GWL_STYLE) | ES_CENTER);
     }
 
     /// <summary>The drop-down list fades in: CBN_DROPDOWN arrives before the list is shown, so it starts transparent
@@ -529,7 +556,9 @@ internal sealed class DarkCombo : NativeWindow
         using (var textBg = new SolidBrush(Theme.SurfaceAlt)) g.FillRectangle(textBg, 0, 0, btn.Left, _combo.Height);
         using (var btnBg = new SolidBrush(Theme.SpinButton)) g.FillRectangle(btnBg, btn);
 
-        string text = (_combo.SelectedIndex >= 0 ? _combo.GetItemText(_combo.Items[_combo.SelectedIndex]) : _combo.Text) ?? "";
+        // An editable combo's edit box draws its own text.
+        string text = _combo.DropDownStyle == ComboBoxStyle.DropDown ? ""
+            : (_combo.SelectedIndex >= 0 ? _combo.GetItemText(_combo.Items[_combo.SelectedIndex]) : _combo.Text) ?? "";
         var flags = TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis
                   | (_center ? TextFormatFlags.HorizontalCenter : TextFormatFlags.Left);
         var textRect = _center
@@ -550,6 +579,12 @@ internal sealed class DarkCombo : NativeWindow
         if (m.Msg == WM_ERASEBKGND)
         {
             m.Result = (IntPtr)1;
+            return;
+        }
+        if (m.Msg == WM_SIZE && _combo.DropDownStyle == ComboBoxStyle.DropDown)
+        {
+            base.WndProc(ref m);
+            DropSelection();
             return;
         }
         if (m.Msg == WM_PAINT && _combo.IsHandleCreated && _combo.Width > 2 && _combo.Height > 2)
