@@ -129,33 +129,31 @@ namespace ZenStates.Core
         private const int SPD_XMP_PROF_ENABLE = 643;
         private const int SPD_XMP_DMB_CONFIG = 644;
 
-        // Vendor profiles are not always placed at the same offset after the XMP header.
-        // Use these as fallback defaults when scanning cannot identify the first profile.
+        // Profile 1..3 start at bytes 704, 768, 832 (64 bytes each); profile names live in the 64-byte header.
+        // Fall back to scanning when a module places profile 1 elsewhere.
         private const int SPD_XMP_P1_BASE = 704;
-        private const int SPD_XMP_P2_BASE = 736;
-        private const int SPD_XMP_P3_BASE = 768;
-        private const int XMP_PROFILE_SIZE = 32;
+        private const int SPD_XMP_P2_BASE = 768;
+        private const int SPD_XMP_P3_BASE = 832;
+        private const int XMP_PROFILE_SIZE = 64;
+        private const int XMP_MIN_PROFILE_BYTES = 32;
         private const int XMP_SCAN_REGION_SIZE = 192;
 
-        // Optional profile names (15 bytes each)
-        private const int SPD_XMP_P1_NAME = 758;
-        private const int SPD_XMP_P2_NAME = 773;
-        private const int SPD_XMP_P3_NAME = 788;
+        // Optional profile names (15 bytes each inside the XMP 3.0 header, bytes 640-703)
+        private const int SPD_XMP_P1_NAME = 654;
+        private const int SPD_XMP_P2_NAME = 669;
+        private const int SPD_XMP_P3_NAME = 684;
 
         private const int XMP_NAME_LEN = 15;
-
-        // Profile name strings (15 chars each) at bytes 758-767 + 840-895
-        // Name 1: 758-767 (partial, continued from overflow)
 
         // User profile names follow the user profile data blocks
         private const int SPD_XMP_P4_NAME = 875;   // bytes 875-889
         private const int SPD_XMP_P5_NAME = 890;   // bytes 890-904
 
         // XMP 3.0 per-profile offsets (relative to profile base)
-        // Verified from real DDR5 XMP 3.0 SPD data.
-        private const int XMP_OFF_VDD = 0;    // VDD voltage code  (code*5 + 1100 mV)
-        private const int XMP_OFF_VDDQ = 1;    // VDDQ voltage code (code*5 + 1100 mV)
-        private const int XMP_OFF_VPP = 2;    // VPP voltage code  (code*5 + 1500 mV)
+        // Verified from real DDR5 XMP 3.0 SPD data: byte 0 = VPP, byte 1 = VDD, byte 2 = VDDQ.
+        private const int XMP_OFF_VPP = 0;    // VPP voltage code  (bits[7:5] V + bits[4:0]*50 mV)
+        private const int XMP_OFF_VDD = 1;    // VDD voltage code
+        private const int XMP_OFF_VDDQ = 2;   // VDDQ voltage code
         private const int XMP_OFF_TCK_LSB = 5;    // tCKAVGmin LE ps
         private const int XMP_OFF_TCK_MSB = 6;
         private const int XMP_OFF_CAS_0 = 7;    // CAS latency bytes (5 bytes)
@@ -803,20 +801,24 @@ namespace ZenStates.Core
                 SPD_XMP_P3_NAME
             };
 
-            int firstProfileBase = FindFirstXmpProfileStart(spd);
-
-            if (firstProfileBase >= 0)
+            if ((enableBits & 1) != 0 && !IsLikelyXmpProfile(spd, SPD_XMP_P1_BASE))
             {
-                bases[0] = firstProfileBase;
-                bases[1] = firstProfileBase + XMP_PROFILE_SIZE;
-                bases[2] = firstProfileBase + (2 * XMP_PROFILE_SIZE);
+                int firstProfileBase = FindFirstXmpProfileStart(spd);
+
+                if (firstProfileBase >= 0)
+                {
+                    bases[0] = firstProfileBase;
+                    bases[1] = firstProfileBase + XMP_PROFILE_SIZE;
+                    bases[2] = firstProfileBase + (2 * XMP_PROFILE_SIZE);
+                }
             }
 
             for (int p = 0; p < 3; p++)
             {
                 bool enabled = ((enableBits >> p) & 1) != 0;
 
-                if (!enabled || spd.Length < bases[p] + XMP_PROFILE_SIZE)
+                // Dual XMP+EXPO modules place the EXPO block at byte 832 (Profile 3's slot).
+                if (!enabled || (p == 2 && info.HasExpo) || spd.Length < bases[p] + XMP_MIN_PROFILE_BYTES)
                     continue;
 
                 Ddr5XmpProfile profile = DecodeXmpProfile(spd, p + 1, bases[p]);
@@ -891,13 +893,13 @@ namespace ZenStates.Core
             p.ProfileNumber = profileNum;
 
             // Voltages
+            p.VppCode = B(spd, baseOff + XMP_OFF_VPP);
             p.VddCode = B(spd, baseOff + XMP_OFF_VDD);
             p.VddqCode = B(spd, baseOff + XMP_OFF_VDDQ);
-            p.VppCode = B(spd, baseOff + XMP_OFF_VPP);
 
+            p.VppMv = ProfileVoltageMv(p.VppCode);
             p.VddMv = ProfileVoltageMv(p.VddCode);
             p.VddqMv = ProfileVoltageMv(p.VddqCode);
-            p.VppMv = ProfileVoltageMv(p.VppCode);
 
             p.tCKAVGminPs = U16LE(spd, baseOff + XMP_OFF_TCK_LSB);
 
@@ -961,7 +963,7 @@ namespace ZenStates.Core
 
             int searchStart = SPD_XMP_DMB_CONFIG + 1;
             int searchEndExclusive = Math.Min(spd.Length, SPD_XMP_HEADER + XMP_SCAN_REGION_SIZE);
-            int lastStart = searchEndExclusive - XMP_PROFILE_SIZE;
+            int lastStart = searchEndExclusive - XMP_MIN_PROFILE_BYTES;
 
             if (lastStart >= searchStart)
             {
@@ -977,7 +979,7 @@ namespace ZenStates.Core
 
         private static bool IsLikelyXmpProfile(byte[] spd, int baseOff)
         {
-            if (spd == null || baseOff < 0 || spd.Length < baseOff + XMP_PROFILE_SIZE)
+            if (spd == null || baseOff < 0 || spd.Length < baseOff + XMP_MIN_PROFILE_BYTES)
                 return false;
 
             int tck = U16LE(spd, baseOff + XMP_OFF_TCK_LSB);

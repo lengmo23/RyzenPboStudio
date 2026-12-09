@@ -91,7 +91,7 @@ public interface IMemoryOcHost
     IMemoryOcButton CreateGhostButton(string text);
     IMemoryOcButton CreatePillButton(string text, int width, bool primary);
     IMemoryOcButton CreateExpoChipButton(string text, Font font, int radius, Size size, Padding margin, bool enabled);
-    Form CreateDialog(string title);
+    Form CreateDialog(string title, int icon = 0);
     IMemoryOcCardDialog CreateCardDialog(string title, int width = 520);
     GraphicsPath CreateRoundRect(Rectangle r, int radius);
     void StyleUpDown(UpDownBase box, int width);
@@ -474,7 +474,7 @@ internal sealed partial class MainForm
             return new PillButtonAdapter(chip);
         }
 
-        public Form CreateDialog(string title) => NewDialog(title);
+        public Form CreateDialog(string title, int icon = 0) => NewDialog(title, (TitleGlyph)icon);
         public IMemoryOcCardDialog CreateCardDialog(string title, int width = 520) => new CardDialogAdapter(title, width);
         public GraphicsPath CreateRoundRect(Rectangle r, int radius) => Theme.RoundRect(r, radius);
 
