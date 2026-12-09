@@ -621,6 +621,11 @@ namespace ZenStates.Core
             return res;
         }
 
+        public bool WriteMsrTx(uint msr, uint eax, uint edx, GroupAffinity affinity)
+        {
+            return _pawnAmd.WriteMsrTx(msr, eax, edx, affinity);
+        }
+
         //public void WriteIoPort(uint port, byte value) => Ring0.WriteIoPort(port, value);
         //public byte ReadIoPort(uint port) => Ring0.ReadIoPort(port);
         //public bool ReadPciConfig(uint pciAddress, uint regAddress, ref uint value) => Ring0.ReadPciConfig(pciAddress, regAddress, out value);

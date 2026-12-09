@@ -96,6 +96,7 @@ internal static class VoltageAlign
         using var dlg = new DpiForm
         {
             Text = L.T("Voltage Alignment"),
+            TitleIcon = TitleGlyph.Bolt,
             FormBorderStyle = FormBorderStyle.FixedDialog,
             MaximizeBox = false,
             MinimizeBox = false,

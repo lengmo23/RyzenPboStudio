@@ -106,11 +106,16 @@ internal sealed partial class MainForm : Form, IMessageFilter
 
         TrySetIcon();
         BuildUi();
+        // An interrupted test asks whether to continue, so that launch always shows the window.
+        _startHidden = autostartLaunch && AppSettings.Current.BackgroundStart && !Workspace.WasInterrupted();
+        SyncTray();
+        FormClosed += (_, _) => DisposeTray();
+        InitLimitGuard();
         FormClosed += (_, _) => _infoDialog.Dispose();
         Application.AddMessageFilter(this);
         FormClosed += (_, _) => Application.RemoveMessageFilter(this);
         SetStatus(L.T("Ready"), Theme.Success);
-        Shown += async (_, _) => await RunStartupAsync();
+        Shown += async (_, _) => await RunStartupOnceAsync();
         Load += (_, _) => FitToScreen();
 
         Log.OnLine += line => _logQueue.Enqueue(line);
@@ -118,6 +123,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
         _logTimer.Start();
 
         Log.Write(L.T("Program started"));
+        ProcessorIdle.RecoverIfPending();
         if (eggUnlocked) Log.Write(L.T("Congratulations! Easter egg unlocked!"));
         if (Workspace.WasInterrupted())
         {
@@ -148,8 +154,14 @@ internal sealed partial class MainForm : Form, IMessageFilter
             if (IsDisposed) return;
             await OnAutostartShownAsync();
             if (IsDisposed) return;
+            if (_startHidden) ShowBootReport();
             // Check silently; prompt only when an update is available. Skips itself once a resumed test runs.
-            if (AppSettings.Current.AutoCheckUpdate) await RunUpdateFlowAsync(manual: false);
+            // In the tray it waits until the window is opened.
+            if (AppSettings.Current.AutoCheckUpdate)
+            {
+                if (_startHidden) _updateCheckPending = true;
+                else await RunUpdateFlowAsync(manual: false);
+            }
         }
         catch (Exception e)
         {
@@ -837,6 +849,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
         try
         {
             _monitorView = new MonitorView(_headerBar, _sideRail) { Dock = DockStyle.Fill, Margin = new Padding(0) };
+            _monitorView.FreqLimitClick += OpenFreqLimit;
             return _monitorView;
         }
         catch (Exception ex)
@@ -853,6 +866,17 @@ internal sealed partial class MainForm : Form, IMessageFilter
             });
             return errCard;
         }
+    }
+
+    private void OpenFreqLimit(int ccd)
+    {
+        if (_testTask is { IsCompleted: false } || _measureTask is { IsCompleted: false } || (_memOcPage?.IsWriting ?? false) || _pboBiosWriting)
+        {
+            ThemedDialog.Show(this, L.T("Cannot change the frequency limit while a test, measurement or write is running."),
+                L.F("CCD{0} Per-Core Limit", ccd));
+            return;
+        }
+        FreqLimitDialog.Show(this, _monitorView, ccd);
     }
 
     private Control BuildConfigCard()
@@ -1133,6 +1157,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
         using var dlg = new DpiForm
         {
             Text = L.T("Select Cores"),
+            TitleIcon = TitleGlyph.Settings,
             FormBorderStyle = FormBorderStyle.FixedDialog,
             StartPosition = FormStartPosition.CenterParent,
             MaximizeBox = false,
@@ -1430,13 +1455,92 @@ internal sealed partial class MainForm : Form, IMessageFilter
         const string devName = "lengmo23 (", devHandle = "@冷漠OC";
         LinkLine(devName + devHandle + ")", devName.Length, devHandle.Length, DouyinUrl);
 
-        Line(L.T("Co-developer"), 16F, Theme.Accent, bold: true, top: 14);
-        LinkLine(CoDevHandle + L.T(" (Memory OC)"), 0, CoDevHandle.Length, CoDevDouyinUrl);
+        // Co-developer and special thanks share two left-aligned columns (name, role) so their rows line up;
+        // the blocks sit 28 px right of center (a left margin of twice that).
+        Label PairCell(string text, int right) => new()
+        {
+            Text = text.Trim(),
+            AutoSize = true,
+            Anchor = AnchorStyles.Left,
+            ForeColor = Theme.TextHi,
+            BackColor = Theme.Surface,
+            Font = new Font(Theme.FontFamily, 10.5F),
+            Margin = new Padding(0, 0, right, 2),
+        };
+        var coRow = (PairCell(CoDevHandle, 18), PairCell(L.T(" (Memory OC)"), 0));
+        var thankRows = new[]
+        {
+            (PairCell("@古腾古腾咕咚咚", 18), PairCell(L.T(" (core design guidance)"), 0)),
+            (PairCell("@记性差", 18), PairCell(L.T(" (Per-Core Limit)"), 0)),
+            (PairCell("@阿肝", 18), PairCell(L.T(" (feature ideas and testing)"), 0)),
+            (PairCell("@Yee", 18), PairCell(L.T(" (core software testing)"), 0)),
+        };
+        var allRows = thankRows.Prepend(coRow).ToArray();
+        int nameW = allRows.Max(r => r.Item1.PreferredSize.Width + r.Item1.Margin.Horizontal);
+        int roleW = allRows.Max(r => r.Item2.PreferredSize.Width + r.Item2.Margin.Horizontal);
+        TableLayoutPanel Pairs(IEnumerable<(Label Name, Label Role)> rows)
+        {
+            var t = new TableLayoutPanel
+            {
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                ColumnCount = 2,
+                Anchor = AnchorStyles.None,
+                BackColor = Theme.Surface,
+                Margin = new Padding(56, 0, 0, 0),
+            };
+            t.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, nameW));
+            t.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, roleW));
+            foreach (var (name, role) in rows)
+            {
+                t.Controls.Add(name);
+                t.Controls.Add(role);
+            }
+            return t;
+        }
 
-        Line(L.T("Special Thanks"), 16F, Theme.Accent, bold: true, top: 14);
-        Line("@古腾古腾咕咚咚" + L.T(" (guidance and suggestions)"), 10.5F, Theme.TextHi);
-        Line("@阿肝" + L.T(" (feature ideas and testing)"), 10.5F, Theme.TextHi);
-        Line("@Yee" + L.T(" (core testing)"), 10.5F, Theme.TextHi);
+        Line(L.T("Co-developer"), 16F, Theme.Accent, bold: true, top: 14);
+        content.Controls.Add(Pairs(new[] { coRow }));
+
+        // Heading centered like the others, with a small grey note after it: an empty cell as wide as the note
+        // on the left keeps the heading itself in the middle. Bottoms aligned.
+        var thanksNote = new Label
+        {
+            Text = L.T(" (in no particular order)").Trim(),
+            AutoSize = true,
+            Anchor = AnchorStyles.Bottom | AnchorStyles.Left,
+            ForeColor = Theme.TextLo,
+            BackColor = Theme.Surface,
+            Font = new Font(Theme.FontFamily, 9.5F),
+            Margin = new Padding(4, 0, 0, 4),
+        };
+        var thanksHead = new TableLayoutPanel
+        {
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            ColumnCount = 3,
+            Anchor = AnchorStyles.None,
+            BackColor = Theme.Surface,
+            Margin = new Padding(0, 14, 0, 2),
+        };
+        thanksHead.Controls.Add(new Panel
+        {
+            Size = new Size(thanksNote.PreferredSize.Width + thanksNote.Margin.Horizontal, 1),
+            BackColor = Theme.Surface,
+            Margin = Padding.Empty,
+        });
+        thanksHead.Controls.Add(new Label
+        {
+            Text = L.T("Special Thanks"),
+            AutoSize = true,
+            ForeColor = Theme.Accent,
+            BackColor = Theme.Surface,
+            Font = new Font(Theme.FontFamily, 16F, FontStyle.Bold),
+            Margin = Padding.Empty,
+        });
+        thanksHead.Controls.Add(thanksNote);
+        content.Controls.Add(thanksHead);
+        content.Controls.Add(Pairs(thankRows));
         Line(copyright, 8.5F, Theme.TextLo, top: 26);
 
         dialog.Controls.Add(content);
@@ -1453,7 +1557,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
     private static Form BuildSponsorDialog()
     {
         const int width = 640;   // fits both codes side by side at QrHeight
-        var dlg = NewDialog(L.T("Support the Author"));
+        var dlg = NewDialog(L.T("Support the Author"), TitleGlyph.Heart);
         var root = new TableLayoutPanel
         {
             AutoSize = true,
@@ -1556,7 +1660,16 @@ internal sealed partial class MainForm : Form, IMessageFilter
             catch (Exception e)
             {
                 if (manual)
-                    ThemedDialog.Show(Form.ActiveForm ?? this, L.F("Update check failed: {0}", e.Message), L.T("Check for Updates"));
+                {
+                    string error = L.F("Update check failed: {0}", e.Message);
+                    if (Updater.LocalNotes() is { } localNotes)
+                    {
+                        using var failed = BuildUpToDateDialog(localNotes, error);
+                        failed.ShowDialog(Form.ActiveForm ?? this);
+                    }
+                    else
+                        ThemedDialog.Show(Form.ActiveForm ?? this, error, L.T("Check for Updates"));
+                }
                 return;
             }
             if (IsDisposed) return;
@@ -1567,7 +1680,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
                 Updater.ClearSkip();
                 if (manual)
                 {
-                    using var latest = BuildUpToDateDialog(currentNotes);
+                    using var latest = BuildUpToDateDialog(Updater.LocalNotes() ?? currentNotes);
                     latest.ShowDialog(Form.ActiveForm ?? this);
                 }
                 return;
@@ -1805,13 +1918,16 @@ internal sealed partial class MainForm : Form, IMessageFilter
         return scroller;
     }
 
-    /// <summary>Manual check with no newer release: the current version, then its notes when it is the latest release.</summary>
-    private static Form BuildUpToDateDialog(IReadOnlyList<ReleaseNote>? currentNotes)
+    /// <summary>Manual check with no newer release, or a failed check (<paramref name="error"/>): the current version,
+    /// then its notes when known.</summary>
+    private static Form BuildUpToDateDialog(IReadOnlyList<ReleaseNote>? currentNotes, string? error = null)
     {
         const int width = NotesDialogWidth;
-        var dlg = NewDialog(L.T("Check for Updates"));
+        var dlg = NewDialog(L.T("Check for Updates"), error != null ? TitleGlyph.Error : TitleGlyph.Update);
         var root = NewNotesRoot();
-        root.Controls.Add(NotesPara(L.T("You're up to date"), 16F, Theme.Accent, width, bold: true));
+        root.Controls.Add(error != null
+            ? NotesPara(error, 12F, Theme.Danger, width, bold: true)
+            : NotesPara(L.T("You're up to date"), 16F, Theme.Accent, width, bold: true));
         root.Controls.Add(NotesPara($"v{Updater.CurrentVersion}" + (currentNotes != null ? L.T(" · What's new in this version") : ""),
             9F, Theme.TextLo, width, margin: new Padding(0, 4, 0, 0)));
         if (currentNotes != null)
@@ -1839,7 +1955,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
     private static Form BuildUpdatePrompt(UpdateInfo info, bool ready)
     {
         const int width = NotesDialogWidth;
-        var dlg = NewDialog(L.T("New Version"));
+        var dlg = NewDialog(L.T("New Version"), TitleGlyph.Update);
         var root = NewNotesRoot();
 
         root.Controls.Add(NotesPara(L.F("{0} is available", info.Tag), 16F, Theme.Accent, width, bold: true));
@@ -1883,7 +1999,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
     private static Form BuildDownloadFailedDialog(string tag)
     {
         const int width = 400;
-        var dlg = NewDialog(L.T("Download Failed"));
+        var dlg = NewDialog(L.T("Download Failed"), TitleGlyph.Error);
         var root = new TableLayoutPanel
         {
             AutoSize = true,
@@ -2987,6 +3103,11 @@ internal sealed partial class MainForm : Form, IMessageFilter
         const int WM_NCPAINT = 0x0085, WM_NCACTIVATE = 0x0086, WM_SIZING = 0x0214, WM_ENTERSIZEMOVE = 0x0231, WM_EXITSIZEMOVE = 0x0232;
         if (m.Msg == Program.ShowInstanceMessage)
         {
+            if (_tray != null && !Visible)
+            {
+                RevealFromTray();
+                return;
+            }
             if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
             Activate();
             return;
@@ -3577,7 +3698,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
             if (YCruncher.LaunchFailed)
                 Ui(() =>
                 {
-                    using var dlg = new CardDialog(L.T("y-cruncher failed to start"));
+                    using var dlg = new CardDialog(L.T("y-cruncher failed to start"), icon: TitleGlyph.Error);
                     dlg.AddCard(CardDialog.Tone.Risk, L.T("y-cruncher cannot start properly"),
                         pill: L.F("Crashed {0} times in a row", YCruncher.MaxSilentExits),
                         body: L.T("Check that the Visual C++ runtime is fully installed! The test stopped and CO was not changed."));
@@ -3900,6 +4021,8 @@ internal sealed partial class MainForm : Form, IMessageFilter
 
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
+        if (HideToTrayOnClose(e)) return;
+
         // Only user-initiated close is a normal exit; preserve recovery state on shutdown or termination.
         bool userClosing = e.CloseReason is CloseReason.UserClosing or CloseReason.ApplicationExitCall;
 
@@ -3950,7 +4073,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
             Workspace.ClearInProgress();
         OnClosingForAutostart(userClosing);
         YCruncher.Kill();
-        SaveWindowPlacement();
+        if (!_startHidden) SaveWindowPlacement();   // a window never shown has no placement of its own
         base.OnFormClosing(e);
     }
 }

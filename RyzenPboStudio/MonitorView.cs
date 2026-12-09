@@ -54,6 +54,22 @@ internal sealed class MonitorView : UserControl
     private KpiTelemetryStrip _kpiStrip = null!;
     private CcdTilePanel[] ccdPanels = null!;
 
+    /// <summary>Raised with the CCD index when its frequency-limit button is clicked.</summary>
+    public event Action<int>? FreqLimitClick;
+
+    /// <summary>Updates the CCD's frequency-limit button from the MSRs.</summary>
+    public void RefreshFreqLimit(int ccd)
+    {
+        if (ccdPanels != null && ccd >= 0 && ccd < ccdPanels.Length)
+            ccdPanels[ccd].SetLimit(true, CppcLimit.IsLimited(ccd), CppcLimit.ActiveTarget(ccd));
+    }
+
+    public void RefreshFreqLimits()
+    {
+        if (ccdPanels == null || !CppcLimit.IsSupported) return;
+        for (int c = 0; c < ccdPanels.Length; c++) RefreshFreqLimit(c);
+    }
+
     public MonitorView(HeaderBar? header = null, SideRail? sideRail = null)
     {
         _header = header;
@@ -259,6 +275,15 @@ internal sealed class MonitorView : UserControl
             grid.Controls.Add(panel, c, 0);
             ccdPanels[c] = panel;
         }
+
+        // Frequency limit is offered on Zen4 / Zen5 with CPPC enabled.
+        if (CppcLimit.IsSupported)
+            for (int c = 0; c < displayCcds; c++)
+            {
+                int ccd = c;
+                RefreshFreqLimit(ccd);
+                ccdPanels[c].LimitClick += (_, _) => FreqLimitClick?.Invoke(ccd);
+            }
         return grid;
     }
 
@@ -1018,6 +1043,50 @@ internal sealed class CcdTilePanel : Control
     private Font? _coFont;
     private Font? _vidFont;
 
+    private bool _limitVisible;
+    private bool _limited;
+    private int? _limitMHz;
+    private Rectangle _limitRect;
+    private bool _limitHover;
+
+    /// <summary>Raised when the frequency-limit button beside "CCD n" is clicked.</summary>
+    public event EventHandler? LimitClick;
+
+    /// <summary>Shows the frequency-limit button; limited marks a limit in effect, mhz its target when known.</summary>
+    public void SetLimit(bool visible, bool limited, int? mhz)
+    {
+        _limitVisible = visible;
+        _limited = limited;
+        _limitMHz = mhz;
+        Invalidate();
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        base.OnMouseMove(e);
+        bool hover = _limitVisible && _limitRect.Contains(e.Location);
+        if (hover == _limitHover) return;
+        _limitHover = hover;
+        Cursor = hover ? Cursors.Hand : Cursors.Default;
+        Invalidate(_limitRect);
+    }
+
+    protected override void OnMouseLeave(EventArgs e)
+    {
+        base.OnMouseLeave(e);
+        if (!_limitHover) return;
+        _limitHover = false;
+        Cursor = Cursors.Default;
+        Invalidate(_limitRect);
+    }
+
+    protected override void OnMouseClick(MouseEventArgs e)
+    {
+        base.OnMouseClick(e);
+        if (e.Button == MouseButtons.Left && _limitVisible && _limitRect.Contains(e.Location))
+            LimitClick?.Invoke(this, EventArgs.Empty);
+    }
+
     public CcdTilePanel(uint ccd, uint coresPerCcd, int goldCore, int silverCore, uint[] perf, bool[] slotDisabled)
     {
         _ccd = ccd;
@@ -1183,6 +1252,27 @@ internal sealed class CcdTilePanel : Control
         int inGap = (int)Math.Round(6 * s);
         int chipY = (hdrH - chipH) / 2;
         int minLeft = ccdX + ccdSz.Width + (int)Math.Round(12 * s);
+
+        // Frequency-limit button right of "CCD n"; highlighted while a limit is in effect.
+        _limitRect = Rectangle.Empty;
+        if (_limitVisible)
+        {
+            bool active = _limited;
+            string limitText = _limitMHz is { } mhz ? L.F("Per-Core Limit {0}", mhz) : active ? L.T("Per-Core Limit on") : L.T("Per-Core Limit");
+            var limitSz = TextRenderer.MeasureText(g, limitText, _occLblFont, Size.Empty, flags);
+            _limitRect = new Rectangle(minLeft, chipY, limitSz.Width + chipPad * 2, chipH);
+            using (var lp = Theme.RoundRect(_limitRect, chipH / 2))
+            using (var lb = new SolidBrush(active ? (_limitHover ? Theme.AccentSoftHover : Theme.AccentSoft)
+                                                  : (_limitHover ? Theme.SurfaceHover : Theme.SurfaceAlt)))
+            using (var lpen = new Pen(active ? Theme.Accent : Theme.Border))
+            {
+                g.FillPath(lb, lp);
+                g.DrawPath(lpen, lp);
+            }
+            TextRenderer.DrawText(g, limitText, _occLblFont, _limitRect, active ? Theme.AccentHover : Theme.TextHi,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
+            minLeft = _limitRect.Right + (int)Math.Round(12 * s);
+        }
 
         Color heat = _ccdTemp <= 0 ? Theme.TextLo
                    : _ccdTemp > 82 ? Theme.Danger

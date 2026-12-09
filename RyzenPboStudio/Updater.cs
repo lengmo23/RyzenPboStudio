@@ -235,6 +235,35 @@ internal static class Updater
         return Regex.Replace(text, @"\[([^\]]*)\]\([^)]*\)", "$1").Trim();
     }
 
+    // Local changelog: CHANGELOG.txt beside the executable, one "# v1.2.3" section per version in the Release notes format.
+
+    private static readonly Regex ChangelogVersionPattern = new(@"^#\s+v?(\d+\.\d+\.\d+)$");
+
+    /// <summary>Notes of the running version from the local changelog; null when the file or its section is missing.</summary>
+    public static IReadOnlyList<ReleaseNote>? LocalNotes()
+    {
+        string[] lines;
+        try { lines = File.ReadAllLines(Path.Combine(AppContext.BaseDirectory, "CHANGELOG.txt")); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
+
+        var section = new List<string>();
+        bool inside = false;
+        foreach (string line in lines)
+        {
+            var m = ChangelogVersionPattern.Match(line.Trim());
+            if (m.Success)
+            {
+                if (inside) break;
+                inside = Version.TryParse(m.Groups[1].Value, out var v) && v == CurrentVersion;
+                continue;
+            }
+            if (inside) section.Add(line);
+        }
+        if (!inside) return null;
+        var notes = ParseNotes(string.Join("\n", section));
+        return notes.Count > 0 ? notes : null;
+    }
+
     // Remember skipped updates
 
     private static string SkipFile => Path.Combine(Workspace.ProfilesDir, "update_skip.txt");

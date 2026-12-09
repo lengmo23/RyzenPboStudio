@@ -55,6 +55,8 @@
     <EmbeddedResource Include="..\Wechat.png" LogicalName="RyzenPboStudio.Wechat.png" />
     <!-- Translations, one lang\<culture>.ini per language; English is built in. -->
     <None Update="lang\*.ini" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <!-- Local changelog read by Check for Updates. -->
+    <None Include="..\CHANGELOG.txt" Link="CHANGELOG.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
   <PropertyGroup>

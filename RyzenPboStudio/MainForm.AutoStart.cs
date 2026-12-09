@@ -59,6 +59,7 @@ internal sealed partial class MainForm
         using var dialog = new DpiForm
         {
             Text = L.T("Apply PBO at startup"),
+            TitleIcon = TitleGlyph.Warning,
             FormBorderStyle = FormBorderStyle.FixedDialog,
             StartPosition = FormStartPosition.CenterParent,
             ClientSize = new Size(480, 150),
@@ -121,6 +122,8 @@ internal sealed partial class MainForm
     private async Task OnAutostartShownAsync()
     {
         if (_autostartLaunch) Log.Write(L.T("Started by the startup task"));
+        if (_autostartLaunch && AutoStart.LimitApplyEnabled)
+            await BootApplyFreqLimit();
         // An interrupted test takes priority over boot-apply
         if (Workspace.WasInterrupted())
             OfferResume();
@@ -128,6 +131,23 @@ internal sealed partial class MainForm
             await BootApplySavedProfile();
         // Also re-registers the task if the app folder was moved
         SyncAutoStartInBackground();
+    }
+
+    /// <summary>Writes the saved Per-Core Limit of every CCD again; CPPC_REQ is reset at each restart.</summary>
+    private async Task BootApplyFreqLimit()
+    {
+        string? saved = CppcLimit.SavedSummary();
+        bool ok;
+        try { ok = await Task.Run(CppcLimit.ApplySaved); }
+        catch (Exception e)
+        {
+            Log.Write(L.F("{0} error: {1}", L.T("Startup Per-Core Limit"), e.Message), "ERROR");
+            ok = false;
+        }
+        if (IsDisposed) return;
+        _monitorView?.RefreshFreqLimits();
+        if (!ok) BootStatus(L.T("Startup Per-Core Limit failed, see the log"), Theme.Danger);
+        else if (saved != null) BootStatus(L.F("Applied Per-Core Limit at startup: {0}", saved), Theme.Success);
     }
 
     /// <summary>Writes saved per-core CO offsets and CS margins, then the FMax / PPT / EDC / TDC of the last PBO Apply
@@ -142,8 +162,8 @@ internal sealed partial class MainForm
             {
                 AutoStart.ClearBootApplyPending();
                 Log.Write(L.T("The system restarted unexpectedly soon after the last startup apply; CO/CS and PBO values were not applied this time"), "WARN");
-                SetStatus(L.T("Startup apply skipped (unexpected restart after the last apply)"), Theme.Danger);
-                if (!AppSettings.Current.ExpertMode)
+                BootStatus(L.T("Startup apply skipped (unexpected restart after the last apply)"), Theme.Danger);
+                if (!AppSettings.Current.ExpertMode && !_startHidden)
                     ThemedDialog.Show(this,
                         L.T("The system restarted unexpectedly soon after the last startup apply. To avoid repeated crashes, CO/CS and PBO values were not applied this time.\n\n" +
                             "Apply PBO at startup is still on and will apply as usual at the next startup.\n" +
@@ -156,14 +176,14 @@ internal sealed partial class MainForm
             if (profile.Offsets.Count == 0)
             {
                 Log.Write(L.T("Startup apply: no saved CO profile (co_profile.json), skipped"), "WARN");
-                SetStatus(L.T("Startup apply skipped: no saved CO profile"), Theme.Danger);
+                BootStatus(L.T("Startup apply skipped: no saved CO profile"), Theme.Danger);
                 return;
             }
             int slots = RyzenSmu.SlotCount;
             if (profile.Offsets.Count != slots)
             {
                 Log.Write(L.F("Startup apply: the saved CO profile has {0} cores but this CPU has {1}; CO/CS skipped, save it again", profile.Offsets.Count, slots), "WARN");
-                SetStatus(L.T("Startup apply skipped: CO profile does not match the CPU core count"), Theme.Danger);
+                BootStatus(L.T("Startup apply skipped: CO profile does not match the CPU core count"), Theme.Danger);
                 return;
             }
 
@@ -173,7 +193,7 @@ internal sealed partial class MainForm
             if (!AutoStart.MarkBootApplyPending())
             {
                 Log.Write(L.T("Cannot write the startup apply guard flag; to be safe, CO/CS and PBO values were not applied"), "WARN");
-                SetStatus(L.T("Startup apply skipped: cannot write the guard flag"), Theme.Danger);
+                BootStatus(L.T("Startup apply skipped: cannot write the guard flag"), Theme.Danger);
                 return;
             }
 
@@ -215,12 +235,12 @@ internal sealed partial class MainForm
 
             string what = (csGrid != null ? "CO/CS" : "CO") + (pbo != null ? "/PBO" : "");
             bool ok = okCo && okCs && okPbo;
-            SetStatus(ok ? L.F("Applied {0} at startup", what) : L.T("Startup apply partly failed, see the log"), ok ? Theme.Success : Theme.Danger);
+            BootStatus(ok ? L.F("Applied {0} at startup", what) : L.T("Startup apply partly failed, see the log"), ok ? Theme.Success : Theme.Danger);
         }
         catch (Exception e)
         {
             Log.Write(L.F("{0} error: {1}", L.T("Startup apply"), e.Message), "ERROR");
-            if (!IsDisposed) SetStatus(L.T("Startup apply partly failed, see the log"), Theme.Danger);
+            if (!IsDisposed) BootStatus(L.T("Startup apply partly failed, see the log"), Theme.Danger);
         }
         finally
         {

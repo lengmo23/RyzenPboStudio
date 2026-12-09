@@ -13,6 +13,7 @@ internal sealed partial class MainForm
         using var dialog = new DpiForm
         {
             Text = L.T("Settings"),
+            TitleIcon = TitleGlyph.Settings,
             FormBorderStyle = FormBorderStyle.FixedDialog,
             StartPosition = FormStartPosition.CenterParent,
             MaximizeBox = false,
@@ -153,6 +154,23 @@ internal sealed partial class MainForm
             settings.ConfirmExit = on;
             settings.Save();
         }));
+
+        var closeToTray = Toggle(settings.CloseToTray, on =>
+        {
+            settings.CloseToTray = on;
+            settings.Save();
+            SyncTray();
+        });
+        tips.SetToolTip(closeToTray, L.T("After the window is closed, keeps running in the tray"));
+        Row(general, L.T("Close to tray"), closeToTray);
+
+        var hideAtStartup = Toggle(settings.BackgroundStart, on =>
+        {
+            settings.BackgroundStart = on;
+            settings.Save();
+        });
+        tips.SetToolTip(hideAtStartup, L.T("When started at sign-in, runs in the tray"));
+        Row(general, L.T("Hide the window at startup"), hideAtStartup);
 
         // Updates
         var updates = Section(L.T("Updates"));

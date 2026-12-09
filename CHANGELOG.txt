@@ -1,0 +1,535 @@
+AMD Ryzen PBO Studio 更新日志 / Changelog
+
+
+# v4.0.3
+
+<!-- lang:zh -->
+## **新增逐核限频**
+
+监控页每个 CCD 旁新增「逐核限频」，可按目标频率校准或逐档微调各核心的最高频率，并可开机自动应用。
+
+## **新增托盘运行**
+
+设置中新增「关闭主界面时回到托盘」与「开机自启时不显示主界面」。
+
+## **新增 DDR5 XMP 配置加载**
+
+没有 EXPO 的 DDR5 内存现在可以直接加载 XMP 3.0 配置，XMP 电压读数也已修正。
+
+## **修正 SOC / MISC 电压显示**
+
+9000 系的 SOC 电压与 7000 / 9000 系的 MISC 电压改为显示实测值，主板在供电端抬压时不再显示偏低。
+
+## **修复单核测量负载就绪超时**
+
+低功耗处理器或限频状态下，单核测量不再因判断不到负载而超时。
+
+## **优化对话框界面**
+
+对话框改用统一样式的标题栏，并调整了关于页的致谢排版。
+
+## **检查更新可查看本地更新日志**
+
+检查更新时即使联网失败，也能查看本版本的更新内容。
+
+---
+
+<!-- lang:en -->
+## **New Per-Core Limit**
+
+A Per-Core Limit button beside each CCD in the monitor calibrates to a target clock or steps the maximum clock of each core, and can apply it at startup.
+
+## **Run in the tray**
+
+Settings adds Close to tray and Hide the window at startup.
+
+## **Load DDR5 XMP profiles**
+
+DDR5 modules without EXPO can now load their XMP 3.0 profiles, and XMP voltages are read correctly.
+
+## **Fixed SOC / MISC voltage readings**
+
+The 9000-series SOC voltage and the 7000 / 9000-series MISC voltage now show the measured value, so they no longer read low when the board raises them at the VRM.
+
+## **Fixed single-core measurement load timeout**
+
+Single-core measurement no longer times out waiting for the load on low-power CPUs or under a frequency limit.
+
+## **Improved dialogs**
+
+Dialogs use a unified title bar, and the About credits are laid out again.
+
+## **Local changelog in Check for Updates**
+
+Check for Updates shows this version's changes even when the online check fails.
+
+
+# v4.0.2
+
+<!-- lang:zh -->
+## **恢复默认窗口大小**
+
+2K / 4K 屏幕不再自动放大窗口，改为拖动边框按比例放大，下次启动保持上次的大小。
+
+## **新增内存电压手动输入**
+
+内存电压可直接输入数值，自动取最接近的可选值，超出 BIOS 范围时标红提示。
+
+## **优化 DRAM 电压写入**
+
+DRAM VDD / VDDQ 统一按 10 mV 步进写入，未开启 High DRAM Voltage Mode 时，导入配置、EXPO 与手动输入中超过上限的电压会改为 1.43 V 并标红。
+
+## **修复连续导入内存配置时部分参数未写入**
+
+导入配置时与 BIOS 当前值相同的参数也会重新写入，避免被主板恢复为默认值。
+
+## **新增压力测试预计用时**
+
+开始测试前在运行日志中显示预计用时。
+
+---
+
+<!-- lang:en -->
+## **Default window size restored**
+
+The window no longer enlarges automatically on 2K / 4K screens; drag its border to enlarge it proportionally, and the size is remembered.
+
+## **Type in memory voltages**
+
+Memory voltages can be typed in; the nearest available value is used, and values outside the BIOS range are shown in red.
+
+## **Improved DRAM voltage writes**
+
+DRAM VDD / VDDQ are written in 10 mV steps, and with High DRAM Voltage Mode off, imported, EXPO and typed voltages above the limit are set to 1.43 V and shown in red.
+
+## **Fixed some settings not written on repeated memory imports**
+
+Imported values equal to the current BIOS values are written again, so the board does not reset them to default.
+
+## **Estimated stress test time**
+
+The run log shows the estimated time before a test starts.
+
+
+# v4.0.1
+
+<!-- lang:zh -->
+## **缺少 PawnIO 时自动安装**
+
+更换了 PawnIO 检测方式，同时内置 PawnIO，点击同意即可自动静默安装。
+
+## **自动更新优化**
+
+新版本现在会自动在后台多源下载，准备好后再提示用户更新。
+
+## **内存导入超出 BIOS 限制时自动修正**
+
+导入配置中超过 BIOS 允许上限的参数会自动改为上限值并标红显示。
+
+## **新增 High DRAM Voltage Mode 提示**
+
+内存超频页面加入了 High DRAM Voltage Mode 状态显示，台式机主板未开启时内存电压上限为 1.43 V。
+
+## **修复部分笔记本无法读取内存参数**
+
+修复部分笔记本可能读不到内存设置的问题。
+
+## **新增 SMU 接口未开启提示**
+
+A620 / B840 主板及笔记本等未开放 SMU 接口的平台，现在会提示无法调节 PBO。
+
+## **y-cruncher 持续报错后停止测试**
+
+y-cruncher 连续闪退报错时会停止测试，并提示检查 Visual C++ 运行库。
+
+## **优化运行日志格式**
+
+日志时间更简洁，多行内容成块显示，双 CCD 的 CO 分两列排列。
+
+## **重复启动时切换到已运行窗口**
+
+再次打开程序时不再弹出提示，直接把已运行的窗口调到前台。
+
+## **优化台式机内存预设**
+
+内存预设改为海力士 A 代（极限 / 宽松）与 M 代三组，并统一按频率与时序命名。
+
+## **优化界面显示**
+
+内存写入确认窗口按类别分组显示，稳定性测试页右侧可切换电压对齐与运行日志，2K / 4K 屏幕按比例放大并在换屏时平滑缩放，同时改版了电压对齐说明窗口，Windows 11 圆角更平滑，深色下拉框不再闪白。
+
+---
+
+<!-- lang:en -->
+## **Automatic PawnIO installation**
+
+PawnIO detection has changed and the installer is now bundled; click "Agree" to install it silently.
+
+## **Improved auto-update**
+
+New versions now download in the background from multiple sources, and you are prompted once the update is ready.
+
+## **Memory import capped at BIOS limits**
+
+Imported values above the BIOS maximum are set to the maximum and shown in red.
+
+## **High DRAM Voltage Mode notice**
+
+The memory page now shows the High DRAM Voltage Mode state; with it off, desktop boards cap DRAM voltage at 1.43 V.
+
+## **Fixed memory settings not loading on some laptops**
+
+Fixed memory settings that could not be read on some laptops.
+
+## **SMU interface locked notice**
+
+On A620 / B840 boards, laptops and other platforms that lock the SMU interface, the program now notes that PBO cannot be adjusted.
+
+## **Stop testing after repeated y-cruncher failures**
+
+When y-cruncher keeps crashing, the test stops and asks you to check the Visual C++ runtime.
+
+## **Cleaner run log**
+
+Shorter timestamps, multi-line entries kept together, and two-CCD CO lists shown in two columns.
+
+## **Second launch brings the window forward**
+
+Opening the program again brings the running window to the front instead of showing a message.
+
+## **Improved desktop memory presets**
+
+Presets are now grouped as Hynix A-die (extreme / relaxed) and M-die, named by frequency and timings.
+
+## **UI improvements**
+
+The memory write confirmation is grouped by category, the testing page can switch between voltage alignment and the run log, the window scales up on 2K / 4K screens and rescales smoothly across monitors, and the voltage alignment intro, Windows 11 corners and dark drop-downs have been polished.
+
+
+# v4.0.0
+
+<!-- lang:zh -->
+## **全新侧边栏界面**
+
+界面改为左侧导航栏与全新监控布局，并在左侧常驻系统硬件概况与开机自启开关。
+
+## **新增内存超频页面**
+
+支持读取并修改内存频率、时序、电压与信号参数，内置 EXPO 一键填入、配置导入导出及常用内存预设。
+
+## **新增多语言界面支持**
+
+软件界面现已支持简体中文、繁体中文、英语、日语、韩语、德语、西班牙语、法语、葡萄牙语与俄语共 10 种语言。
+
+## **新增设置窗口**
+
+支持在设置中切换界面语言、调整监控刷新间隔、管理开机启动与专家模式。
+
+## **修复 DDR5 内存参数与 EXPO 识别错误**
+
+修正部分 DDR5 内存的 EXPO 2 电压与刷新模式识别不准的问题。
+
+---
+
+<!-- lang:en -->
+## **Redesigned sidebar interface**
+
+Switched to a left navigation rail and refreshed monitor layout with always-visible system overview and startup apply toggle.
+
+## **Added Memory OC page**
+
+Added BIOS memory frequency, timing, voltage, and signal tuning with one-click EXPO autofill, profile import/export, and built-in DRAM presets.
+
+## **Added multi-language interface**
+
+The interface now supports 10 languages: English, Simplified Chinese, Traditional Chinese, Japanese, Korean, German, Spanish, French, Portuguese, and Russian.
+
+## **Added Settings dialog**
+
+You can now switch UI language, adjust the monitor refresh interval, and manage update checks and Expert mode in Settings.
+
+## **Fixed DDR5 SPD and EXPO readout issues**
+
+Fixed incorrect EXPO Profile 2 voltage and bank refresh mode detection on some DDR5 memory kits.
+
+
+# v3.0.5
+
+## 此版本推荐更新！！！
+
+## **修复部分处理器单核测量读数错误导致的负载就绪超时**
+
+修复9000系单CCD处理器可能存在的读数错误，电压对齐出现错误问题。
+
+## **修正外频超频机器上每核频率识别失败**
+
+外频超频的机器上，单核满载时监控页的每核频率不再退回满档读数。
+
+## **内置 .NET 8 版本加入小体积更新包**
+
+内置 .NET 8 的版本以后自动更新时只需下载约 1 MB 的更新包。
+
+## **修正CO最终值显示错误问题**
+
+测试中手动修改的 CO 现在会正确显示在最终PBO过测结果里。
+
+## **测试中修改 CO/CS 弹出重新测试**
+
+测试中途修改 CO 或 CS 后，现在会弹出消息框，询问是否重新开始测试。
+
+## **优化Apply的执行方式，加快写入速度**
+
+CO、CS、PBO 的写入与刷新改为后台线程执行。写入 CO 时跳过没有修改的核心。
+
+## **优化 PBO 栏布局**
+
+Scalar 下拉框与数字框对齐，Apply 按钮右移。
+
+
+# v3.0.4
+
+## **修复外频有效频率计算错误问题**
+
+EFFREQ 不再多乘一次外频倍数。
+
+## **修复 AGESA 版本显示不全**
+
+修复部分AGESA 版本显示错误。
+
+
+# v3.0.3
+
+## **标题栏改为显示 AGESA 版本**
+
+标题栏 BIOS 版本后显示的版本号改为 AGESA 版本。
+
+## **开机自启改为自动应用 PBO**
+
+开机后自动写入已保存的 CO/CS 及上次应用的 FMax、PPT、EDC、TDC，与 BIOS 一致的项不改动。
+
+## **修复死机后 PBO 参数未恢复**
+
+现在重启续跑后，FMax、PPT、EDC、TDC 会恢复为死机前的值。
+
+## **新增死机续跑恢复 Curve Shaper**
+
+9000 系测试中死机后续跑会恢复 Curve Shaper。
+
+## **PPT、EDC、TDC 能正确识别**
+
+PBO Limit Motherboard现在能正确识别。
+
+## **检查更新显示当前版本内容**
+
+已是最新版本时，检查更新会列出本版本的更新内容。
+
+## **优化深色界面**
+
+下拉框、数字调节按钮和日志滚动条改为深色。
+
+## **修复安装路径带括号时更新出错**
+
+程序装在带括号的路径下时，自动更新不再出错。
+
+
+# v3.0.2
+
+## **全新界面**
+
+标题栏 UI 重构，启用新图标。
+
+## **新增 Single Core Boost**
+
+逐核测量当前 CO 下各核心的频率、有效频率与 Core VID。
+
+## **新增电压对齐**
+
+以每个 CCD 体质最好的核心为基准，自动调整其余核心的 CO。
+
+## **新增 YC018 内存压力测试**
+
+内存密集型 Pi 基准测试，规模随内存容量自动选择。
+
+## **顺序与组合测试可自定义**
+
+测试项目、轮数和每轮时长均可自由配置。
+
+## **CO 回退步长可调**
+
+自动模式的回退步长可设为 +1～+5。
+
+## **死机后自动续测**
+
+死机重启后程序自动启动并提示继续测试，PBO 参数一并恢复。
+
+## **开机自动应用 CO/CS**
+
+可在开机时自动应用已保存的 CO 与 CS。
+
+## **新增 PBO Scalar 调节**
+
+PBO 限制栏新增 Scalar 选项。
+
+## **读数不再依赖 HWiNFO**
+
+所有读数直接来自 CPU，驱动异常时会提示重装 PawnIO。
+
+## **在线更新更可靠**
+
+更新包下载后校验 SHA-256，覆盖失败时自动还原旧版本。
+
+
+# v2.1.5
+
+## **独立运行的y-cruncher不会同步关闭**
+
+独立运行的y-cruncher不会伴随软件同步关闭。
+
+## **修复 6核CPU CCD 满载占用率75% (6/8)问题**
+
+修复部分核心被屏蔽的 CPU（如 6 核）满载时 CCD 占用只显示 75%。
+
+
+# v2.1.4
+
+## **修复外频时 FREQ 读数错误**
+
+修复BCLK不是 100 MHz 时，各核频率没有按外频换算为实际频率。
+
+## **修复测试未跑完仍显示测试完成**
+
+测试中途异常退出时改为提示测试未完成，不再输出最终负压结果。
+
+
+# v2.1.3
+
+## **FREQ 修改为读取 CORE_FREQ**
+
+修复 Fmax 变更后各核频率能正确变化。
+
+## **优化程序内自动更新的下载**
+
+下载源无响应时改为几秒内切换到下一个，不再长时间卡住。
+
+
+# v2.1.2
+
+## **修复屏蔽核处理器回退到错误的核心**
+
+9600X、7600X、7500F、5600X、7900X、9900X 等屏蔽了部分核心的处理器，修复了压测报错核心识别有误的问题。6/12核处理器建议重测。
+
+## **修复死机后配置文件损坏**
+
+死机断电可能把 Curve Shaper 备用状态、CO 配置和电压校准数据写坏，导致下次启动读取失败。
+
+
+# v2.1.1
+
+## **修复切换输入法导致程序崩溃**
+
+在程序窗口内切换输入法会让程序直接崩溃退出。
+
+## **更正压力测试中手动应用 CO 后的逻辑**
+
+- 死机重启 → 手动应用 CO → 开始测试：按手动设定值起跑，不再继续回退+2；
+- 死机重启 → 直接开始测试：崩溃前负压回退+2后继续测试；
+- 测试中手动应用 CO → 压测报错：以手动值为基准回退+2；
+- 测试中手动应用 CO → 死机：重启后正常回退一档恢复。
+
+## **GitHub 连不上时自动换源更新**
+
+自动更新会依次尝试 GitHub 和三个加速镜像，并校验下载文件的完整性，下载源都失败时提供完整包网盘下载；
+弹窗给出网盘链接和提取码，可一键复制。
+
+
+# v2.1.0
+
+## **新增 5000 系处理器支持**
+
+感谢QQ用户Yee提供的5000系处理器遥测数据支持：
+
+5000系CPU现在能正常显示每核 VID、TEL/VID、Vdroop 以及 PPT / TDC / EDC 的实时数值；
+
+5000系CPU现在能正确显示 CPPC 值；
+
+5000系CPU现在能正确显示 CCD 热点温度（HOT）;
+
+5000系CPU不支持修改FMax，FMax不可编辑（仅可在BIOS中修改）。
+
+
+# v2.0.6
+
+## **修复满载时有效频率读数虚高**
+
+修复满载压力测试时 EFFREQ 显示虚高问题。
+
+## **修复 7000 系处理器的每核电压与实时功耗读数**
+
+修复 7000 系机器每核 VID 与实时功耗读数可能的异常问题。（待测试）
+
+
+# v2.0.5
+
+## **新增自定义核心限定测试范围**
+
+现在可以指定 yc 全核（全线程）或者指定核心测试；
+针对多 CCD 处理器，增加压测 CCD0、CCD1、逐 CCD 测试选项。
+
+## **优化测试设置界面排版**
+
+调整了各段间距与标题字号，优化 UI 显示。
+
+## **修复 CO 读数跳 0 问题**
+
+修复读取系统 CO 容易跳 0 的问题。
+
+
+# v2.0.4
+
+## **更正异步外频机器的 BCLK2 读数错误**
+
+修复异步外频的机器上 BCLK2 一直显示 100。
+
+## **优化 UI 布局**
+
+调整了 Curve Shaper 的表格间距与按钮排布。
+
+
+# v2.0.3
+
+## **修复显卡识别错误问题**
+
+修复可能存在的显卡读取错误。
+
+
+# v2.0.2
+
+### 修复 TEL/VID 读数问题
+
+改为直读 PM Table 中的全局 VDDCR_CPU 遥测。
+
+### 改进 TEL 不再依赖 HWiNFO
+
+实测电压（TEL）原先需要 HWiNFO 开启共享内存才能读到，未开时显示 `--`。现在直接从 PM Table 读取，无需安装 HWiNFO。
+
+### 新增 Vdroop
+
+限制条新增 `Vdroop` 一格，显示 `(VID − TEL) / VID`，用于观察负载下的电压跌落。
+
+### 修复 意外退出后的电压回退问题
+
+测试因死机中断后，若重启并**手动**调整了 CO 再开始测试，程序会在你刚设定的值上再回退一档。例如死机于 -10、手动改成 -8，开始测试后变成 -6。
+
+现在手动应用 CO 即视为接管本次恢复，不再自动回退，从你设定的值起步。未手动干预时的死机恢复逻辑不变，仍会从崩溃前负压回退一档继续。
+
+### 修复 监控界面显示问题
+优化UI界面
+
+
+# v2.0.1
+
+### 修复 界面显示问题
+
+- 修复开始 / 停止测试按钮在部分分辨率下被裁切
+- 测试设置卡改为单列排布，日志区域显著加宽
+- 运行时文件归入 `logs\`（按日期时间命名）与 `profiles\` 两个子目录，不再散落在程序目录

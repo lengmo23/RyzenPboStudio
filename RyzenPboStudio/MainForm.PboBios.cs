@@ -144,7 +144,7 @@ internal sealed partial class MainForm
     {
         const int width = 460;
         const int maxScrollHeight = 340;
-        using var dlg = NewDialog(L.T("Write to BIOS"));
+        using var dlg = NewDialog(L.T("Write to BIOS"), TitleGlyph.Warning);
         var root = new TableLayoutPanel
         {
             AutoSize = true,

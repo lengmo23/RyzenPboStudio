@@ -40,12 +40,18 @@ internal sealed class SyntheticLoad : IDisposable
     private readonly int heavy;
     private int flatRays;   // rays per frame that take the brute-force path, derived from heavy
     private volatile bool stop;
-    private long targetMask, errors;
+    private long targetMask, appliedMask, errors, frames;
 
     public static bool IsSupported => Avx2.IsSupported && Fma.IsSupported;
 
     /// <summary>Computation errors counted since the reference checksum was established.</summary>
     public long Errors => Interlocked.Read(ref errors);
+
+    /// <summary>Frames completed since the reference checksum; advances only while the thread actually runs.</summary>
+    public long Frames => Interlocked.Read(ref frames);
+
+    /// <summary>Affinity mask the load thread has applied to itself; it runs only there from that frame on.</summary>
+    public ulong AppliedMask => (ulong)Interlocked.Read(ref appliedMask);
 
     /// <param name="heavy">Time share (%) of brute-force testing, the rest is BVH traversal. 0 = pure BVH (lightest), 100 = pure brute force (heaviest).</param>
     public SyntheticLoad(ulong mask, int heavy)
@@ -68,7 +74,7 @@ internal sealed class SyntheticLoad : IDisposable
         {
             long want = Interlocked.Read(ref targetMask);
             if (want == applied) return;
-            SetThreadAffinityMask(GetCurrentThread(), (nuint)want);
+            if (SetThreadAffinityMask(GetCurrentThread(), (nuint)want) != 0) Interlocked.Exchange(ref appliedMask, want);
             applied = want;
         }
 
@@ -88,6 +94,7 @@ internal sealed class SyntheticLoad : IDisposable
         {
             Apply();
             if (RunFrame() != reference) Interlocked.Increment(ref errors);
+            Interlocked.Increment(ref frames);
         }
     }
 

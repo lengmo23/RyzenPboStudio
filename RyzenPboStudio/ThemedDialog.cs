@@ -38,6 +38,7 @@ internal sealed class ThemedDialog : DpiForm
     private ThemedDialog(string text, string title, string acceptText, string? cancelText, string? checkText = null, string? warning = null)
     {
         Text = title;
+        TitleIcon = warning != null ? TitleGlyph.Warning : TitleGlyph.Info;
         FormBorderStyle = FormBorderStyle.FixedDialog;
         StartPosition = FormStartPosition.CenterParent;
         MaximizeBox = false;
