@@ -2705,17 +2705,22 @@ internal sealed partial class MainForm : Form, IMessageFilter
             bool fmaxWritable = _fmaxWritable;
             SetStatus(L.T("Writing PBO limits..."), Theme.Warn);
             // Off the UI thread: the writes wait for IoLock, which a CO write or the monitor may hold.
-            var (okF, okP, okE, okT, okS) = await Task.Run(() =>
-            (
-                // Zen3 has no FMax write message; sending message ID 0 would be unsafe.
-                !fmaxWritable || RyzenSmu.SetFMax(fmax),
-                RyzenSmu.SetPptLimit(ppt),
-                RyzenSmu.SetEdcLimit(edc),
-                RyzenSmu.SetTdcLimit(tdc),
-                !writeScalar || RyzenSmu.SetPboScalar(scalar)
-            ));
+            var (okF, okP, okE, okT, okS, okC) = await Task.Run(() =>
+            {
+                // CPPC MaxPerf in effect (board limit, Per-Core Limit); an FMax / PPT write can replace it.
+                var cppcBefore = CppcLimit.Snapshot();
+                var r = (
+                    // Zen3 has no FMax write message; sending message ID 0 would be unsafe.
+                    !fmaxWritable || RyzenSmu.SetFMax(fmax),
+                    RyzenSmu.SetPptLimit(ppt),
+                    RyzenSmu.SetEdcLimit(edc),
+                    RyzenSmu.SetTdcLimit(tdc),
+                    !writeScalar || RyzenSmu.SetPboScalar(scalar));
+                bool c = cppcBefore == null || CppcLimit.RestoreSnapshot(cppcBefore, L.T("PBO Apply"));
+                return (r.Item1, r.Item2, r.Item3, r.Item4, r.Item5, c);
+            });
             if (writeScalar && okS) _scalarDirty = false;
-            bool ok = okF && okP && okE && okT && okS;
+            bool ok = okF && okP && okE && okT && okS && okC;
             // Record what was written so crash recovery restores the latest limits, even when changed mid-test.
             var rec = PboJournal.ReadLast() ?? new PboSnapshot();
             if (fmaxWritable && okF) rec.FMax = fmax;

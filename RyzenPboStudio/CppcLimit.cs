@@ -225,6 +225,41 @@ internal static class CppcLimit
         return ok;
     }
 
+    /// <summary>MaxPerf and Highest of every enabled CPU thread, keyed by logical CPU; null without CPPC.</summary>
+    public static Dictionary<int, (int MaxPerf, int Highest)>? Snapshot()
+    {
+        if (!IsSupported) return null;
+        var map = new Dictionary<int, (int MaxPerf, int Highest)>();
+        foreach (int lp in AllThreads())
+            if (ReadThread(lp) is { } t) map[lp] = (t.MaxPerf, t.Highest);
+        return map;
+    }
+
+    /// <summary>Writes back the MaxPerf values from <paramref name="before"/> that changed since, so a board-set limit
+    /// (e.g. ASUS) survives an FMax / PPT write: a limited thread gets its exact MaxPerf again, an unlimited one its
+    /// current Highest. Logs under <paramref name="context"/>; false when a write failed.</summary>
+    public static bool RestoreSnapshot(Dictionary<int, (int MaxPerf, int Highest)> before, string context)
+    {
+        int rewritten = 0;
+        bool ok = true;
+        foreach (var (lp, (maxPerf, highest)) in before)
+        {
+            if (ReadThread(lp) is not { } now) { ok = false; continue; }
+            int want = maxPerf < highest ? maxPerf : now.Highest;
+            if (now.MaxPerf == want) continue;
+            if (WriteThread(lp, want)) rewritten++;
+            else ok = false;
+        }
+        if (!ok) Log.Write(L.F("{0}: failed to restore CPPC MaxPerf to the values before the PBO write", context), "ERROR");
+        else if (rewritten > 0) Log.Write(L.F("{0}: CPPC MaxPerf restored to the values before the PBO write ({1} threads)", context, rewritten));
+        return ok;
+    }
+
+    private static IEnumerable<int> AllThreads() =>
+        Enumerable.Range(0, RyzenSmu.SlotCount)
+            .Where(s => !RyzenSmu.IsSlotDisabled(s) && RyzenSmu.SlotToOsCore(s) >= 0)
+            .SelectMany(LogicalOf);
+
     /// <summary>Set while the limit window is open, so the guard does not undo changes not saved yet.</summary>
     public static volatile bool GuardPaused;
 

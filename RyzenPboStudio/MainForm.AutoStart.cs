@@ -6,6 +6,7 @@ internal sealed partial class MainForm
     private readonly bool _autostartLaunch;   // launched by the scheduled task with --autostart
     private bool _bootApplyOn;
     private bool _bootApplying;               // Boot-apply is writing; manual CO / CS / PBO Apply is blocked.
+    private bool _bootSequenceDone;           // Startup PBO and Per-Core Limit writes are finished; the limit guard may run.
 
     private static string BootApplyTip =>
         L.T("After sign-in, writes the saved CO/CS and the FMax, PPT, EDC and TDC last applied on the PBO page\n" +
@@ -122,13 +123,15 @@ internal sealed partial class MainForm
     private async Task OnAutostartShownAsync()
     {
         if (_autostartLaunch) Log.Write(L.T("Started by the startup task"));
-        if (_autostartLaunch && AutoStart.LimitApplyEnabled)
-            await BootApplyFreqLimit();
-        // An interrupted test takes priority over boot-apply
-        if (Workspace.WasInterrupted())
-            OfferResume();
-        else if (_autostartLaunch && AutoStart.BootApplyEnabled)
+        // An interrupted test takes priority over boot-apply. The Per-Core Limit goes last, after FMax / PPT are written.
+        bool resume = Workspace.WasInterrupted();
+        if (!resume && _autostartLaunch && AutoStart.BootApplyEnabled)
             await BootApplySavedProfile();
+        if (_autostartLaunch && AutoStart.LimitApplyEnabled && !IsDisposed)
+            await BootApplyFreqLimit();
+        _bootSequenceDone = true;
+        if (resume)
+            OfferResume();
         // Also re-registers the task if the app folder was moved
         SyncAutoStartInBackground();
     }
@@ -205,6 +208,8 @@ internal sealed partial class MainForm
             SetStatus(L.T("Applying at startup..."), Theme.Warn);
             var (okCo, okCs, okPbo) = await Task.Run(() =>
             {
+                // MaxPerf the board set (e.g. an ASUS frequency limit); an FMax / PPT write can replace it.
+                var cppcBefore = pbo != null ? CppcLimit.Snapshot() : null;
                 bool co = Tuning.Apply(profile.Offsets, "BOOT", null, "boot-apply");
                 Log.WriteCo(co ? L.T("Startup apply CO:") : L.T("Startup apply CO write failed:"), profile.Offsets, level: co ? "INFO" : "ERROR");
                 bool cs = true;
@@ -220,7 +225,10 @@ internal sealed partial class MainForm
 
                 bool p = true;
                 if (pbo != null)
+                {
                     p = RestorePbo(pbo, L.T("Startup apply"));
+                    if (cppcBefore != null) p &= CppcLimit.RestoreSnapshot(cppcBefore, L.T("Startup apply"));
+                }
                 else
                     Log.Write(L.T("Startup apply: nothing applied on the PBO page yet, PBO skipped"));
                 return (co, cs, p);

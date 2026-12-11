@@ -143,6 +143,7 @@ internal sealed partial class MainForm
         _limitGuardTimer.Tick += async (_, _) =>
         {
             if (_limitGuardBusy || CppcLimit.GuardPaused || !AutoStart.LimitApplyEnabled) return;
+            if (_autostartLaunch && !_bootSequenceDone) return;   // the startup sequence writes the limit after PBO
             _limitGuardBusy = true;
             try
             {
