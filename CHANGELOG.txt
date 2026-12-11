@@ -1,6 +1,61 @@
 AMD Ryzen PBO Studio 更新日志 / Changelog
 
 
+# v4.0.4
+
+<!-- lang:zh -->
+## **新增 HTFmax 显示与测试**
+
+监控页新增 Freq Limit 一列，HTFmax 生效时标为 HTFmax，点击可运行 HTFmax 测试并导出曲线。
+
+## **新增 SPD 详情**
+
+内存页新增「SPD 详情」，可按插槽查看模组、颗粒、PMIC、JEDEC 时序与 EXPO / XMP 档位，并复制或导出报告。
+
+## **新增 ACPI 内存高压状态**
+
+内存页显示 ACPI 内存高压是否解锁及解锁条件，台式机 DRAM VDD / VDDQ 最高可写入 1.65 V。
+
+## **应用 PBO 后保留频率限制**
+
+应用 PBO 或开机自动应用后，逐核限频与主板设置的频率限制不再被覆盖。
+
+## **系统概况显示 CPU 拓扑**
+
+系统概况在处理器下方显示 CCD、CCX 与物理核心数。
+
+## **优化界面**
+
+统一了设置页下拉框与输入框样式，修复对话框重复打开后错位，内存页首次切换不再卡顿。
+
+---
+
+<!-- lang:en -->
+## **New HTFmax readout and test**
+
+The monitor adds a Freq Limit column that turns into HTFmax while it is active; click it to run the HTFmax test and export the curve.
+
+## **New SPD Details**
+
+The memory page adds SPD Details, showing each slot's module, DRAM IC, PMIC, JEDEC timings and EXPO / XMP profiles, with copy and export.
+
+## **New ACPI DRAM high voltage status**
+
+The memory page shows whether ACPI DRAM high voltage is unlocked and how to unlock it; desktops can write DRAM VDD / VDDQ up to 1.65 V.
+
+## **Frequency limits kept after applying PBO**
+
+Applying PBO, at startup or by hand, no longer overrides the Per-Core Limit or a frequency limit set by the motherboard.
+
+## **CPU topology in System Overview**
+
+System Overview shows the CCD, CCX and physical core counts below the CPU.
+
+## **Improved UI**
+
+Settings combo and number boxes share one style, reopened dialogs no longer shift, and the first switch to the memory page no longer stalls.
+
+
 # v4.0.3
 
 <!-- lang:zh -->
