@@ -27,13 +27,30 @@
 
 ### Interface e monitoramento em tempo real
 
-A barra lateral esquerda alterna entre **Ajuste de PBO**, **Teste de estabilidade**, **OC de memória** e **Log de execução**; abaixo exibe **Visão geral do sistema** (processador, memória e FCLK/UCLK ao vivo, placa-mãe, BIOS e AGESA, driver de vídeo e sistema) e a chave **Aplicar PBO ao iniciar**.
+A barra lateral esquerda alterna entre **Ajuste de PBO**, **Teste de estabilidade**, **OC de memória** e **Log de execução**; abaixo exibe **Visão geral do sistema** (processador, memória e FCLK/UCLK ao vivo, placa-mãe, BIOS e AGESA, driver de vídeo e sistema) e a chave **Aplicar PBO ao iniciar**. O cartão **Visão geral do sistema** mostra a topologia abaixo do nome da CPU no formato `x CCD / x CCX / x PHY CORES`. A contagem de núcleos físicos exclui os desativados por fusíveis ou no BIOS.
 
 No topo direito fica o painel de monitoramento por núcleo, mostrando:
 
 - Leituras atuais e limites de PPT, TDC, EDC e THM
-- TEL/VID, Vdroop, Fmax e BCLK (`BCLK/BCLK2` em clock assíncrono)
+- TEL/VID, Vdroop, Fmax, **Freq Limit** e BCLK (`BCLK/BCLK2` em clock assíncrono). **Freq Limit** mostra o limite global de frequência atual informado pelo SMU, com BCLK de referência de 100 MHz. Quando HTFmax (High-Temperature Fmax) está ativo, a coluna recebe o rótulo **HTFmax** em âmbar
 - Estado dos núcleos por CCD: uso médio e temperatura hotspot (`HOT`) de cada CCD, além de ranking CPPC (marcadores ouro / prata), frequência, frequência efetiva (`EFF`), valor de CO e Core VID de cada núcleo
+
+#### Teste HTFmax
+
+![Teste HTFmax](HTFmax_test.png)
+
+- Clique na coluna **Freq Limit** para abrir a janela **Teste HTFmax**
+- **Iniciar teste** aplica carga a todas as threads e a aumenta linearmente de 0% a 100% em 4 minutos, registrando as curvas de Tctl e do limite de frequência. O teste termina ao atingir o limite de temperatura, um patamar térmico ou o limite de tempo. Quando a atuação do HTFmax é detectada, **Início do HTFmax** mostra a temperatura correspondente
+- **Somente registrar** registra as curvas sem aplicar carga. É o único modo disponível durante um teste de estresse ou uma medição de núcleo único
+- Clique em **Exportar CSV** para exportar os resultados
+
+#### Limite por núcleo
+
+![Limite por núcleo](per-corelimit.png)
+
+- Clique em **Limite por núcleo** ao lado do título do cartão de um CCD para definir a frequência máxima desse CCD via CPPC MaxPerf. Ative **Aplicar limite ao iniciar** para aplicar automaticamente os limites salvos na inicialização
+- Em Zen 4 / Zen 5, é preciso ativar PSS Support (CPPC) no BIOS. Se estiver desativado, o botão aparece acinzentado
+- Após a gravação de FMax / PPT por **Aplicar PBO** ou **Aplicar PBO ao iniciar**, o CPPC MaxPerf de cada thread volta ao valor anterior à gravação, incluindo os limites de frequência definidos pela placa-mãe
 
 ### Ajuste de PBO
 
@@ -88,8 +105,20 @@ Ajuste de CO:
 ![OC de memória](dramoc.png)
 
 - **Info SPD da memória**: resumo atual da memória, modelo e capacidade por slot, fabricante dos chips (ICs) e perfis EXPO lidos do SPD
+- **Detalhes SPD** exibe a decodificação completa do SPD DDR5 para cada slot. Inclui **Módulo e IC DRAM** (fabricantes do módulo e dos chips, código do modelo, data de fabricação, número de série, organização, largura em bits de linhas e colunas e hub SPD), **PMIC e sensores** (chip PMIC, temperatura e potência em tempo real, limite de corrente e limiar de temperatura de desligamento), **Timings base JEDEC** e **Perfis EXPO / XMP**. Use **Copiar relatório** ou **Exportar TXT**
+
+  ![Detalhes SPD](SPD_details.png)
+
 - **Gravação de memória e perfis**: **Gravar na BIOS**, **Reverter**, **Importar**, **Exportar**, com a quantidade de parâmetros ajustáveis carregados e o status atual logo abaixo
 - **Tensões e outros**: `SOC`, `VDDP`, `VDDG CCD / IOD`, `VDD MISC`, `CPU VDDIO`, `DRAM VDD / VDDQ / VPP`, média de `DIMM Temp` (sensor SPD) e `DIMM Power` (PMIC; passe o mouse para leituras individuais), `FCLK OC Mode` e itens somente leitura `BGS`, `BGS Alt`, `GDM`, `Cmd2T`. Tensões SoC vêm da PM Table e tensões DRAM do PMIC, atualizadas a cada 2 segundos
+- **Alta tensão DRAM ACPI** aparece acima de `DRAM VDD` com o status **Desbloqueado** ou **Limitado**. Clique no status para ver as condições de desbloqueio. Basta atender a uma das condições a seguir para liberar a tensão até o máximo de `1.65 V`
+
+  1. O indicador de alta tensão EXPO está ativado (`SPD[0x347] bit 0`)
+  2. O PMIC está na lista de permissões APCB do AGESA
+  3. No BIOS, `AMD Overclocking → Onboard Voltage Control → VDDIO Voltage Control` está configurado em passos de `10 mV` (requer suporte da memória e só pode ser verificado no BIOS)
+
+  ![Condições para desbloquear a alta tensão DRAM ACPI](ACPI_HV.png)
+
 - **Controle de timings DRAM**: `Memory Frequency`, `FCLK`, `UCLK DIV1 MODE`, `PowerDown Enable`, `Refresh Mode` e todos os timings do controlador de memória
 - **Controle de sinal**: `ProcODT`, drive strengths, `Rtt`, `Nitro`, `Robust Training`, `Interleave`, etc.
 
@@ -119,6 +148,7 @@ Ajuste de CO:
 - Os parâmetros são gravados via interface WMI `AMD_ACPI` da placa-mãe. O software não consegue enviar valores Auto
 - **Gravar na BIOS** vem bloqueado por padrão; ative primeiro o **Modo avançado** em **Configurações**
 - `CPU VDDIO` tem limite de `1.500 V` e precisa de um alvo definido antes de gravar (não pode ficar em Auto)
+- A tensão máxima que pode ser gravada para **DRAM VDD / VDDQ** é de `1.65 V` em desktops e `1.50 V` em notebooks. Quando **Alta tensão DRAM ACPI** indica **Limitado**, a tensão alvo ainda é gravada. A tensão aplicada após reiniciar depende do PMIC da memória e da placa-mãe. Se ficar abaixo do alvo, redefina o BIOS da placa-mãe (ou volte as tensões de AMD Overclocking para `Auto`), depois ajuste a tensão manualmente no BIOS da placa-mãe
 - A janela de confirmação marca alvos claramente anormais (nos limites mínimo/máximo da BIOS ou ≥2× / ≤0,5× do valor atual). Antes de gravar, verifica IDs de firmware e valores-chave atuais, faz backup dos valores atuais da BIOS em `profiles\memory_backup_<hora>.json` (pode ser reimportado), envia os comandos um a um (parando se houver erro), relê cada item ao final e grava todos os comandos e retornos em `logs\acpi-command-trace.jsonl`
 - Após gravar, é preciso **reiniciar e concluir o treinamento de memória** para entrar em vigor. **Parâmetros incorretos podem causar tela preta sem boot**: desktops exigem Clear CMOS; notebooks geralmente não têm botão externo e podem exigir abrir o aparelho para desconectar a bateria principal e a bateria CMOS. O programa não consegue recuperar automaticamente
 

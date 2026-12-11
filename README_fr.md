@@ -27,13 +27,30 @@
 
 ### Interface et suivi en temps réel
 
-La barre latérale gauche permet de basculer entre **Réglage PBO**, **Test de stabilité**, **OC Mémoire** et **Journal d'exécution**, avec en dessous l'**Aperçu système** (processeur, mémoire et FCLK/UCLK en direct, carte mère, BIOS et AGESA, pilote graphique et système) et l'interrupteur **Appliquer PBO au démarrage**.
+La barre latérale gauche permet de basculer entre **Réglage PBO**, **Test de stabilité**, **OC Mémoire** et **Journal d'exécution**, avec en dessous l'**Aperçu système** (processeur, mémoire et FCLK/UCLK en direct, carte mère, BIOS et AGESA, pilote graphique et système) et l'interrupteur **Appliquer PBO au démarrage**. La carte **Aperçu système** affiche la topologie sous le nom du processeur au format `x CCD / x CCX / x PHY CORES`. Le nombre de cœurs physiques exclut les cœurs désactivés par fusible ou dans le BIOS.
 
 En haut à droite figure le panneau de suivi par cœur, qui affiche :
 
 - Valeurs actuelles et limites PPT, TDC, EDC et THM
-- TEL/VID, Vdroop, Fmax et BCLK (`BCLK/BCLK2` en horloge asynchrone)
+- TEL/VID, Vdroop, Fmax, **Freq Limit** et BCLK (`BCLK/BCLK2` en horloge asynchrone). **Freq Limit** affiche la limite de fréquence globale actuelle indiquée par le SMU, pour un BCLK de référence de 100 MHz. Lorsque HTFmax (High-Temperature Fmax) est actif, la colonne porte le libellé **HTFmax** en ambre
 - État des cœurs par CCD : charge moyenne et température hotspot (`HOT`) de chaque CCD, plus le classement CPPC (marqueurs or / argent), la fréquence, la fréquence effective (`EFF`), la valeur CO et le Core VID de chaque cœur
+
+#### Test HTFmax
+
+![Test HTFmax](HTFmax_test.png)
+
+- Cliquez sur la colonne **Freq Limit** pour ouvrir la fenêtre **Test HTFmax**
+- **Lancer le test** applique une charge à tous les threads et la fait monter linéairement de 0 % à 100 % en 4 minutes, tout en enregistrant les courbes de Tctl et de la limite de fréquence. Le test s’arrête à la limite de température, à un plateau thermique ou à la limite de temps. Si HTFmax entre en jeu, **Seuil HTFmax** affiche la température correspondante
+- **Enregistrer seulement** enregistre les courbes sans appliquer de charge. C’est le seul mode disponible pendant un test de charge ou une mesure sur un seul cœur
+- Cliquez sur **Exporter en CSV** pour exporter les résultats
+
+#### Limite par cœur
+
+![Limite par cœur](per-corelimit.png)
+
+- Cliquez sur **Limite par cœur** à côté du titre d’une carte CCD pour définir la fréquence maximale de ce CCD via CPPC MaxPerf. Activez **Limite au démarrage** pour appliquer automatiquement les limites enregistrées au démarrage
+- Sur Zen 4 / Zen 5, PSS Support (CPPC) doit être activé dans le BIOS. Le bouton reste grisé si cette option est désactivée
+- Après l’écriture de FMax / PPT via **Application PBO** ou **Appliquer PBO au démarrage**, la valeur CPPC MaxPerf de chaque thread est rétablie à sa valeur d’avant l’écriture, y compris les limites de fréquence définies par la carte mère
 
 ### Réglage PBO
 
@@ -88,8 +105,20 @@ Ajustement du CO :
 ![OC Mémoire](dramoc.png)
 
 - **Infos SPD mémoire** : résumé de la mémoire actuelle, modèle et capacité par slot, fabricant des puces (ICs) et profils EXPO lus depuis le SPD
+- **Détails SPD** affiche le décodage complet du SPD DDR5 pour chaque emplacement. Il comprend **Module et puces DRAM** (fabricants du module et des puces, référence, date de fabrication, numéro de série, organisation, largeur en bits des lignes et des colonnes, hub SPD), **PMIC et capteurs** (puce PMIC, température et puissance en temps réel, limite de courant, seuil de température d’arrêt), **Timings de base JEDEC** et **Profils EXPO / XMP**. Utilisez **Copier le rapport** ou **Exporter en TXT**
+
+  ![Détails SPD](SPD_details.png)
+
 - **Écriture mémoire et profils** : **Écrire dans le BIOS**, **Annuler**, **Importer**, **Exporter**, avec en dessous le nombre de paramètres réglables chargés et l'état actuel
 - **Tensions et divers** : `SOC`, `VDDP`, `VDDG CCD / IOD`, `VDD MISC`, `CPU VDDIO`, `DRAM VDD / VDDQ / VPP`, moyenne `DIMM Temp` (capteur SPD) et `DIMM Power` (PMIC ; survolez pour les relevés par barrette), `FCLK OC Mode`, et valeurs en lecture seule `BGS`, `BGS Alt`, `GDM`, `Cmd2T`. Les tensions SoC viennent de la PM Table et les tensions DRAM du PMIC, rafraîchies toutes les 2 secondes
+- **Haute tension DRAM ACPI** s’affiche au-dessus de `DRAM VDD` avec l’état **Déverrouillé** ou **Limité**. Cliquez sur l’état pour voir les conditions de déverrouillage. Il suffit de remplir l’une des conditions ci-dessous pour déverrouiller la tension jusqu’à `1.65 V`
+
+  1. L’indicateur haute tension EXPO est activé (`SPD[0x347] bit 0`)
+  2. Le PMIC figure sur la liste blanche APCB d’AGESA
+  3. Dans le BIOS, `AMD Overclocking → Onboard Voltage Control → VDDIO Voltage Control` est réglé par pas de `10 mV` (la mémoire doit être compatible et le réglage se vérifie uniquement dans le BIOS)
+
+  ![Conditions de déverrouillage de la haute tension DRAM ACPI](ACPI_HV.png)
+
 - **Timings DRAM** : `Memory Frequency`, `FCLK`, `UCLK DIV1 MODE`, `PowerDown Enable`, `Refresh Mode` et tous les timings du contrôleur mémoire
 - **Contrôle du signal** : `ProcODT`, forces de commande, `Rtt`, `Nitro`, `Robust Training`, `Interleave`, etc.
 
@@ -119,6 +148,7 @@ Ajustement du CO :
 - Les paramètres sont écrits via l'interface WMI `AMD_ACPI` de la carte mère. Le logiciel ne peut pas envoyer de valeurs Auto
 - **Écrire dans le BIOS** est verrouillé par défaut ; activez d'abord le **Mode expert** dans **Paramètres**
 - `CPU VDDIO` est plafonné à `1.500 V` et doit avoir une valeur cible avant l'écriture (ne peut pas rester sur Auto)
+- La valeur maximale inscriptible pour **DRAM VDD / VDDQ** est de `1.65 V` sur les PC de bureau et de `1.50 V` sur les portables. Lorsque **Haute tension DRAM ACPI** indique **Limité**, la tension cible est quand même écrite. La tension appliquée après redémarrage dépend du PMIC de la mémoire et de la carte mère. Si elle reste inférieure à la cible, réinitialisez le BIOS de la carte mère (ou remettez les tensions AMD Overclocking sur `Auto`), puis réglez manuellement la tension dans le BIOS de la carte mère
 - La fenêtre de confirmation signale les cibles manifestement anormales (aux bornes min/max du BIOS ou ≥2× / ≤0,5× la valeur actuelle). Avant d'écrire, le programme vérifie les identifiants firmware et valeurs clés, sauvegarde le BIOS actuel dans `profiles\memory_backup_<heure>.json` (réimportable), envoie les commandes une à une (arrêt sur erreur), relit chaque paramètre et consigne les échanges bruts dans `logs\acpi-command-trace.jsonl`
 - Les changements prennent effet après **redémarrage et entraînement mémoire**. **De mauvais réglages peuvent provoquer un écran noir sans démarrage** : un PC fixe nécessite un effacement CMOS ; les portables n'ayant généralement pas de bouton externe, il peut falloir les ouvrir pour débrancher la batterie principale et la pile CMOS. Le programme ne peut pas récupérer automatiquement
 

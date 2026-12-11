@@ -27,13 +27,30 @@
 
 ### 界面与实时监控
 
-左侧栏用于在 **PBO 调参**、**稳定性测试**、**内存超频** 和 **运行日志** 四个页面间切换，下方显示 **系统概况**（处理器、内存与实时 FCLK/UCLK、主板、BIOS 与 AGESA、显卡驱动及系统）、**开机自动应用PBO** 开关。
+左侧栏用于在 **PBO 调参**、**稳定性测试**、**内存超频** 和 **运行日志** 四个页面间切换，下方显示 **系统概况**（处理器、内存与实时 FCLK/UCLK、主板、BIOS 与 AGESA、显卡驱动及系统）、**开机自动应用PBO** 开关。**系统概况** 卡片在 CPU 名称下方以 `x CCD / x CCX / x PHY CORES` 显示拓扑，物理核心数不含熔断或被 BIOS 关闭的核心。
 
 右侧顶部是每核监控面板，显示：
 
 - PPT、TDC、EDC、THM 的当前值与上限
-- TEL/VID、Vdroop、Fmax 与 BCLK（异步外频时显示为 `BCLK/BCLK2`）
+- TEL/VID、Vdroop、Fmax、**Freq Limit** 与 BCLK（异步外频时显示为 `BCLK/BCLK2`）。**Freq Limit** 显示 SMU 报告的当前全局频率上限，按 100 MHz BCLK 计。HTFmax（High-Temperature Fmax）生效时，该列标为琥珀色的 **HTFmax**
 - 按 CCD 分组的核心状态：各 CCD 平均占用率与热点温度（`HOT`），以及每核 CPPC 排名（金 / 银核标记）、频率、有效频率（`EFF`）、CO 值与 Core VID
+
+#### HTFmax 测试
+
+![HTFmax 测试](HTFmax_test.png)
+
+- 点击 **Freq Limit** 一列打开 **HTFmax 测试** 窗口
+- 点击 **开始测试** 后，全部线程的负载在 4 分钟内从 0% 线性升至 100%，同时记录 Tctl 与频率上限曲线。达到温度墙、温度平台或时间上限时结束，检测到介入时显示 **HTFmax 介入温度**
+- **仅记录** 只记录曲线，不施加负载。压力测试或单核测量进行中时只能使用 **仅记录**
+- 点击 **导出 CSV** 导出测试或记录结果
+
+#### 逐核限频
+
+![逐核限频](per-corelimit.png)
+
+- 点击 CCD 卡片标题旁的 **逐核限频**，可通过 CPPC MaxPerf 设置该 CCD 的最高频率。开启 **开机自启限频** 后，已保存的限频会在开机时自动应用
+- Zen 4 / Zen 5 需在 BIOS 中开启 PSS Support（CPPC），未开启时按钮显示为灰色
+- **应用 PBO** 和 **开机自动应用PBO** 写入 FMax / PPT 后，会将各线程的 CPPC MaxPerf 恢复为写入前的值，包括主板自带的限频
 
 ### PBO 调参
 
@@ -88,8 +105,20 @@ CO 调整方式：
 ![内存超频](dramoc.png)
 
 - **内存 SPD 信息**：当前内存汇总、各插槽内存条型号与容量、颗粒厂商（ICs），以及从 SPD 读出的 EXPO 档位
+- **SPD 详情** 按插槽显示完整的 DDR5 SPD 解码。内容包括 **模块与颗粒**（模组与颗粒厂商、型号、生产日期、序列号、组织结构、行列位宽、SPD Hub）、**PMIC 供电与传感器**（PMIC 芯片、实时温度、实时功耗、电流上限、关断温度阈值）、**JEDEC 基础时序** 和 **EXPO / XMP 预设档位**。可使用 **复制完整报告** 或 **导出完整 TXT**
+
+  ![SPD 详情](SPD_details.png)
+
 - **内存写入与配置**：**写入 BIOS**、**重置目标**、**导入配置**、**导出配置**，下方显示已载入的可调参数数量与当前状态
 - **电压与其他**：`SOC`、`VDDP`、`VDDG CCD / IOD`、`VDD MISC`、`CPU VDDIO`、`DRAM VDD / VDDQ / VPP`、平均 `DIMM Temp`（SPD 温度传感器）与 `DIMM Power`（PMIC，悬停可看单条读数）、`FCLK OC Mode`，以及只读项 `BGS`、`BGS Alt`、`GDM`、`Cmd2T`。SoC 侧电压取自 PM Table，内存电压取自 PMIC，每 2 秒刷新一次
+- **ACPI 内存高压** 状态显示在 `DRAM VDD` 上方，标为 **已解锁** 或 **受限**。点击可查看解锁条件，满足以下任意一项即可解锁，解锁后上限最高为 `1.65 V`
+
+  1. EXPO 高电压标识已置位（`SPD[0x347] bit 0`）
+  2. PMIC 在 AGESA APCB 白名单中
+  3. 在 BIOS 中将 `AMD Overclocking → Onboard Voltage Control → VDDIO Voltage Control` 设为 `10 mV` 步进（需内存支持，只能在 BIOS 内查看）
+
+  ![ACPI 内存高压解锁条件](ACPI_HV.png)
+
 - **内存时序控制**：`Memory Frequency`、`FCLK`、`UCLK DIV1 MODE`、`PowerDown Enable`、`Refresh Mode`，内存控制器的全部时序
 - **信号控制**：`ProcODT`、驱动强度、`Rtt`、`Nitro`、`Robust Training`、`Interleave` 等选项
 
@@ -119,6 +148,7 @@ CO 调整方式：
 - 参数通过主板 `AMD_ACPI` WMI 接口写入。软件无法下发Auto值
 - **写入 BIOS** 默认锁定，需先在 **设置** 中开启 **专家模式**
 - `CPU VDDIO` 上限为 `1.500 V`，写入前必须指定目标值，不能保持 Auto
+- **DRAM VDD / VDDQ** 写入上限为台式机 `1.65 V`、笔记本 `1.50 V`。**ACPI 内存高压** 显示 **受限** 时，目标电压仍会正常写入，重启后实际生效的电压取决于内存 PMIC 与主板。若未达到目标值，先重置主板 BIOS（或将 AMD Overclocking 电压还原为 `Auto`），再在主板 BIOS 中手动设置
 - 确认窗口会标出明显异常的目标（触及 BIOS 上下限，或达到当前值的 2 倍及以上 / 一半及以下）。写入前会校验固件函数 ID 与关键项当前值，自动将当前 BIOS 值备份到 `profiles\memory_backup_<时间>.json`（可导入还原）；命令逐项发送，出错即停止，完成后逐项回读，所有原始命令与返回记录在 `logs\acpi-command-trace.jsonl`
 - 写入后需 **重启并完成内存训练** 才会生效。**错误的参数可能导致黑屏无法开机**：台式机需清除 CMOS，笔记本通常没有外部重置键，可能需要拆机断开主电池与 CMOS 电池，程序无法自动恢复
 

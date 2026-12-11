@@ -27,13 +27,30 @@
 
 ### Oberfläche und Live-Überwachung
 
-Die linke Seitenleiste wechselt zwischen **PBO-Tuning**, **Stabilitätstest**, **Speicher-OC** und **Laufprotokoll**; darunter stehen die **Systemübersicht** (Prozessor, Speicher und Live-FCLK/UCLK, Mainboard, BIOS & AGESA, Grafiktreiber und System) sowie der Schalter **PBO beim Start anwenden**.
+Die linke Seitenleiste wechselt zwischen **PBO-Tuning**, **Stabilitätstest**, **Speicher-OC** und **Laufprotokoll**; darunter stehen die **Systemübersicht** (Prozessor, Speicher und Live-FCLK/UCLK, Mainboard, BIOS & AGESA, Grafiktreiber und System) sowie der Schalter **PBO beim Start anwenden**. Die **Systemübersicht** zeigt unter dem CPU-Namen die Topologie im Format `x CCD / x CCX / x PHY CORES` an. Per Sicherung oder im BIOS deaktivierte Kerne zählen bei den physischen Kernen nicht mit.
 
 Oben rechts zeigt das Kern-Überwachungspanel:
 
 - Aktuelle Werte und Grenzen von PPT, TDC, EDC und THM
-- TEL/VID, Vdroop, Fmax und BCLK (bei asynchronem Takt als `BCLK/BCLK2`)
+- TEL/VID, Vdroop, Fmax, **Freq Limit** und BCLK (bei asynchronem Takt als `BCLK/BCLK2`). **Freq Limit** zeigt das aktuelle globale Taktlimit laut SMU, bezogen auf einen BCLK von 100 MHz. Ist HTFmax (High-Temperature Fmax) aktiv, erscheint die Spaltenüberschrift **HTFmax** in Bernsteinfarbe
 - Kernstatus nach CCD gruppiert: durchschnittliche Auslastung und Hotspot-Temperatur (`HOT`) je CCD sowie CPPC-Rang (Gold-/Silbermarkierung), Takt, Effektivtakt (`EFF`), CO-Wert und Core VID pro Kern
+
+#### HTFmax-Test
+
+![HTFmax-Test](HTFmax_test.png)
+
+- Ein Klick auf die Spalte **Freq Limit** öffnet das Fenster **HTFmax-Test**
+- **Test starten** belastet alle Threads. Die Last steigt innerhalb von 4 Minuten linear von 0 % auf 100 %, während die Kurven für Tctl und das Taktlimit aufgezeichnet werden. Der Test endet am Temperaturlimit, bei einem Temperaturplateau oder am Zeitlimit. Wenn HTFmax einsetzt, zeigt **HTFmax-Einsatz** die ermittelte Temperatur an
+- **Nur aufzeichnen** zeichnet die Kurven ohne Last auf. Während eines Stresstests oder einer Einzelkernmessung steht nur dieser Modus zur Verfügung
+- Mit **CSV exportieren** lassen sich die Ergebnisse exportieren
+
+#### Taktlimit pro Kern
+
+![Taktlimit pro Kern](per-corelimit.png)
+
+- Über **Taktlimit pro Kern** neben dem Titel jeder CCD-Karte lässt sich der Maximaltakt dieses CCD per CPPC MaxPerf festlegen. Mit **Limit beim Start anwenden** werden die gespeicherten Limits beim Start automatisch angewendet
+- Bei Zen 4 / Zen 5 muss PSS Support (CPPC) im BIOS aktiviert sein. Andernfalls ist die Schaltfläche ausgegraut
+- Nachdem **PBO anwenden** oder **PBO beim Start anwenden** FMax / PPT geschrieben hat, wird CPPC MaxPerf für jeden Thread auf seinen Wert vor dem Schreibvorgang zurückgesetzt. Das schließt die vom Mainboard gesetzten Taktlimits ein
 
 ### PBO-Tuning
 
@@ -88,8 +105,20 @@ CO-Anpassung:
 ![Speicher-OC](dramoc.png)
 
 - **Speicher-SPD-Info**: aktuelle Speicherübersicht, Modell und Kapazität pro Slot, Chiphersteller (ICs) sowie aus dem SPD ausgelesene EXPO-Profile
+- **SPD-Details** zeigt die vollständig dekodierten DDR5-SPD-Daten je Steckplatz. Dazu gehören **Modul & DRAM-IC** (Modul- und Chiphersteller, Teilenummer, Herstellungsdatum, Seriennummer, Organisation, Bitbreiten der Zeilen und Spalten, SPD Hub), **PMIC & Sensoren** (PMIC-Chip, aktuelle Temperatur und Leistungsaufnahme, Stromgrenze, Abschalttemperatur), **JEDEC-Basistimings** und **EXPO- / XMP-Profile**. Der vollständige Bericht lässt sich mit **Bericht kopieren** kopieren oder mit **Als TXT exportieren** exportieren
+
+  ![SPD-Details](SPD_details.png)
+
 - **Speicher schreiben & Profile**: **Ins BIOS schreiben**, **Verwerfen**, **Importieren**, **Exportieren**; darunter stehen Anzahl der geladenen einstellbaren Parameter und aktueller Status
 - **Spannungen & Sonstiges**: `SOC`, `VDDP`, `VDDG CCD / IOD`, `VDD MISC`, `CPU VDDIO`, `DRAM VDD / VDDQ / VPP`, durchschnittliche `DIMM Temp` (SPD-Sensor) und `DIMM Power` (PMIC; Tooltip zeigt Einzelwerte), `FCLK OC Mode` sowie schreibgeschützte Werte `BGS`, `BGS Alt`, `GDM`, `Cmd2T`. SoC-Spannungen stammen aus der PM-Tabelle, Speicherspannungen vom PMIC (Aktualisierung alle 2 Sekunden)
+- **ACPI DRAM-Hochspannung** wird über `DRAM VDD` mit dem Status **Entsperrt** oder **Begrenzt** angezeigt. Ein Klick auf den Status zeigt die Voraussetzungen. Eine der folgenden Bedingungen genügt für die Freischaltung bis maximal `1.65 V`
+
+  1. Das EXPO-Hochspannungsflag ist gesetzt (`SPD[0x347] bit 0`)
+  2. Der PMIC steht auf der AGESA-APCB-Whitelist
+  3. Im BIOS ist unter `AMD Overclocking → Onboard Voltage Control → VDDIO Voltage Control` eine Schrittweite von `10 mV` eingestellt (der Speicher muss dies unterstützen, die Einstellung lässt sich nur im BIOS prüfen)
+
+  ![Voraussetzungen für die Freischaltung der ACPI DRAM-Hochspannung](ACPI_HV.png)
+
 - **DRAM-Timing-Steuerung**: `Memory Frequency`, `FCLK`, `UCLK DIV1 MODE`, `PowerDown Enable`, `Refresh Mode` und alle Timings des Speichercontrollers
 - **Signalsteuerung**: `ProcODT`, Treiberstärken, `Rtt`, `Nitro`, `Robust Training`, `Interleave` usw.
 
@@ -119,6 +148,7 @@ CO-Anpassung:
 - Parameter werden über die `AMD_ACPI`-WMI-Schnittstelle des Mainboards geschrieben. Die Software kann keine Auto-Werte schreiben
 - **Ins BIOS schreiben** ist standardmäßig gesperrt; aktivieren Sie zuerst den **Expertenmodus** in den **Einstellungen**
 - `CPU VDDIO` ist auf `1.500 V` begrenzt und muss vor dem Schreiben einen Zielwert erhalten (darf nicht auf Auto bleiben)
+- Für **DRAM VDD / VDDQ** lassen sich bei Desktop-PCs bis zu `1.65 V` und bei Notebooks bis zu `1.50 V` schreiben. Zeigt **ACPI DRAM-Hochspannung** den Status **Begrenzt**, wird die Zielspannung weiterhin geschrieben. Welche Spannung nach dem Neustart anliegt, hängt vom Speicher-PMIC und Mainboard ab. Wird der Zielwert nicht erreicht, das Mainboard-BIOS zurücksetzen (oder die Spannungen unter AMD Overclocking auf `Auto` stellen) und die Spannung anschließend manuell im Mainboard-BIOS einstellen
 - Das Bestätigungsfenster markiert auffällige Ziele (BIOS-Minimum/-Maximum oder ≥2× / ≤0,5× des aktuellen Werts). Vor dem Schreiben prüft das Programm Firmware-Funktions-IDs und aktuelle Kernwerte, sichert die aktuellen BIOS-Werte in `profiles\memory_backup_<Zeit>.json` (per Import wiederherstellbar), sendet Befehle einzeln (Abbruch bei Fehler), liest nach Abschluss alle Einträge zurück und protokolliert Rohbefehle und Antworten in `logs\acpi-command-trace.jsonl`
 - Änderungen **wirken erst nach Neustart und abgeschlossenem Memory Training**. **Falsche Parameter können zu einem schwarzen Bildschirm führen**: Desktops erfordern ein CMOS-Reset; Laptops haben meist keinen externen Reset-Taster und müssen unter Umständen geöffnet werden, um Haupt- und CMOS-Akku zu trennen. Eine automatische Wiederherstellung ist nicht möglich
 
