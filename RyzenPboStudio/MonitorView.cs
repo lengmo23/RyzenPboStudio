@@ -57,6 +57,12 @@ internal sealed class MonitorView : UserControl
     /// <summary>Raised with the CCD index when its frequency-limit button is clicked.</summary>
     public event Action<int>? FreqLimitClick;
 
+    /// <summary>Raised when the Freq Limit column of the KPI strip is clicked.</summary>
+    public event Action? HtfTestClick;
+
+    /// <summary>Raised on the UI thread with each poll round's HTFmax-related readings.</summary>
+    public event Action<HtfSample>? HtfSampled;
+
     /// <summary>Updates the CCD's frequency-limit button from the MSRs.</summary>
     public void RefreshFreqLimit(int ccd)
     {
@@ -175,6 +181,7 @@ internal sealed class MonitorView : UserControl
             Dock = DockStyle.Fill,
             Margin = new Padding(0, 0, 0, 8),
         };
+        _kpiStrip.FreqLimitClick += () => HtfTestClick?.Invoke();
 
         root.Controls.Add(_kpiStrip, 0, 0);
         root.Controls.Add(BuildCcdRow(), 0, 1);
@@ -425,6 +432,7 @@ internal sealed class MonitorView : UserControl
 
         int ptFails = 0, noVoltWins = 0;
         bool ptReported = false; // Report once per session.
+        int htfIdx = RyzenSmu.HtfCapIdx(cpu.smu.TableVersion);
 
         while (running)
         {
@@ -632,6 +640,16 @@ internal sealed class MonitorView : UserControl
                     }
             }
 
+            // Global frequency limit, shown unscaled (100 MHz BCLK reference) like Fmax and HWiNFO.
+            double freqLimit = 0, htfCap = 0;
+            bool htfLimit = false;
+            if (ptLayout is { FreqLimitIdx: >= 0 } fll && ptSnap is { } flt && flt.Length > fll.FreqLimitIdx)
+            {
+                freqLimit = flt[fll.FreqLimitIdx] * 1000.0;
+                htfLimit = RyzenSmu.IsHtfLimiting(flt, fll.FreqLimitIdx, htfIdx);
+                if (htfIdx >= 0 && flt.Length > htfIdx && flt[htfIdx] is >= 0.2f and <= 7.5f) htfCap = flt[htfIdx] * 1000.0;
+            }
+
             int[] co;
             float[] ccdTemp;
             float tctl;
@@ -731,7 +749,8 @@ internal sealed class MonitorView : UserControl
                         tdcCurrent, tdcLimit,
                         edcCurrent, edcLimit,
                         pptCurrent, pptLimit,
-                        fmaxCur);
+                        fmaxCur, freqLimit, htfLimit);
+                    if (freqLimit > 0) HtfSampled?.Invoke(new HtfSample(tctl, fmaxCur, freqLimit, htfCap, htfLimit, thmLimit));
                     for (uint c = 0; c < ccds; c++)
                     {
                         double sum = 0; int cnt = 0;
@@ -747,15 +766,25 @@ internal sealed class MonitorView : UserControl
     }
 }
 
-/// <summary>Three grouped semantic telemetry capsules: Power/Thermal gauges, Voltage/Fmax, and BCLK.</summary>
+/// <summary>Three grouped semantic telemetry capsules: Power/Thermal gauges, Voltage/Fmax/frequency limit, and BCLK.</summary>
 internal sealed class KpiTelemetryStrip : Control
 {
+    private static readonly Color HtfPillFill = Color.FromArgb(0x33, 0x2A, 0x0A);
     private double _bclk, _bclkPll;
     private double _telVolt, _peakVid;
     private bool _vdroopValid;
     private float _tctl, _pptCur, _tdcCur, _edcCur;
     private int _thmLim, _pptLim, _tdcLim, _edcLim;
     private uint _fmax;
+    private double _freqLimit;
+    private bool _htfLimit;
+    private readonly ToolTip _tip = new() { AutoPopDelay = 12000, InitialDelay = 350, ReshowDelay = 120 };
+    private Rectangle _limRect;
+    private bool _limHover;
+    private string _tipText = "";
+
+    /// <summary>Raised when the Freq Limit column is clicked while it shows a value.</summary>
+    public event Action? FreqLimitClick;
 
     private Font? _lblFont;
     private Font? _valFont;
@@ -810,7 +839,7 @@ internal sealed class KpiTelemetryStrip : Control
         float tdcCur, int tdcLim,
         float edcCur, int edcLim,
         float pptCur, int pptLim,
-        uint fmax)
+        uint fmax, double freqLimit, bool htfLimit)
     {
         _bclk = bclk;
         _bclkPll = bclkPll;
@@ -826,7 +855,49 @@ internal sealed class KpiTelemetryStrip : Control
         _pptCur = pptCur;
         _pptLim = pptLim;
         _fmax = fmax;
+        _freqLimit = freqLimit;
+        _htfLimit = htfLimit;
+        if (_limHover) RefreshLimitTip();
         Invalidate();
+    }
+
+    private void RefreshLimitTip()
+    {
+        string text = "";
+        if (_limHover && _freqLimit > 0)
+        {
+            string limit = L.F("Current CPU frequency limit: {0} MHz @ 100 MHz BCLK", _freqLimit.ToString("F0"));
+            text = _htfLimit ? L.T("High-Temperature Fmax active") + "\n" + limit
+                             : limit + "\n" + L.T("Some CPU models have an HTFmax limit");
+        }
+        if (text == _tipText) return;
+        _tipText = text;
+        _tip.SetToolTip(this, text);
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        base.OnMouseMove(e);
+        bool hover = _limRect.Contains(e.Location);
+        Cursor = hover && _freqLimit > 0 ? Cursors.Hand : Cursors.Default;
+        if (hover == _limHover) return;
+        _limHover = hover;
+        RefreshLimitTip();
+    }
+
+    protected override void OnMouseClick(MouseEventArgs e)
+    {
+        base.OnMouseClick(e);
+        if (e.Button == MouseButtons.Left && _freqLimit > 0 && _limRect.Contains(e.Location)) FreqLimitClick?.Invoke();
+    }
+
+    protected override void OnMouseLeave(EventArgs e)
+    {
+        base.OnMouseLeave(e);
+        Cursor = Cursors.Default;
+        if (!_limHover) return;
+        _limHover = false;
+        RefreshLimitTip();
     }
 
     protected override void OnPaint(PaintEventArgs e)
@@ -947,7 +1018,10 @@ internal sealed class KpiTelemetryStrip : Control
         int pillTplW = TextRenderer.MeasureText(g, "Vdroop 00.0%", _pillFont, Size.Empty, centerFlags).Width + pillPad * 2;
         int leftContentW = Math.Max(lblSz.Width + pillGap + pillTplW,
                                     TextRenderer.MeasureText(g, "0.000 / 0.000 V", _valFont, Size.Empty, lblFlags).Width);
-        int rightContentW = TextRenderer.MeasureText(g, "0000 MHz", _valFont, Size.Empty, lblFlags).Width + 2;
+        int rightColW = Math.Max(TextRenderer.MeasureText(g, "0000 MHz", _valFont, Size.Empty, lblFlags).Width,
+                                 TextRenderer.MeasureText(g, "Freq Limit", _lblFont, Size.Empty, lblFlags).Width) + 2;
+        int rightColGap = (int)Math.Round(12 * s);
+        int rightContentW = rightColW * 2 + rightColGap;
         int leftEnd = card.Left + padX + leftContentW;
         int gap = Math.Max((int)Math.Round(8 * s), (card.Right - padX - rightContentW - leftEnd) / 2);
         int splitX = Math.Min(leftEnd + gap, card.Right - padX - rightContentW);
@@ -976,12 +1050,31 @@ internal sealed class KpiTelemetryStrip : Control
         string voltText = $"{(_telVolt > 0 ? _telVolt.ToString("F3") : "--")} / {(_peakVid > 0 ? _peakVid.ToString("F3") : "--")} V";
         TextRenderer.DrawText(g, voltText, _valFont, new Rectangle(card.Left + padX, botY, leftW, botH), Theme.TextHi, leftFlags);
 
-        // Right: Fmax ceiling
+        // Right: Fmax ceiling, then the SMU's global frequency limit
         int rightX = Math.Min(splitX + gap, card.Right - padX - rightContentW);
-        int rightW = Math.Max(10, card.Right - padX - rightX);
+        int rightW = Math.Max(10, Math.Min(rightColW, card.Right - padX - rightX));
         TextRenderer.DrawText(g, "Fmax", _lblFont, new Rectangle(rightX, topY, rightW, topH), Theme.TextLo, leftFlags);
         string fmaxText = _fmax > 0 ? $"{_fmax} MHz" : "--";
         TextRenderer.DrawText(g, fmaxText, _valFont, new Rectangle(rightX, botY, rightW, botH), Theme.TextHi, leftFlags);
+
+        int limX = rightX + rightW + rightColGap;
+        int limW = Math.Max(10, card.Right - padX - limX);
+        _limRect = new Rectangle(limX, topY, limW, botY + botH - topY);
+        // While the high-temperature Fmax curve is the binding limit, the label becomes an amber "HTFmax" pill.
+        if (_htfLimit)
+        {
+            const string htf = "HTFmax";
+            int htfW = Math.Min(limW, TextRenderer.MeasureText(g, htf, _pillFont, Size.Empty, centerFlags).Width + pillPad * 2);
+            var htfRect = new Rectangle(limX, topY + (topH - pillH) / 2, htfW, pillH);
+            using var htfPath = Theme.RoundRect(htfRect, pillH / 2);
+            using var htfBg = new SolidBrush(HtfPillFill);
+            g.FillPath(htfBg, htfPath);
+            TextRenderer.DrawText(g, htf, _pillFont, htfRect, Theme.Warn, centerFlags);
+        }
+        else
+            TextRenderer.DrawText(g, "Freq Limit", _lblFont, new Rectangle(limX, topY, limW, topH), Theme.TextLo, lblFlags);
+        string limText = _freqLimit > 0 ? $"{_freqLimit:F0} MHz" : "--";
+        TextRenderer.DrawText(g, limText, _valFont, new Rectangle(limX, botY, limW, botH), _htfLimit ? Theme.Warn : Theme.TextHi, leftFlags);
     }
 
     private void PaintBclk(Graphics g, Rectangle card, float s)
@@ -1010,6 +1103,7 @@ internal sealed class KpiTelemetryStrip : Control
             _valFont?.Dispose();
             _pillFont?.Dispose();
             _heroFont?.Dispose();
+            _tip.Dispose();
         }
         base.Dispose(disposing);
     }

@@ -855,6 +855,9 @@ internal sealed partial class MainForm : Form, IMessageFilter
         {
             _monitorView = new MonitorView(_headerBar, _sideRail) { Dock = DockStyle.Fill, Margin = new Padding(0) };
             _monitorView.FreqLimitClick += OpenFreqLimit;
+            var monitor = _monitorView;
+            monitor.HtfTestClick += () => HtfTestDialog.Show(this, monitor,
+                () => _testTask is { IsCompleted: false } || _measureTask is { IsCompleted: false });
             return _monitorView;
         }
         catch (Exception ex)
