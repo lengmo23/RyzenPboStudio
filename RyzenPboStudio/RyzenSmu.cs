@@ -312,6 +312,7 @@ internal static class RyzenSmu
         public int CpuTelIdx; // TEL is measured voltage and satisfies TEL * I = P.
         public int PerCoreVoltIdx; // Per-core voltage segment; -1 when absent.
         public int PerCoreFreqIdx; // Per-core frequency segment; -1 triggers MSR fallback.
+        public int FreqLimitIdx = -1; // Global frequency limit (HWiNFO "Frequency Limit - Global"); -1 when absent.
     }
 
     private static bool IsPtVolt(float v) => v is >= 0.20f and <= 1.60f;
@@ -364,7 +365,42 @@ internal static class RyzenSmu
             EdcCurrentIdx = baseIdx + 16,
             CpuVidIdx     = baseIdx,
             CpuTelIdx     = baseIdx + 1,
+            FreqLimitIdx  = ProbeFreqLimit(t),
         };
+    }
+
+    /// <summary>Zen4/Zen5 global frequency limit at [274] (GHz at 100 MHz BCLK). [27..38] holds the per-limiter caps
+    /// (unused slots are 0); the global limit never exceeds them, but can sit below them at idle.</summary>
+    private static int ProbeFreqLimit(float[] t)
+    {
+        const int idx = 274;
+        if (t.Length <= idx || t[idx] is not (>= 0.2f and <= 7.5f)) return -1;
+        float capMax = 0;
+        for (int i = 27; i <= 38; i++) capMax = Math.Max(capMax, t[i]);
+        return capMax is >= 0.2f and <= 7.5f && t[idx] <= capMax * 1.01f ? idx : -1;
+    }
+
+    /// <summary>Index of the HTF (high-temperature Fmax) cap inside [27..38], the cap the global limit follows
+    /// as temperature rises; -1 for other table versions.</summary>
+    internal static int HtfCapIdx(uint tableVersion) => (tableVersion >> 16) switch
+    {
+        0x62 => 33, // Zen5 Granite Ridge
+        0x54 => 37, // Zen4 Raphael
+        _ => -1,
+    };
+
+    /// <summary>True when the HTF cap sits at least 25 MHz below every other cap and the global limit follows it.
+    /// An idle-time global drop below all caps is not HTF.</summary>
+    // Another cap ([36] on 0x620205) also falls with temperature but the global limit does not follow it,
+    // so HTF is judged by the global limit tracking the HTF cap below the Fmax level, not by the cap being the minimum.
+    internal static bool IsHtfLimiting(float[] t, int globalIdx, int htfIdx)
+    {
+        if (globalIdx < 0 || htfIdx < 0 || t.Length <= globalIdx) return false;
+        float htf = t[htfIdx], level = 0;
+        for (int i = 27; i <= 38; i++)
+            if (i != htfIdx && t[i] is >= 0.2f and <= 7.5f) level = Math.Max(level, t[i]);
+        return htf is >= 0.2f and <= 7.5f && level > 0
+            && htf < level - 0.025f && Math.Abs(t[globalIdx] - htf) <= 0.010f;
     }
 
     /// <summary>Validates the Zen3 header before locating its telemetry mirror.

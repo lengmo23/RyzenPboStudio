@@ -6,10 +6,11 @@ using System.Text.Json.Serialization;
 
 namespace RyzenPboStudio;
 
-/// <summary>profiles\autostart.json: boot-apply switch.</summary>
+/// <summary>profiles\autostart.json: boot-apply switches.</summary>
 internal sealed class AutoStartSettings
 {
     [JsonPropertyName("boot_apply")] public bool BootApply { get; set; }
+    [JsonPropertyName("limit_apply")] public bool LimitApply { get; set; }
 }
 
 /// <summary>profiles\auto_resume.json: consecutive auto-resume count and whether the user cancelled auto-resume.</summary>
@@ -20,8 +21,8 @@ internal sealed class AutoResumeState
 }
 
 /// <summary>
-/// Logon autostart via a scheduled task, plus its state files. The task exists iff boot-apply is on,
-/// or a test is in progress / interrupted and auto-resume was not cancelled.
+/// Logon autostart via a scheduled task, plus its state files. The task exists iff boot-apply or the startup
+/// Per-Core Limit is on, or a test is in progress / interrupted and auto-resume was not cancelled.
 /// </summary>
 internal static class AutoStart
 {
@@ -44,10 +45,26 @@ internal static class AutoStart
 
     // ── Settings and resume count ───────────────────────────────────────────
 
-    public static bool BootApplyEnabled => Load<AutoStartSettings>(SettingsFile)?.BootApply == true;
+    private static AutoStartSettings LoadSettings() => Load<AutoStartSettings>(SettingsFile) ?? new AutoStartSettings();
 
-    public static bool SetBootApply(bool enabled) =>
-        Save(SettingsFile, new AutoStartSettings { BootApply = enabled });
+    public static bool BootApplyEnabled => LoadSettings().BootApply;
+
+    public static bool SetBootApply(bool enabled)
+    {
+        var s = LoadSettings();
+        s.BootApply = enabled;
+        return Save(SettingsFile, s);
+    }
+
+    /// <summary>Writes the saved Per-Core Limit after sign-in.</summary>
+    public static bool LimitApplyEnabled => LoadSettings().LimitApply;
+
+    public static bool SetLimitApply(bool enabled)
+    {
+        var s = LoadSettings();
+        s.LimitApply = enabled;
+        return Save(SettingsFile, s);
+    }
 
     public static AutoResumeState LoadResume() => Load<AutoResumeState>(ResumeFile) ?? new AutoResumeState();
 
@@ -124,7 +141,8 @@ internal static class AutoStart
         {
             try
             {
-                bool want = BootApplyEnabled || (Workspace.WasInterrupted() && !LoadResume().Declined);
+                var settings = LoadSettings();
+                bool want = settings.BootApply || settings.LimitApply || (Workspace.WasInterrupted() && !LoadResume().Declined);
                 bool exists = TaskExists();
                 if (want)
                     return exists && TaskMatchesCurrentExe() ? null : Register();
@@ -217,7 +235,7 @@ internal static class AutoStart
             <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
               <RegistrationInfo>
                 <Author>AMD Ryzen PBO Studio</Author>
-                <Description>登录后自动启动 AMD Ryzen PBO Studio：应用已保存的 CO/CS，或恢复异常中断的测试。</Description>
+                <Description>登录后自动启动 AMD Ryzen PBO Studio：应用已保存的 CO/CS 或逐核限频，或恢复异常中断的测试。</Description>
               </RegistrationInfo>
               <Triggers>
                 <LogonTrigger>
@@ -314,6 +332,7 @@ internal sealed class ResumePromptDialog : DpiForm
         _remaining = attempt != null ? AutoStart.ResumeCountdownSeconds : 0;
 
         Text = L.T("Interrupted test detected");
+        TitleIcon = TitleGlyph.Warning;
         FormBorderStyle = FormBorderStyle.FixedDialog;
         StartPosition = FormStartPosition.CenterParent;
         MaximizeBox = false;

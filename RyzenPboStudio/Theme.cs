@@ -355,14 +355,33 @@ internal sealed class AccentToggle : Control
     {
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint
                | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
-        Cursor = Cursors.Hand;
         BackColor = Theme.RailBg;
         ForeColor = Theme.TextMid;
     }
 
-    protected override void OnMouseEnter(EventArgs e) { _hover = true; Invalidate(); base.OnMouseEnter(e); }
-    protected override void OnMouseLeave(EventArgs e) { _hover = false; Invalidate(); base.OnMouseLeave(e); }
+    protected override void OnMouseMove(MouseEventArgs e) { SetHover(HitTrack(e.Location)); base.OnMouseMove(e); }
+    protected override void OnMouseLeave(EventArgs e) { SetHover(false); base.OnMouseLeave(e); }
     protected override void OnTextChanged(EventArgs e) { base.OnTextChanged(e); Invalidate(); }
+
+    // Only the switch itself toggles; clicks on the label are ignored.
+    protected override void OnClick(EventArgs e)
+    {
+        if (e is MouseEventArgs me && !HitTrack(me.Location)) return;
+        base.OnClick(e);
+    }
+
+    private void SetHover(bool on)
+    {
+        if (_hover == on) return;
+        _hover = on;
+        Cursor = on ? Cursors.Hand : Cursors.Default;
+        Invalidate();
+    }
+
+    private float PaintScale => Math.Max(0.75f, Height / 30f);
+    private int TrackW => Math.Max(28, (int)Math.Round(34 * PaintScale));
+    private int TrackX => Width - TrackW - (int)Math.Round(2 * PaintScale);
+    private bool HitTrack(Point p) => p.X >= TrackX && p.X < TrackX + TrackW;
 
     protected override void OnPaint(PaintEventArgs e)
     {
@@ -371,27 +390,22 @@ internal sealed class AccentToggle : Control
         if (Width <= 4 || Height <= 4) return;
         g.SmoothingMode = SmoothingMode.AntiAlias;
 
-        float s = Math.Max(0.75f, Height / 30f);
-        int trackW = Math.Max(28, (int)Math.Round(34 * s));
+        float s = PaintScale;
+        int trackW = TrackW;
         int trackH = Math.Max(15, (int)Math.Round(18 * s));
-        int trackX = Width - trackW - (int)Math.Round(2 * s);
+        int trackX = TrackX;
         int trackY = (Height - trackH) / 2;
 
-        if (_hover)
-        {
-            using var hoverPath = Theme.RoundRect(new Rectangle(0, 0, Width - 1, Height - 1), Theme.Px(6, Theme.ScaleOf(this)));
-            using var hoverBg = new SolidBrush(Color.FromArgb(0x15, 0x1B, 0x26));
-            g.FillPath(hoverBg, hoverPath);
-        }
-
         var textRect = new Rectangle((int)Math.Round(4 * s), 0, Math.Max(0, trackX - (int)Math.Round(10 * s)), Height);
-        Color fore = _checked || _hover ? Theme.TextHi : Theme.TextMid;
+        Color fore = _checked ? Theme.TextHi : Theme.TextMid;
         TextRenderer.DrawText(g, Text, Font, textRect, fore,
             TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
 
         var trackRect = new Rectangle(trackX, trackY, trackW, trackH);
         using var trackPath = Theme.RoundRect(trackRect, trackH / 2);
-        using var trackBrush = new SolidBrush(_checked ? Theme.Accent : Theme.SurfaceAlt);
+        Color trackFill = _checked ? (_hover ? Theme.AccentHover : Theme.Accent)
+                                   : (_hover ? Color.FromArgb(0x2A, 0x33, 0x45) : Theme.SurfaceAlt);
+        using var trackBrush = new SolidBrush(trackFill);
         g.FillPath(trackBrush, trackPath);
         if (!_checked)
         {
@@ -403,7 +417,7 @@ internal sealed class AccentToggle : Control
         int knobD = Math.Max(8, trackH - knobPad * 2);
         int knobX = _checked ? trackRect.Right - knobPad - knobD : trackRect.Left + knobPad;
         int knobY = trackRect.Top + (trackH - knobD) / 2;
-        using var knobBrush = new SolidBrush(_checked ? Theme.AccentText : Theme.TextMid);
+        using var knobBrush = new SolidBrush(_checked ? Theme.AccentText : _hover ? Theme.TextHi : Theme.TextMid);
         g.FillEllipse(knobBrush, knobX, knobY, knobD, knobD);
     }
 }
@@ -450,14 +464,16 @@ internal sealed class DarkCombo : NativeWindow
 
     private readonly ComboBox _combo;
     private readonly bool _center;
+    private readonly bool _rounded;
     private readonly System.Windows.Forms.Timer _fade = new() { Interval = 15 };
     private readonly Stopwatch _fadeClock = new();
     private IntPtr _list;
 
-    private DarkCombo(ComboBox combo, bool center)
+    private DarkCombo(ComboBox combo, bool center, bool rounded)
     {
         _combo = combo;
         _center = center;
+        _rounded = rounded;
         // The handlers keep this instance alive for as long as the combo.
         combo.HandleCreated += (_, _) =>
         {
@@ -522,7 +538,8 @@ internal sealed class DarkCombo : NativeWindow
     }
 
     /// <param name="center">Center item text, for short values; otherwise left-aligned.</param>
-    public static void Apply(ComboBox combo, bool center = false)
+    /// <param name="rounded">Borderless rounded box with a bare arrow, matching the ghost buttons.</param>
+    public static void Apply(ComboBox combo, bool center = false, bool rounded = false)
     {
         combo.DrawMode = DrawMode.OwnerDrawFixed;
         combo.DrawItem += (_, e) => DrawItem(combo, e, center);
@@ -530,7 +547,7 @@ internal sealed class DarkCombo : NativeWindow
         combo.SelectedIndexChanged += (_, _) => combo.Invalidate();
         combo.TextChanged += (_, _) => combo.Invalidate();
         combo.ForeColorChanged += (_, _) => combo.Invalidate();
-        _ = new DarkCombo(combo, center);
+        _ = new DarkCombo(combo, center, rounded);
     }
 
     /// <summary>The list highlight uses the hover color instead of the system blue.</summary>
@@ -550,6 +567,11 @@ internal sealed class DarkCombo : NativeWindow
 
     private void PaintClosed(IntPtr hdc)
     {
+        if (_rounded)
+        {
+            PaintRounded(hdc);
+            return;
+        }
         using var g = Graphics.FromHdc(hdc);
         int bw = SystemInformation.VerticalScrollBarWidth;
         var btn = new Rectangle(_combo.Width - bw - 2, 1, bw + 1, _combo.Height - 2);
@@ -572,6 +594,30 @@ internal sealed class DarkCombo : NativeWindow
             g.DrawRectangle(pen, 0, 0, _combo.Width - 1, _combo.Height - 1);
         }
         Theme.FillArrow(g, btn, up: false, _combo.Enabled);
+    }
+
+    private void PaintRounded(IntPtr hdc)
+    {
+        int w = _combo.Width, h = _combo.Height;
+        // A screen-compatible buffer: GDI text drawn into an ARGB Bitmap leaves its glyph pixels transparent.
+        using var buffer = BufferedGraphicsManager.Current.Allocate(hdc, new Rectangle(0, 0, w, h));
+        var g = buffer.Graphics;
+        g.Clear(_combo.Parent?.BackColor ?? Theme.Surface);
+        g.SmoothingMode = SmoothingMode.AntiAlias;
+        float s = Theme.ScaleOf(_combo);
+        using (var path = Theme.RoundRect(new Rectangle(0, 0, w - 1, h - 1), Theme.Px(8, s)))
+        using (var fill = new SolidBrush(Theme.SurfaceAlt))
+            g.FillPath(fill, path);
+        g.SmoothingMode = SmoothingMode.None;
+
+        int arrowW = Theme.Px(26, s);
+        var arrow = new Rectangle(w - arrowW, 0, arrowW - Theme.Px(4, s), h);
+        string text = (_combo.SelectedIndex >= 0 ? _combo.GetItemText(_combo.Items[_combo.SelectedIndex]) : _combo.Text) ?? "";
+        var textRect = Rectangle.FromLTRB(Theme.Px(10, s), 0, arrow.Left, h);
+        TextRenderer.DrawText(g, text, _combo.Font, textRect, _combo.Enabled ? _combo.ForeColor : Theme.TextLo,
+            TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.Left);
+        Theme.FillArrow(g, arrow, up: false, _combo.Enabled);
+        buffer.Render(hdc);
     }
 
     protected override void WndProc(ref Message m)
@@ -624,24 +670,27 @@ internal sealed class DarkSpin : NativeWindow
     private readonly Control _target;
     private readonly NumericUpDown _box;
     private readonly bool _buttons;
+    private readonly bool _flat;
 
-    private DarkSpin(Control target, NumericUpDown box, bool buttons)
+    private DarkSpin(Control target, NumericUpDown box, bool buttons, bool flat)
     {
         _target = target;
         _box = box;
         _buttons = buttons;
+        _flat = flat;
         // The handlers keep this instance alive for as long as the control.
         target.HandleCreated += (_, _) => AssignHandle(target.Handle);
         target.HandleDestroyed += (_, _) => ReleaseHandle();
         if (target.IsHandleCreated) AssignHandle(target.Handle);
     }
 
-    public static void Apply(NumericUpDown box)
+    /// <param name="flat">No border or button panel, only arrows on the box color; for a box hosted in a rounded card.</param>
+    public static void Apply(NumericUpDown box, bool flat = false)
     {
-        _ = new DarkSpin(box, box, buttons: false);
+        _ = new DarkSpin(box, box, buttons: false, flat);
         if (box.Controls.OfType<Control>().FirstOrDefault(c => c is not TextBox) is { } spin)
         {
-            _ = new DarkSpin(spin, box, buttons: true);
+            _ = new DarkSpin(spin, box, buttons: true, flat);
             box.EnabledChanged += (_, _) => spin.Invalidate();
         }
     }
@@ -651,9 +700,10 @@ internal sealed class DarkSpin : NativeWindow
         using var g = Graphics.FromHdc(hdc);
         var r = _target.ClientRectangle;
         int half = r.Height / 2;
-        using (var bg = new SolidBrush(Theme.SpinButton)) g.FillRectangle(bg, r);
-        using (var pen = new Pen(Theme.SpinBorder))
+        using (var bg = new SolidBrush(_flat ? _box.BackColor : Theme.SpinButton)) g.FillRectangle(bg, r);
+        if (!_flat)
         {
+            using var pen = new Pen(Theme.SpinBorder);
             g.DrawLine(pen, 0, 0, 0, r.Height);
             g.DrawLine(pen, 0, half, r.Width, half);
         }
@@ -683,7 +733,7 @@ internal sealed class DarkSpin : NativeWindow
         }
 
         base.WndProc(ref m);
-        if (m.Msg != WM_PAINT || !_target.IsHandleCreated || _target.Width <= 1 || _target.Height <= 1) return;
+        if (_flat || m.Msg != WM_PAINT || !_target.IsHandleCreated || _target.Width <= 1 || _target.Height <= 1) return;
         using var g = Graphics.FromHwnd(_target.Handle);
         using var pen = new Pen(Theme.SpinBorder);
         g.DrawRectangle(pen, 0, 0, _target.Width - 1, _target.Height - 1);

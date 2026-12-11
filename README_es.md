@@ -27,13 +27,30 @@
 
 ### Interfaz y monitorización en tiempo real
 
-La barra lateral izquierda cambia entre **Ajuste PBO**, **Prueba de estabilidad**, **OC de memoria** y **Registro de ejecución**; abajo muestra **Resumen del sistema** (procesador, memoria y FCLK/UCLK en vivo, placa base, BIOS y AGESA, controlador gráfico y sistema) y el interruptor **Aplicar PBO al iniciar**.
+La barra lateral izquierda cambia entre **Ajuste PBO**, **Prueba de estabilidad**, **OC de memoria** y **Registro de ejecución**; abajo muestra **Resumen del sistema** (procesador, memoria y FCLK/UCLK en vivo, placa base, BIOS y AGESA, controlador gráfico y sistema) y el interruptor **Aplicar PBO al iniciar**. La tarjeta **Resumen del sistema** muestra la topología bajo el nombre de la CPU con el formato `x CCD / x CCX / x PHY CORES`. El recuento de núcleos físicos excluye los deshabilitados de fábrica mediante fusibles y los desactivados en la BIOS.
 
 En la parte superior derecha está el monitor por núcleo, que muestra:
 
 - Valores actuales y límites de PPT, TDC, EDC y THM
-- TEL/VID, Vdroop, Fmax y BCLK (`BCLK/BCLK2` con reloj asíncrono)
+- TEL/VID, Vdroop, Fmax, **Freq Limit** y BCLK (`BCLK/BCLK2` con reloj asíncrono). **Freq Limit** muestra el límite global de frecuencia actual que indica la SMU, con un BCLK de referencia de 100 MHz. Cuando se activa HTFmax (High-Temperature Fmax), la columna se etiqueta **HTFmax** en color ámbar
 - Estado de los núcleos por CCD: uso medio y temperatura hotspot (`HOT`) de cada CCD, además del ranking CPPC (marcadores oro / plata), frecuencia, frecuencia efectiva (`EFF`), valor CO y Core VID de cada núcleo
+
+#### Prueba HTFmax
+
+![Prueba HTFmax](HTFmax_test.png)
+
+- Haz clic en la columna **Freq Limit** para abrir la ventana **Prueba HTFmax**
+- **Iniciar prueba** aplica carga a todos los hilos y la aumenta linealmente del 0 % al 100 % en 4 minutos mientras registra las curvas de Tctl y del límite de frecuencia. La prueba termina al alcanzar el límite térmico, al estabilizarse la temperatura o al agotar el tiempo. Si se detecta la entrada en acción de HTFmax, **Inicio de HTFmax** muestra la temperatura correspondiente
+- **Solo registrar** registra las curvas sin aplicar carga. Es el único modo disponible durante una prueba de estrés o una medición de un solo núcleo
+- Haz clic en **Exportar CSV** para exportar los resultados
+
+#### Límite por núcleo
+
+![Límite por núcleo](per-corelimit.png)
+
+- Haz clic en **Límite por núcleo** junto al título de una tarjeta de CCD para fijar la frecuencia máxima de ese CCD mediante CPPC MaxPerf. Activa **Aplicar límite al iniciar** para aplicar automáticamente al inicio los límites guardados
+- En Zen 4 / Zen 5 hay que activar PSS Support (CPPC) en la BIOS. Si está desactivado, el botón aparece en gris
+- Cuando **Aplicar PBO** o **Aplicar PBO al iniciar** escriben FMax / PPT, se restaura el valor anterior de CPPC MaxPerf de cada hilo, incluidos los límites de frecuencia de la placa base
 
 ### Ajuste PBO
 
@@ -88,8 +105,20 @@ Ajuste de CO:
 ![OC de memoria](dramoc.png)
 
 - **Info SPD de memoria**: resumen de memoria actual, modelo y capacidad por ranura, fabricante de chips (ICs) y perfiles EXPO leídos del SPD
+- **Detalles SPD** muestra la decodificación completa del SPD DDR5 por ranura. Incluye **Módulo e IC DRAM** (fabricantes del módulo y de los chips, número de pieza, fecha de fabricación, número de serie, organización, bits de fila y columna y SPD Hub), **PMIC y sensores** (chip PMIC, temperatura y consumo en tiempo real, límite de corriente y umbral de temperatura de apagado), **Latencias base JEDEC** y **Perfiles EXPO / XMP**. Usa **Copiar informe** o **Exportar TXT**
+
+  ![Detalles SPD](SPD_details.png)
+
 - **Escritura de memoria y perfiles**: **Escribir en BIOS**, **Revertir**, **Importar**, **Exportar**, con la cantidad de parámetros ajustables cargados y el estado actual debajo
 - **Voltajes y varios**: `SOC`, `VDDP`, `VDDG CCD / IOD`, `VDD MISC`, `CPU VDDIO`, `DRAM VDD / VDDQ / VPP`, promedio de `DIMM Temp` (sensor SPD) y `DIMM Power` (PMIC; pase el cursor para ver lecturas individuales), `FCLK OC Mode` y valores de solo lectura `BGS`, `BGS Alt`, `GDM`, `Cmd2T`. Los voltajes SoC se leen de la PM Table y los DRAM del PMIC cada 2 segundos
+- **Alto voltaje DRAM ACPI** aparece encima de `DRAM VDD` con el estado **Desbloqueado** o **Limitado**. Haz clic en el estado para ver las condiciones de desbloqueo. Basta con cumplir una de las siguientes condiciones para desbloquear el voltaje hasta un máximo de `1.65 V`
+
+  1. El indicador de alto voltaje EXPO está activado (`SPD[0x347] bit 0`)
+  2. El PMIC figura en la lista blanca APCB de AGESA
+  3. En la BIOS, `AMD Overclocking → Onboard Voltage Control → VDDIO Voltage Control` está configurado con pasos de `10 mV` (requiere compatibilidad de la memoria y solo se puede comprobar en la BIOS)
+
+  ![Condiciones de desbloqueo del alto voltaje DRAM ACPI](ACPI_HV.png)
+
 - **Control de timings DRAM**: `Memory Frequency`, `FCLK`, `UCLK DIV1 MODE`, `PowerDown Enable`, `Refresh Mode` y todos los timings del controlador de memoria
 - **Control de señal**: `ProcODT`, drive strengths, `Rtt`, `Nitro`, `Robust Training`, `Interleave`, etc.
 
@@ -119,6 +148,7 @@ Ajuste de CO:
 - Los parámetros se escriben mediante la interfaz WMI `AMD_ACPI` de la placa base. El software no puede escribir valores Auto
 - **Escribir en BIOS** está bloqueado por defecto; active primero **Modo experto** en **Ajustes**
 - `CPU VDDIO` tiene un límite de `1.500 V` y requiere un objetivo antes de escribir (no puede quedar en Auto)
+- El máximo que se puede escribir para **DRAM VDD / VDDQ** es de `1.65 V` en equipos de sobremesa y `1.50 V` en portátiles. Si **Alto voltaje DRAM ACPI** muestra **Limitado**, el voltaje objetivo se escribe igualmente. El valor aplicado tras reiniciar depende del PMIC de la memoria y de la placa base. Si no alcanza el objetivo, restablece la BIOS de la placa base (o vuelve a poner en `Auto` los voltajes de AMD Overclocking) y configura el voltaje manualmente en la BIOS de la placa base
 - La ventana de confirmación marca objetivos claramente anómalos (en el mínimo/máximo de la BIOS o ≥2× / ≤0,5× del valor actual). Antes de escribir comprueba los IDs de firmware y valores clave, respalda los valores actuales de la BIOS en `profiles\memory_backup_<hora>.json` (se puede reimportar), envía cada comando uno por uno (deteniéndose ante cualquier error), vuelve a leer cada elemento y guarda los comandos y respuestas en `logs\acpi-command-trace.jsonl`
 - Tras escribir es necesario **reiniciar y completar el entrenamiento de memoria** para que surta efecto. **Parámetros erróneos pueden causar pantalla negra e impedir el arranque**: en escritorio hay que limpiar el CMOS; los portátiles no suelen tener botón externo y pueden requerir abrir el equipo para desconectar la batería principal y la pila CMOS. El programa no puede recuperarse automáticamente
 

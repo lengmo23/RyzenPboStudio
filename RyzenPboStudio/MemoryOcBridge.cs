@@ -31,6 +31,12 @@ public interface IMemoryOcButton
     event EventHandler Click;
     void SetExpoStyle(bool active);
     void Invalidate();
+    int Radius { get; set; }
+    Color BackColor { get; set; }
+    Color Normal { get; set; }
+    Color Hover { get; set; }
+    Color Outline { get; set; }
+    Color ForeColor { get; set; }
 }
 
 /// <summary>Host-provided card notice dialog abstraction.</summary>
@@ -77,6 +83,7 @@ public interface IMemoryOcHost
     Color Warn { get; }
     Color Danger { get; }
     Color Success { get; }
+    Color Telemetry { get; }
     string FontFamily { get; }
 
     string Translate(string key);
@@ -91,7 +98,7 @@ public interface IMemoryOcHost
     IMemoryOcButton CreateGhostButton(string text);
     IMemoryOcButton CreatePillButton(string text, int width, bool primary);
     IMemoryOcButton CreateExpoChipButton(string text, Font font, int radius, Size size, Padding margin, bool enabled);
-    Form CreateDialog(string title);
+    Form CreateDialog(string title, int icon = 0);
     IMemoryOcCardDialog CreateCardDialog(string title, int width = 520);
     GraphicsPath CreateRoundRect(Rectangle r, int radius);
     void StyleUpDown(UpDownBase box, int width);
@@ -361,6 +368,12 @@ internal sealed partial class MainForm
         public DialogResult DialogResult { get => _btn.DialogResult; set => _btn.DialogResult = value; }
         public event EventHandler Click { add => _btn.Click += value; remove => _btn.Click -= value; }
         public void Invalidate() => _btn.Invalidate();
+        public int Radius { get => _btn.Radius; set => _btn.Radius = value; }
+        public Color BackColor { get => _btn.BackColor; set => _btn.BackColor = value; }
+        public Color Normal { get => _btn.Normal; set => _btn.Normal = value; }
+        public Color Hover { get => _btn.Hover; set => _btn.Hover = value; }
+        public Color Outline { get => _btn.Outline; set => _btn.Outline = value; }
+        public Color ForeColor { get => _btn.ForeColor; set => _btn.ForeColor = value; }
 
         public void SetExpoStyle(bool active)
         {
@@ -434,6 +447,7 @@ internal sealed partial class MainForm
         public Color Warn => Theme.Warn;
         public Color Danger => Theme.Danger;
         public Color Success => Theme.Success;
+        public Color Telemetry => Theme.Telemetry;
         public string FontFamily => Theme.FontFamily;
 
         public string Translate(string key) => L.T(key);
@@ -474,7 +488,7 @@ internal sealed partial class MainForm
             return new PillButtonAdapter(chip);
         }
 
-        public Form CreateDialog(string title) => NewDialog(title);
+        public Form CreateDialog(string title, int icon = 0) => NewDialog(title, (TitleGlyph)icon);
         public IMemoryOcCardDialog CreateCardDialog(string title, int width = 520) => new CardDialogAdapter(title, width);
         public GraphicsPath CreateRoundRect(Rectangle r, int radius) => Theme.RoundRect(r, radius);
 

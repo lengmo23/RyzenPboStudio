@@ -27,13 +27,30 @@
 
 ### Interface and live monitoring
 
-The left sidebar switches between **PBO Tuning**, **Stability Test**, **Memory OC**, and **Run Log**, with the **System Overview** card (CPU, memory and live FCLK/UCLK, motherboard, BIOS & AGESA, GPU & driver, OS) and the **Apply PBO at startup** switch below.
+The left sidebar switches between **PBO Tuning**, **Stability Test**, **Memory OC**, and **Run Log**, with the **System Overview** card (CPU, memory and live FCLK/UCLK, motherboard, BIOS & AGESA, GPU & driver, OS) and the **Apply PBO at startup** switch below. The **System Overview** card shows the topology below the CPU name as `x CCD / x CCX / x PHY CORES`. The physical core count excludes fused-off cores and cores disabled in the BIOS.
 
 At the top of the right panel is a per-core monitor showing:
 
 - PPT, TDC, EDC, and THM current readings and limits
-- TEL/VID, Vdroop, Fmax, and BCLK (shown as `BCLK/BCLK2` under asynchronous clocking)
+- TEL/VID, Vdroop, Fmax, **Freq Limit**, and BCLK (shown as `BCLK/BCLK2` under asynchronous clocking). **Freq Limit** shows the current global frequency limit reported by the SMU, based on a 100 MHz BCLK. When HTFmax (High-Temperature Fmax) is active, the column is labeled **HTFmax** in amber
 - Per-CCD core telemetry: average utilization and hotspot temperature (`HOT`), plus each core's CPPC rank (gold / silver markers), frequency, effective frequency (`EFF`), CO value, and Core VID
+
+#### HTFmax Test
+
+![HTFmax Test](HTFmax_test.png)
+
+- Click the **Freq Limit** column to open the **HTFmax Test** window
+- **Start test** applies a load to all threads, ramping it linearly from 0% to 100% over 4 minutes while recording the Tctl and frequency limit curves. The test ends at the temperature limit, a temperature plateau, or the time limit. When HTFmax engagement is detected, the test shows its temperature under **HTFmax onset**
+- **Watch only** records the curves without applying a load. It is the only mode available during a stress test or single-core measurement
+- Click **Export CSV** to export the results
+
+#### Per-Core Limit
+
+![Per-Core Limit](per-corelimit.png)
+
+- Click **Per-Core Limit** next to a CCD card title to set that CCD's maximum frequency through CPPC MaxPerf. Enable **Apply limit at startup** to apply the saved limits automatically at startup
+- On Zen 4 / Zen 5, enable PSS Support (CPPC) in the BIOS. The button is grayed out when PSS Support is disabled
+- After **PBO Apply** or **Apply PBO at startup** writes FMax / PPT, each thread's CPPC MaxPerf is restored to its pre-write value, including any frequency limits set by the motherboard
 
 ### PBO Tuning
 
@@ -88,8 +105,20 @@ CO adjustment:
 ![Memory OC](dramoc.png)
 
 - **Memory SPD Info**: active memory summary, per-slot module model and capacity, DRAM ICs, and EXPO profiles read from SPD
+- **SPD Details** shows the full DDR5 SPD decode for each slot. It covers **Module & DRAM IC** (module and chip manufacturers, part number, production date, serial number, organization, row and column bit widths, and SPD Hub), **PMIC & Sensors** (PMIC chip, live temperature, live power, current limit, and shutdown temperature threshold), **JEDEC Base Timings**, and **EXPO / XMP Profiles**. Choose **Copy Full Report** or **Export Full TXT**
+
+  ![SPD Details](SPD_details.png)
+
 - **Memory Write & Profiles**: **Write to BIOS**, **Revert**, **Import**, and **Export**, with the count of loaded adjustable parameters and current status below
 - **Misc & Voltages**: `SOC`, `VDDP`, `VDDG CCD / IOD`, `VDD MISC`, `CPU VDDIO`, `DRAM VDD / VDDQ / VPP`, average `DIMM Temp` (SPD hub sensor) and `DIMM Power` (PMIC; hover for per-DIMM readings), `FCLK OC Mode`, and read-only items (`BGS`, `BGS Alt`, `GDM`, `Cmd2T`). SoC-side voltages read from the PM table and DRAM voltages from module PMICs, refreshing every 2 seconds
+- **ACPI DRAM High Voltage** appears above `DRAM VDD` as **Unlocked** or **Limited**. Click the status to view the unlock conditions. Any one of the following conditions unlocks high voltage, with a ceiling of up to `1.65 V`
+
+  1. The EXPO High Voltage Flag is set (`SPD[0x347] bit 0`)
+  2. The PMIC is on the AGESA APCB whitelist
+  3. In the BIOS, set `AMD Overclocking → Onboard Voltage Control → VDDIO Voltage Control` to `10 mV` stepping (requires memory support and can only be checked in the BIOS)
+
+  ![ACPI DRAM high voltage unlock conditions](ACPI_HV.png)
+
 - **DRAM Timing Control**: `Memory Frequency`, `FCLK`, `UCLK DIV1 MODE`, `PowerDown Enable`, `Refresh Mode`, and full memory controller timings
 - **Signal Control**: `ProcODT`, drive strengths, `Rtt`, `Nitro`, `Robust Training`, `Interleave`, and related options
 
@@ -119,6 +148,7 @@ CO adjustment:
 - Settings are written through the motherboard's `AMD_ACPI` WMI interface. The software cannot write `Auto` values
 - **Write to BIOS** is locked by default; enable **Expert mode** in **Settings** first
 - `CPU VDDIO` is capped at `1.500 V` and must have an explicit target before writing; it cannot stay on Auto
+- The maximum writable **DRAM VDD / VDDQ** is `1.65 V` on desktops and `1.50 V` on laptops. When **ACPI DRAM High Voltage** shows **Limited**, the target voltage is still written. The voltage applied after a restart depends on the memory PMIC and motherboard. If it falls short of the target, reset the motherboard BIOS (or restore the AMD Overclocking voltage settings to `Auto`), then set the voltage manually in the motherboard BIOS
 - The confirmation dialog flags clearly abnormal targets (at BIOS min/max, or ≥2× / ≤0.5× the current value). Before writing, the program checks firmware function IDs and key current values, backs up current BIOS settings to `profiles\memory_backup_<time>.json` (re-importable via **Import**), sends commands one by one (stopping on error), reads each item back, and logs raw commands and replies to `logs\acpi-command-trace.jsonl`
 - Changes **take effect after a reboot and memory training**. **Wrong settings can cause a black screen and prevent booting**: desktops need a CMOS clear, while laptops usually have no external reset button and may require opening the chassis to disconnect the main battery and CMOS battery. The program cannot recover automatically
 

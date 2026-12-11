@@ -54,6 +54,28 @@ internal sealed class MonitorView : UserControl
     private KpiTelemetryStrip _kpiStrip = null!;
     private CcdTilePanel[] ccdPanels = null!;
 
+    /// <summary>Raised with the CCD index when its frequency-limit button is clicked.</summary>
+    public event Action<int>? FreqLimitClick;
+
+    /// <summary>Raised when the Freq Limit column of the KPI strip is clicked.</summary>
+    public event Action? HtfTestClick;
+
+    /// <summary>Raised on the UI thread with each poll round's HTFmax-related readings.</summary>
+    public event Action<HtfSample>? HtfSampled;
+
+    /// <summary>Updates the CCD's frequency-limit button from the MSRs.</summary>
+    public void RefreshFreqLimit(int ccd)
+    {
+        if (ccdPanels != null && ccd >= 0 && ccd < ccdPanels.Length)
+            ccdPanels[ccd].SetLimit(true, CppcLimit.IsLimited(ccd), CppcLimit.ActiveTarget(ccd));
+    }
+
+    public void RefreshFreqLimits()
+    {
+        if (ccdPanels == null || !CppcLimit.IsSupported) return;
+        for (int c = 0; c < ccdPanels.Length; c++) RefreshFreqLimit(c);
+    }
+
     public MonitorView(HeaderBar? header = null, SideRail? sideRail = null)
     {
         _header = header;
@@ -159,6 +181,7 @@ internal sealed class MonitorView : UserControl
             Dock = DockStyle.Fill,
             Margin = new Padding(0, 0, 0, 8),
         };
+        _kpiStrip.FreqLimitClick += () => HtfTestClick?.Invoke();
 
         root.Controls.Add(_kpiStrip, 0, 0);
         root.Controls.Add(BuildCcdRow(), 0, 1);
@@ -188,7 +211,12 @@ internal sealed class MonitorView : UserControl
         _gpuLine = $"{gpu}{(driver.Length > 0 ? $" ({driver})" : "")}";
         _osLine = SystemInfo.GetOsVersion();
 
-        _sideRail?.SetSpecs(_cpuLine, installedMemory, "", _boardLine, _biosLine, _gpuLine, _osLine);
+        // Fuse topology (same as ZenStates-Core / SMUDebugTool); the core count excludes fused-off and BIOS-disabled cores.
+        var topo = cpu.info.topology;
+        int activeCores = slotDisabled.Count(d => !d);
+        string topoLine = topo.ccds > 0 && activeCores > 0 ? $"{topo.ccds} CCD / {topo.ccxs} CCX / {activeCores} PHY CORES" : "";
+
+        _sideRail?.SetSpecs(_cpuLine, topoLine, installedMemory, "", _boardLine, _biosLine, _gpuLine, _osLine);
         _header?.SetClock($"{DateTime.Now:yyyy/MM/dd HH:mm}");
         _kpiStrip?.UpdateBclk(bclk, bclkPll);
     }
@@ -259,6 +287,17 @@ internal sealed class MonitorView : UserControl
             grid.Controls.Add(panel, c, 0);
             ccdPanels[c] = panel;
         }
+
+        // Frequency limit is offered on Zen4 / Zen5 with CPPC enabled; with CPPC off the button is shown greyed.
+        if (CppcLimit.IsSupported)
+            for (int c = 0; c < displayCcds; c++)
+            {
+                int ccd = c;
+                RefreshFreqLimit(ccd);
+                ccdPanels[c].LimitClick += (_, _) => FreqLimitClick?.Invoke(ccd);
+            }
+        else if (CppcLimit.IsZen4OrLater())
+            foreach (var p in ccdPanels) p.SetLimitDisabled(L.T("Requires PSS Support (CPPC) enabled in the BIOS"));
         return grid;
     }
 
@@ -393,6 +432,7 @@ internal sealed class MonitorView : UserControl
 
         int ptFails = 0, noVoltWins = 0;
         bool ptReported = false; // Report once per session.
+        int htfIdx = RyzenSmu.HtfCapIdx(cpu.smu.TableVersion);
 
         while (running)
         {
@@ -600,6 +640,16 @@ internal sealed class MonitorView : UserControl
                     }
             }
 
+            // Global frequency limit, shown unscaled (100 MHz BCLK reference) like Fmax and HWiNFO.
+            double freqLimit = 0, htfCap = 0;
+            bool htfLimit = false;
+            if (ptLayout is { FreqLimitIdx: >= 0 } fll && ptSnap is { } flt && flt.Length > fll.FreqLimitIdx)
+            {
+                freqLimit = flt[fll.FreqLimitIdx] * 1000.0;
+                htfLimit = RyzenSmu.IsHtfLimiting(flt, fll.FreqLimitIdx, htfIdx);
+                if (htfIdx >= 0 && flt.Length > htfIdx && flt[htfIdx] is >= 0.2f and <= 7.5f) htfCap = flt[htfIdx] * 1000.0;
+            }
+
             int[] co;
             float[] ccdTemp;
             float tctl;
@@ -699,7 +749,8 @@ internal sealed class MonitorView : UserControl
                         tdcCurrent, tdcLimit,
                         edcCurrent, edcLimit,
                         pptCurrent, pptLimit,
-                        fmaxCur);
+                        fmaxCur, freqLimit, htfLimit);
+                    if (freqLimit > 0) HtfSampled?.Invoke(new HtfSample(tctl, fmaxCur, freqLimit, htfCap, htfLimit, thmLimit));
                     for (uint c = 0; c < ccds; c++)
                     {
                         double sum = 0; int cnt = 0;
@@ -715,15 +766,25 @@ internal sealed class MonitorView : UserControl
     }
 }
 
-/// <summary>Three grouped semantic telemetry capsules: Power/Thermal gauges, Voltage/Fmax, and BCLK.</summary>
+/// <summary>Three grouped semantic telemetry capsules: Power/Thermal gauges, Voltage/Fmax/frequency limit, and BCLK.</summary>
 internal sealed class KpiTelemetryStrip : Control
 {
+    private static readonly Color HtfPillFill = Color.FromArgb(0x33, 0x2A, 0x0A);
     private double _bclk, _bclkPll;
     private double _telVolt, _peakVid;
     private bool _vdroopValid;
     private float _tctl, _pptCur, _tdcCur, _edcCur;
     private int _thmLim, _pptLim, _tdcLim, _edcLim;
     private uint _fmax;
+    private double _freqLimit;
+    private bool _htfLimit;
+    private readonly ToolTip _tip = new() { AutoPopDelay = 12000, InitialDelay = 350, ReshowDelay = 120 };
+    private Rectangle _limRect;
+    private bool _limHover;
+    private string _tipText = "";
+
+    /// <summary>Raised when the Freq Limit column is clicked while it shows a value.</summary>
+    public event Action? FreqLimitClick;
 
     private Font? _lblFont;
     private Font? _valFont;
@@ -778,7 +839,7 @@ internal sealed class KpiTelemetryStrip : Control
         float tdcCur, int tdcLim,
         float edcCur, int edcLim,
         float pptCur, int pptLim,
-        uint fmax)
+        uint fmax, double freqLimit, bool htfLimit)
     {
         _bclk = bclk;
         _bclkPll = bclkPll;
@@ -794,7 +855,49 @@ internal sealed class KpiTelemetryStrip : Control
         _pptCur = pptCur;
         _pptLim = pptLim;
         _fmax = fmax;
+        _freqLimit = freqLimit;
+        _htfLimit = htfLimit;
+        if (_limHover) RefreshLimitTip();
         Invalidate();
+    }
+
+    private void RefreshLimitTip()
+    {
+        string text = "";
+        if (_limHover && _freqLimit > 0)
+        {
+            string limit = L.F("Current CPU frequency limit: {0} MHz @ 100 MHz BCLK", _freqLimit.ToString("F0"));
+            text = _htfLimit ? L.T("High-Temperature Fmax active") + "\n" + limit
+                             : limit + "\n" + L.T("Some CPU models have an HTFmax limit");
+        }
+        if (text == _tipText) return;
+        _tipText = text;
+        _tip.SetToolTip(this, text);
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        base.OnMouseMove(e);
+        bool hover = _limRect.Contains(e.Location);
+        Cursor = hover && _freqLimit > 0 ? Cursors.Hand : Cursors.Default;
+        if (hover == _limHover) return;
+        _limHover = hover;
+        RefreshLimitTip();
+    }
+
+    protected override void OnMouseClick(MouseEventArgs e)
+    {
+        base.OnMouseClick(e);
+        if (e.Button == MouseButtons.Left && _freqLimit > 0 && _limRect.Contains(e.Location)) FreqLimitClick?.Invoke();
+    }
+
+    protected override void OnMouseLeave(EventArgs e)
+    {
+        base.OnMouseLeave(e);
+        Cursor = Cursors.Default;
+        if (!_limHover) return;
+        _limHover = false;
+        RefreshLimitTip();
     }
 
     protected override void OnPaint(PaintEventArgs e)
@@ -808,9 +911,11 @@ internal sealed class KpiTelemetryStrip : Control
         int gap = Math.Max(4, (int)Math.Round(8 * s));
         int innerW = Math.Max(30, Width - gap * 2);
 
-        int w1 = (int)Math.Round(innerW * 0.54f);
-        int w2 = (int)Math.Round(innerW * 0.27f);
-        int w3 = Math.Max(10, innerW - w1 - w2);
+        // The power card ends where the first CCD card below ends (CCD columns split 50/50 with the same gap).
+        int w1 = Math.Max(10, (Width - gap) / 2);
+        int rest = Math.Max(20, innerW - w1);
+        int w2 = (int)Math.Round(rest * 0.62f);
+        int w3 = Math.Max(10, rest - w2);
 
         var r1 = new Rectangle(0, 0, w1 - 1, Height - 1);
         var r2 = new Rectangle(w1 + gap, 0, w2 - 1, Height - 1);
@@ -913,7 +1018,10 @@ internal sealed class KpiTelemetryStrip : Control
         int pillTplW = TextRenderer.MeasureText(g, "Vdroop 00.0%", _pillFont, Size.Empty, centerFlags).Width + pillPad * 2;
         int leftContentW = Math.Max(lblSz.Width + pillGap + pillTplW,
                                     TextRenderer.MeasureText(g, "0.000 / 0.000 V", _valFont, Size.Empty, lblFlags).Width);
-        int rightContentW = TextRenderer.MeasureText(g, "0000 MHz", _valFont, Size.Empty, lblFlags).Width + 2;
+        int rightColW = Math.Max(TextRenderer.MeasureText(g, "0000 MHz", _valFont, Size.Empty, lblFlags).Width,
+                                 TextRenderer.MeasureText(g, "Freq Limit", _lblFont, Size.Empty, lblFlags).Width) + 2;
+        int rightColGap = (int)Math.Round(12 * s);
+        int rightContentW = rightColW * 2 + rightColGap;
         int leftEnd = card.Left + padX + leftContentW;
         int gap = Math.Max((int)Math.Round(8 * s), (card.Right - padX - rightContentW - leftEnd) / 2);
         int splitX = Math.Min(leftEnd + gap, card.Right - padX - rightContentW);
@@ -942,12 +1050,31 @@ internal sealed class KpiTelemetryStrip : Control
         string voltText = $"{(_telVolt > 0 ? _telVolt.ToString("F3") : "--")} / {(_peakVid > 0 ? _peakVid.ToString("F3") : "--")} V";
         TextRenderer.DrawText(g, voltText, _valFont, new Rectangle(card.Left + padX, botY, leftW, botH), Theme.TextHi, leftFlags);
 
-        // Right: Fmax ceiling
+        // Right: Fmax ceiling, then the SMU's global frequency limit
         int rightX = Math.Min(splitX + gap, card.Right - padX - rightContentW);
-        int rightW = Math.Max(10, card.Right - padX - rightX);
+        int rightW = Math.Max(10, Math.Min(rightColW, card.Right - padX - rightX));
         TextRenderer.DrawText(g, "Fmax", _lblFont, new Rectangle(rightX, topY, rightW, topH), Theme.TextLo, leftFlags);
         string fmaxText = _fmax > 0 ? $"{_fmax} MHz" : "--";
         TextRenderer.DrawText(g, fmaxText, _valFont, new Rectangle(rightX, botY, rightW, botH), Theme.TextHi, leftFlags);
+
+        int limX = rightX + rightW + rightColGap;
+        int limW = Math.Max(10, card.Right - padX - limX);
+        _limRect = new Rectangle(limX, topY, limW, botY + botH - topY);
+        // While the high-temperature Fmax curve is the binding limit, the label becomes an amber "HTFmax" pill.
+        if (_htfLimit)
+        {
+            const string htf = "HTFmax";
+            int htfW = Math.Min(limW, TextRenderer.MeasureText(g, htf, _pillFont, Size.Empty, centerFlags).Width + pillPad * 2);
+            var htfRect = new Rectangle(limX, topY + (topH - pillH) / 2, htfW, pillH);
+            using var htfPath = Theme.RoundRect(htfRect, pillH / 2);
+            using var htfBg = new SolidBrush(HtfPillFill);
+            g.FillPath(htfBg, htfPath);
+            TextRenderer.DrawText(g, htf, _pillFont, htfRect, Theme.Warn, centerFlags);
+        }
+        else
+            TextRenderer.DrawText(g, "Freq Limit", _lblFont, new Rectangle(limX, topY, limW, topH), Theme.TextLo, lblFlags);
+        string limText = _freqLimit > 0 ? $"{_freqLimit:F0} MHz" : "--";
+        TextRenderer.DrawText(g, limText, _valFont, new Rectangle(limX, botY, limW, botH), _htfLimit ? Theme.Warn : Theme.TextHi, leftFlags);
     }
 
     private void PaintBclk(Graphics g, Rectangle card, float s)
@@ -976,6 +1103,7 @@ internal sealed class KpiTelemetryStrip : Control
             _valFont?.Dispose();
             _pillFont?.Dispose();
             _heroFont?.Dispose();
+            _tip.Dispose();
         }
         base.Dispose(disposing);
     }
@@ -1017,6 +1145,73 @@ internal sealed class CcdTilePanel : Control
     private Font? _effFont;
     private Font? _coFont;
     private Font? _vidFont;
+
+    private bool _limitVisible;
+    private bool _limited;
+    private int? _limitMHz;
+    private Rectangle _limitRect;
+    private bool _limitHover;
+    private string? _limitDisabledTip;   // set when the button is greyed (CPPC off); shown on hover
+    private ToolTip? _tip;
+    private string? _tipText;
+
+    /// <summary>Raised when the frequency-limit button beside "CCD n" is clicked.</summary>
+    public event EventHandler? LimitClick;
+
+    /// <summary>Shows the frequency-limit button; limited marks a limit in effect, mhz its target when known.</summary>
+    public void SetLimit(bool visible, bool limited, int? mhz)
+    {
+        _limitVisible = visible;
+        _limited = limited;
+        _limitMHz = mhz;
+        Invalidate();
+    }
+
+    /// <summary>Shows the frequency-limit button greyed and inert, with <paramref name="tip"/> on hover.</summary>
+    public void SetLimitDisabled(string tip)
+    {
+        _limitVisible = true;
+        _limited = false;
+        _limitMHz = null;
+        _limitDisabledTip = tip;
+        Invalidate();
+    }
+
+    private void SetTip(string? text)
+    {
+        if (text == _tipText) return;
+        _tipText = text;
+        (_tip ??= new ToolTip { AutoPopDelay = 12000, InitialDelay = 350, ReshowDelay = 120 }).SetToolTip(this, text);
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        base.OnMouseMove(e);
+        bool over = _limitVisible && _limitRect.Contains(e.Location);
+        SetTip(over ? _limitDisabledTip : null);
+        bool hover = over && _limitDisabledTip == null;
+        if (hover == _limitHover) return;
+        _limitHover = hover;
+        Cursor = hover ? Cursors.Hand : Cursors.Default;
+        Invalidate(_limitRect);
+    }
+
+    protected override void OnMouseLeave(EventArgs e)
+    {
+        base.OnMouseLeave(e);
+        SetTip(null);
+        if (!_limitHover) return;
+        _limitHover = false;
+        Cursor = Cursors.Default;
+        Invalidate(_limitRect);
+    }
+
+    protected override void OnMouseClick(MouseEventArgs e)
+    {
+        base.OnMouseClick(e);
+        if (e.Button == MouseButtons.Left && _limitVisible && _limitDisabledTip == null && _limitRect.Contains(e.Location))
+            LimitClick?.Invoke(this, EventArgs.Empty);
+    }
 
     public CcdTilePanel(uint ccd, uint coresPerCcd, int goldCore, int silverCore, uint[] perf, bool[] slotDisabled)
     {
@@ -1183,6 +1378,28 @@ internal sealed class CcdTilePanel : Control
         int inGap = (int)Math.Round(6 * s);
         int chipY = (hdrH - chipH) / 2;
         int minLeft = ccdX + ccdSz.Width + (int)Math.Round(12 * s);
+
+        // Frequency-limit button right of "CCD n"; highlighted while a limit is in effect.
+        _limitRect = Rectangle.Empty;
+        if (_limitVisible)
+        {
+            bool active = _limited;
+            string limitText = _limitMHz is { } mhz ? L.F("Per-Core Limit {0}", mhz) : active ? L.T("Per-Core Limit on") : L.T("Per-Core Limit");
+            var limitSz = TextRenderer.MeasureText(g, limitText, _occLblFont, Size.Empty, flags);
+            _limitRect = new Rectangle(minLeft, chipY, limitSz.Width + chipPad * 2, chipH);
+            using (var lp = Theme.RoundRect(_limitRect, chipH / 2))
+            using (var lb = new SolidBrush(active ? (_limitHover ? Theme.AccentSoftHover : Theme.AccentSoft)
+                                                  : (_limitHover ? Theme.SurfaceHover : Theme.SurfaceAlt)))
+            using (var lpen = new Pen(active ? Theme.Accent : Theme.Border))
+            {
+                g.FillPath(lb, lp);
+                g.DrawPath(lpen, lp);
+            }
+            Color limitColor = _limitDisabledTip != null ? Theme.TextLo : active ? Theme.AccentHover : Theme.TextHi;
+            TextRenderer.DrawText(g, limitText, _occLblFont, _limitRect, limitColor,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
+            minLeft = _limitRect.Right + (int)Math.Round(12 * s);
+        }
 
         Color heat = _ccdTemp <= 0 ? Theme.TextLo
                    : _ccdTemp > 82 ? Theme.Danger
@@ -1407,6 +1624,7 @@ internal sealed class CcdTilePanel : Control
             _effFont?.Dispose();
             _coFont?.Dispose();
             _vidFont?.Dispose();
+            _tip?.Dispose();
         }
         base.Dispose(disposing);
     }

@@ -167,7 +167,7 @@ internal sealed partial class MainForm
     private static Form BuildTestRiskDialog(out CheckBox dontShow)
     {
         const int width = 480;
-        var dlg = NewDialog(L.T("Read before testing"));
+        var dlg = NewDialog(L.T("Read before testing"), TitleGlyph.Warning);
         var root = new TableLayoutPanel
         {
             AutoSize = true,
@@ -268,7 +268,7 @@ internal sealed partial class MainForm
 
     private void ShowStepDialog()
     {
-        using var dlg = NewDialog(L.T("Auto mode step"));
+        using var dlg = NewDialog(L.T("Auto mode step"), TitleGlyph.Settings);
 
         var pick = new ComboBox
         {
@@ -332,11 +332,12 @@ internal sealed partial class MainForm
 
     private static string Minutes(long seconds) => $"{Math.Ceiling(seconds / 60.0):F0}";
 
-    private static Form NewDialog(string title)
+    private static Form NewDialog(string title, TitleGlyph icon = TitleGlyph.Info)
     {
         var dlg = new DpiForm
         {
             Text = title,
+            TitleIcon = icon,
             FormBorderStyle = FormBorderStyle.FixedDialog,
             StartPosition = FormStartPosition.CenterParent,
             MaximizeBox = false,
@@ -387,7 +388,7 @@ internal sealed partial class MainForm
     private void ShowMultiTestDialog()
     {
         string[] names = MultiTestNames;
-        using var dlg = NewDialog(L.T("Multi-test settings"));
+        using var dlg = NewDialog(L.T("Multi-test settings"), TitleGlyph.Settings);
 
         PillButton IconButton(string glyph) => new()
         {

@@ -40,22 +40,41 @@ internal sealed class SyntheticLoad : IDisposable
     private readonly int heavy;
     private int flatRays;   // rays per frame that take the brute-force path, derived from heavy
     private volatile bool stop;
-    private long targetMask, errors;
+    private volatile int dutyPct = 100;
+    private const double DutyPeriodSec = 0.02;   // run / sleep window for DutyPct below 100
+    private readonly double dutyPhase;
+    private long targetMask, appliedMask, errors, frames;
 
     public static bool IsSupported => Avx2.IsSupported && Fma.IsSupported;
 
     /// <summary>Computation errors counted since the reference checksum was established.</summary>
     public long Errors => Interlocked.Read(ref errors);
 
+    /// <summary>Frames completed since the reference checksum; advances only while the thread actually runs.</summary>
+    public long Frames => Interlocked.Read(ref frames);
+
+    /// <summary>Affinity mask the load thread has applied to itself; it runs only there from that frame on.</summary>
+    public ulong AppliedMask => (ulong)Interlocked.Read(ref appliedMask);
+
     /// <param name="heavy">Time share (%) of brute-force testing, the rest is BVH traversal. 0 = pure BVH (lightest), 100 = pure brute force (heaviest).</param>
-    public SyntheticLoad(ulong mask, int heavy)
+    /// <param name="dutyPhase">Offset of the duty window as a fraction of its period; staggering it across threads
+    /// keeps the package power steady instead of every thread pausing at once.</param>
+    public SyntheticLoad(ulong mask, int heavy, double dutyPhase = 0)
     {
+        this.dutyPhase = dutyPhase - Math.Floor(dutyPhase);
         if (!IsSupported) throw new NotSupportedException(L.T("The CPU does not support AVX2 / FMA"));
         BuildScene();
         this.heavy = heavy;
         targetMask = (long)mask;
         thread = new Thread(Loop) { IsBackground = true, Name = "SyntheticLoad" };
         thread.Start();
+    }
+
+    /// <summary>Share of each 20 ms window spent running frames (0–100); the rest of the window sleeps.</summary>
+    public int DutyPct
+    {
+        get => dutyPct;
+        set => dutyPct = Math.Clamp(value, 0, 100);
     }
 
     /// <summary>Moves the load to another logical CPU, effective from the next frame.</summary>
@@ -68,7 +87,7 @@ internal sealed class SyntheticLoad : IDisposable
         {
             long want = Interlocked.Read(ref targetMask);
             if (want == applied) return;
-            SetThreadAffinityMask(GetCurrentThread(), (nuint)want);
+            if (SetThreadAffinityMask(GetCurrentThread(), (nuint)want) != 0) Interlocked.Exchange(ref appliedMask, want);
             applied = want;
         }
 
@@ -84,10 +103,29 @@ internal sealed class SyntheticLoad : IDisposable
             reference = s;
         }
 
+        long period = (long)(DutyPeriodSec * Stopwatch.Frequency);
+        long window = Stopwatch.GetTimestamp() - (long)(dutyPhase * period);
         while (!stop)
         {
+            int duty = dutyPct;
+            if (duty < 100)
+            {
+                double el = (Stopwatch.GetTimestamp() - window) / (double)Stopwatch.Frequency;
+                if (el >= DutyPeriodSec)
+                {
+                    long n = (long)(el / DutyPeriodSec);   // keep the phase so threads stay staggered
+                    window += n * period;
+                    el -= n * DutyPeriodSec;
+                }
+                if (el >= DutyPeriodSec * duty / 100.0)
+                {
+                    Thread.Sleep(Math.Max(1, (int)((DutyPeriodSec - el) * 1000)));
+                    continue;
+                }
+            }
             Apply();
             if (RunFrame() != reference) Interlocked.Increment(ref errors);
+            Interlocked.Increment(ref frames);
         }
     }
 

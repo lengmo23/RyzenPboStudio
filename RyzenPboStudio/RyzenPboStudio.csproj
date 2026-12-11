@@ -12,7 +12,7 @@
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <ApplicationIcon>..\ICON.ico</ApplicationIcon>
-    <Version>4.0.2</Version>
+    <Version>4.0.4</Version>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <!-- Assembly metadata shown in the executable's Details properties. -->
     <Product>AMD Ryzen PBO Studio</Product>
@@ -55,6 +55,8 @@
     <EmbeddedResource Include="..\Wechat.png" LogicalName="RyzenPboStudio.Wechat.png" />
     <!-- Translations, one lang\<culture>.ini per language; English is built in. -->
     <None Update="lang\*.ini" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+    <!-- Local changelog read by Check for Updates. -->
+    <None Include="..\CHANGELOG.txt" Link="CHANGELOG.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
   </ItemGroup>
 
   <PropertyGroup>

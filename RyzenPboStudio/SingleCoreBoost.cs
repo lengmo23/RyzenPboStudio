@@ -37,9 +37,13 @@ internal sealed class SingleCoreBoost : IDisposable
     /// <summary>Below this occupancy the load did not land on the target core.</summary>
     private const double MinOcc = 85.0;
 
-    /// <summary>Per-core power floor for "this core runs the load". Occupancy alone passes a thread that holds the
-    /// core without doing work (9950X: idle core ~2.2 W, single-core load above 12 W).</summary>
-    private const double MinLoadW = 5.0;
+    /// <summary>Frame rate floor for "the load runs on this core". The load thread pins itself to the core, so frames
+    /// completed after that prove the work lands there at any clock or power (a frame is ~1 ms at 5.7 GHz, ~5 ms at
+    /// 1 GHz); a fixed power floor fails on low-power CPUs and under a frequency limit.</summary>
+    private const double MinFramesPerSec = 100;
+
+    /// <summary>Frames the load must complete on the target core before it counts as ready.</summary>
+    private const int ReadyFrames = 20;
 
     /// <summary>Rough per-core duration (ready + settle + sample), for time estimates in the UI.</summary>
     public const int SecondsPerCore = 4;
@@ -152,8 +156,6 @@ internal sealed class SingleCoreBoost : IDisposable
                 scb.Dispose();
                 return null;
             }
-            if (scb.powIdx < 0)
-                Log.Write(L.T("No per-core power reading, using a fixed wait"), "WARN");
             return scb;
         }
         catch (Exception e)
@@ -255,28 +257,31 @@ internal sealed class SingleCoreBoost : IDisposable
         return start;
     }
 
-    /// <summary>Waits until the target core is actually loaded; moving the thread takes a scheduler tick or two.</summary>
+    /// <summary>Waits until the load thread has moved itself to the target core and completed ReadyFrames there, and
+    /// the core is busy when the C0 segment exists; moving the thread takes a scheduler tick or two.</summary>
     private bool WaitForLoad(int slot, CancellationToken ct)
     {
-        if (powIdx < 0 || layout is not { PerCoreFreqIdx: >= 0 }) ProbeLayout();
-        if (powIdx < 0) return !ct.WaitHandle.WaitOne(1000);
+        if (layout is not { PerCoreFreqIdx: >= 0 }) ProbeLayout();
 
+        long startFrames = -1;
         var sw = Stopwatch.StartNew();
         while (sw.ElapsedMilliseconds < ReadyTimeoutMs && !ct.IsCancellationRequested)
         {
-            if (ReadTable() is { } t && IsLoaded(t, slot)) return true;
+            if (load != null && load.AppliedMask == Mask(slot))
+            {
+                if (startFrames < 0) startFrames = load.Frames;
+                else if (load.Frames - startFrames >= ReadyFrames && (c0Idx < 0 || ReadTable() is { } t && IsBusy(t, slot)))
+                    return true;
+            }
             if (ct.WaitHandle.WaitOne(ReadyPollMs)) return false;
         }
         return false;
     }
 
-    /// <summary>Loaded = the target core draws power above the floor and, when the C0 segment exists, is busy.
-    /// Other cores are not compared: a background thread on another core would otherwise block readiness.</summary>
-    private bool IsLoaded(float[] t, int slot)
-    {
-        if (powIdx < 0 || t.Length < powIdx + SlotCount || t[powIdx + slot] < MinLoadW) return false;
-        return c0Idx < 0 || t.Length < c0Idx + SlotCount || t[c0Idx + slot] >= MinOcc;
-    }
+    /// <summary>The target core's C0 occupancy reaches MinOcc. Other cores are not compared: a background thread on
+    /// another core would otherwise block readiness.</summary>
+    private bool IsBusy(float[] t, int slot) =>
+        c0Idx < 0 || t.Length < c0Idx + SlotCount || t[c0Idx + slot] >= MinOcc;
 
     /// <summary>Reads APERF / MPERF / TSC in one affinity binding so the three form one snapshot.</summary>
     private bool ReadCounters(int slot, out ulong aperf, out ulong mperf, out ulong tsc)
@@ -326,6 +331,7 @@ internal sealed class SingleCoreBoost : IDisposable
         // Counters only at the window edges: binding repeatedly would wake cores and disturb the telemetry
         ReadCounters(slot, out ulong a0, out ulong m0, out ulong t0);
         long tick0 = Stopwatch.GetTimestamp();
+        long frames0 = load?.Frames ?? 0;
 
         var vids = new List<double>(); var tels = new List<double>(); var coreVs = new List<double>(); var temps = new List<double>();
         var pows = new List<double>(); var freqs = new List<double>(); var effs = new List<double>();
@@ -386,9 +392,10 @@ internal sealed class SingleCoreBoost : IDisposable
         for (int k = 0; k < n; k++)
             if (c0Sum[k] > 0 && (busiest < 0 || c0Sum[k] > c0Sum[busiest])) busiest = k;
 
-        // Full occupancy does not prove the load landed; also require per-core power when it is available
+        // Full occupancy does not prove the load landed; also require the load to keep completing frames on the core
         double pow = Median(pows);
-        bool loaded = pows.Count == 0 || pow >= MinLoadW;
+        bool loaded = load != null && load.AppliedMask == Mask(slot)
+                      && sec > 0 && ((load.Frames - frames0) / sec) >= MinFramesPerSec;
         int frames = vids.Count;
 
         return new ScbRow(slot, os, CcdOf(slot), freq, eff, Median(vids), Median(tels), Median(coreVs), temp, pow,
@@ -406,7 +413,7 @@ internal sealed class SingleCoreBoost : IDisposable
     private static string InvalidReason(ScbRow r) =>
         r.BusiestSlot >= 0 && r.BusiestSlot != r.Slot ? L.F("load on Core {0}", $"{r.BusiestSlot:D2}")
         : r.Occ < MinOcc ? L.F("load {0:F0}%", r.Occ)
-        : L.F("power {0:F1} W", r.Power);
+        : L.T("load not running on the core");
 
     public static string RankLabel(int rank) => rank switch { 1 or 2 => "#1", > 0 => $"#{rank}", _ => "-" };
 

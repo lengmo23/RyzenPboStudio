@@ -6,14 +6,12 @@ internal sealed partial class MainForm
     private Card? _pboBiosCard;
     private PillButton? _pboBiosBtn;
     private bool _pboBiosWriting;
-    private bool? _pboBiosLaptop;
     private bool _pboBiosStage1Armed;
     private bool _pboBiosRestartPending;
 
     /// <summary>Builds the bottom-right card aligned with the PBO parameter bar.</summary>
     private Control BuildPboBiosBar()
     {
-        _pboBiosLaptop ??= SystemInfo.IsLaptop();
         _pboBiosCard = NewCard();
         _pboBiosCard.Margin = new Padding(0);
         _pboBiosCard.Padding = new Padding(14, 9, 14, 9);
@@ -30,25 +28,22 @@ internal sealed partial class MainForm
         return _pboBiosCard;
     }
 
-    /// <summary>Permanently disables BIOS writes on laptops (untested); on desktops, unlocks only in Expert mode.
+    /// <summary>Unlocks BIOS writes only in Expert mode.
     /// Uses SoftDisabled so the HWND stays enabled and ToolTip hover text does not flicker.</summary>
     private void RefreshPboBiosButton()
     {
         if (_pboBiosBtn == null) return;
-        bool laptop = _pboBiosLaptop ??= SystemInfo.IsLaptop();
-        bool unlocked = !laptop && AppSettings.Current.ExpertMode;
+        bool unlocked = AppSettings.Current.ExpertMode;
         _pboBiosBtn.SoftDisabled = !unlocked || _pboBiosWriting;
-        string tip = laptop
-            ? L.T("Disabled on laptops (untested)")
-            : unlocked
-                ? L.T("Write current PBO / CO / CS settings to the BIOS")
-                : L.T("Write current PBO / CO / CS settings to the BIOS (requires Expert mode in Settings)");
+        string tip = unlocked
+            ? L.T("Write current PBO / CO / CS settings to the BIOS")
+            : L.T("Write current PBO / CO / CS settings to the BIOS (requires Expert mode in Settings)");
         _tips.SetToolTip(_pboBiosBtn, tip);
     }
 
     private async Task OnPboBiosWriteAsync()
     {
-        if (_pboBiosBtn == null || !AppSettings.Current.PboBiosUnlocked || (_pboBiosLaptop ??= SystemInfo.IsLaptop()) || !AppSettings.Current.ExpertMode || !_editorsReady
+        if (_pboBiosBtn == null || !AppSettings.Current.PboBiosUnlocked || !AppSettings.Current.ExpertMode || !_editorsReady
             || _pboBiosWriting || _coApplying || _pboApplying || _csApplying || _bootApplying || (_memOcPage?.IsWriting ?? false))
             return;
 
@@ -144,7 +139,7 @@ internal sealed partial class MainForm
     {
         const int width = 460;
         const int maxScrollHeight = 340;
-        using var dlg = NewDialog(L.T("Write to BIOS"));
+        using var dlg = NewDialog(L.T("Write to BIOS"), TitleGlyph.Warning);
         var root = new TableLayoutPanel
         {
             AutoSize = true,

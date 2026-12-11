@@ -10,6 +10,10 @@ internal sealed class AppSettings
     [JsonPropertyName("auto_check_update")] public bool AutoCheckUpdate { get; set; } = true;
     [JsonPropertyName("monitor_interval_ms")] public int MonitorIntervalMs { get; set; } = 500;
     [JsonPropertyName("confirm_exit")] public bool ConfirmExit { get; set; }
+    /// <summary>Closing the window hides it to the tray; Exit in the tray menu quits.</summary>
+    [JsonPropertyName("close_to_tray")] public bool CloseToTray { get; set; }
+    /// <summary>A logon autostart stays in the tray instead of showing the window.</summary>
+    [JsonPropertyName("background_start")] public bool BackgroundStart { get; set; }
     /// <summary>Test, recovery and boot-apply prompts are logged instead of shown, and their questions take a fixed answer.</summary>
     [JsonPropertyName("expert_mode")] public bool ExpertMode { get; set; }
     /// <summary>Hidden easter egg: reveals the PBO page Write to BIOS button after the two-stage unlock.</summary>

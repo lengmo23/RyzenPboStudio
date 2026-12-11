@@ -18,12 +18,13 @@ internal sealed class CardDialog : IDisposable
     private readonly TableLayoutPanel _root;
     private readonly int _width;
 
-    public CardDialog(string title, int width = 520)
+    public CardDialog(string title, int width = 520, TitleGlyph icon = TitleGlyph.Warning)
     {
         _width = width;
         _dlg = new DpiForm
         {
             Text = title,
+            TitleIcon = icon,
             FormBorderStyle = FormBorderStyle.FixedDialog,
             MaximizeBox = false,
             MinimizeBox = false,

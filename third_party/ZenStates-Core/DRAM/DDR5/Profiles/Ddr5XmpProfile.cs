@@ -29,11 +29,11 @@ namespace ZenStates.Core
         public int tRP;
         public string TimingString;
 
-        /// <summary>Raw VDD voltage code (code * 5mV + 1100mV).</summary>
+        /// <summary>Raw VDD voltage code (bits[7:5] V + bits[4:0]*50 mV).</summary>
         public int VddCode;
-        /// <summary>Raw VDDQ voltage code (code * 5mV + 1100mV).</summary>
+        /// <summary>Raw VDDQ voltage code (bits[7:5] V + bits[4:0]*50 mV).</summary>
         public int VddqCode;
-        /// <summary>Raw VPP voltage code (code * 5mV + 1500mV).</summary>
+        /// <summary>Raw VPP voltage code (bits[7:5] V + bits[4:0]*50 mV).</summary>
         public int VppCode;
         /// <summary>Calculated VDD in millivolts.</summary>
         public int VddMv;
