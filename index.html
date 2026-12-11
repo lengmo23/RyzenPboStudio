@@ -112,13 +112,38 @@
 
       <section class="chapter" id="monitor" aria-labelledby="monitor-title">
         <h2 id="monitor-title">实时监控</h2>
-        <p>左侧「系统概况」显示 CPU、内存容量和实时 FCLK / UCLK、主板型号、BIOS 与 AGESA 版本、显卡与驱动以及 Windows 版本。顶部监控在「PBO 调参」「稳定性测试」和「运行日志」页可见，切到「内存超频」时收起。</p>
+        <p>左侧「系统概况」显示 CPU、内存容量和实时 FCLK / UCLK、主板型号、BIOS 与 AGESA 版本、显卡与驱动以及 Windows 版本。<strong>系统概况</strong> 卡片在 CPU 名称下方以 <code>x CCD / x CCX / x PHY CORES</code> 显示拓扑，物理核心数不含熔断或被 BIOS 关闭的核心。顶部监控在「PBO 调参」「稳定性测试」和「运行日志」页可见，切到「内存超频」时收起。</p>
         <dl class="specs">
           <div><dt>功耗、电流与温度</dt><dd>PPT（封装功耗）、TDC（持续电流）、EDC（峰值电流）和 THM（温度）的当前值与上限。</dd></div>
-          <div><dt>电压与频率</dt><dd>TEL / VID、Vdroop、FMax 和 BCLK。异步外频平台会分别显示 BCLK 与 BCLK2。</dd></div>
+          <div><dt>电压与频率</dt><dd>TEL / VID、Vdroop、FMax、<strong>Freq Limit</strong> 和 BCLK。异步外频平台会分别显示 BCLK 与 BCLK2。<strong>Freq Limit</strong> 显示 SMU 报告的当前全局频率上限，按 100 MHz BCLK 计。HTFmax（High-Temperature Fmax）生效时，该列标为琥珀色的 <strong>HTFmax</strong>。</dd></div>
           <div><dt>CCD 与每核状态</dt><dd>按 CCD 显示平均占用率和热点温度。各核心显示 CPPC 排名（金核、银核标记）、频率、有效频率（EFF）、CO 和 Core VID。</dd></div>
         </dl>
         <p>想确认核心在一次测试中实际工作的频率，优先查看 <strong>EFF</strong>。Ryzen 5000 的 CPPC 一栏为空时，可检查 BIOS 是否已开启 CPPC。</p>
+
+        <h3 id="htfmax-test">HTFmax 测试</h3>
+        <figure class="screenshot chapter-shot">
+          <a href="HTFmax_test.png" aria-label="查看HTFmax 测试大图">
+            <img src="HTFmax_test.png" alt="HTFmax 测试" width="1803" height="1003" loading="lazy">
+          </a>
+        </figure>
+        <ul>
+          <li>点击 <strong>Freq Limit</strong> 一列打开 <strong>HTFmax 测试</strong> 窗口。</li>
+          <li>点击 <strong>开始测试</strong> 后，全部线程的负载在 4 分钟内从 0% 线性升至 100%，同时记录 Tctl 与频率上限曲线。达到温度墙、温度平台或时间上限时结束，检测到介入时显示 <strong>HTFmax 介入温度</strong>。</li>
+          <li><strong>仅记录</strong> 只记录曲线，不施加负载。压力测试或单核测量进行中时只能使用 <strong>仅记录</strong>。</li>
+          <li>点击 <strong>导出 CSV</strong> 导出测试或记录结果。</li>
+        </ul>
+
+        <h3 id="per-core-limit">逐核限频</h3>
+        <figure class="screenshot chapter-shot">
+          <a href="per-corelimit.png" aria-label="查看逐核限频大图">
+            <img src="per-corelimit.png" alt="逐核限频" width="1803" height="1003" loading="lazy">
+          </a>
+        </figure>
+        <ul>
+          <li>点击 CCD 卡片标题旁的 <strong>逐核限频</strong>，可通过 CPPC MaxPerf 设置该 CCD 的最高频率。开启 <strong>开机自启限频</strong> 后，已保存的限频会在开机时自动应用。</li>
+          <li>Zen 4 / Zen 5 需在 BIOS 中开启 PSS Support（CPPC），未开启时按钮显示为灰色。</li>
+          <li><strong>应用 PBO</strong> 和 <strong>开机自动应用PBO</strong> 写入 FMax / PPT 后，会将各线程的 CPPC MaxPerf 恢复为写入前的值，包括主板自带的限频。</li>
+        </ul>
       </section>
 
       <section class="chapter" id="pbo" aria-labelledby="pbo-title">
@@ -203,6 +228,27 @@
         </dl>
         <p>实时电压与 DIMM 数据根据硬件可用性显示，内存页约每 2 秒更新。可调项目数量与操作状态显示在「内存写入与配置」区。</p>
 
+        <h3 id="spd-details">SPD 详情</h3>
+        <p><strong>SPD 详情</strong> 按插槽显示完整的 DDR5 SPD 解码。内容包括 <strong>模块与颗粒</strong>（模组与颗粒厂商、型号、生产日期、序列号、组织结构、行列位宽、SPD Hub）、<strong>PMIC 供电与传感器</strong>（PMIC 芯片、实时温度、实时功耗、电流上限、关断温度阈值）、<strong>JEDEC 基础时序</strong> 和 <strong>EXPO / XMP 预设档位</strong>。可使用 <strong>复制完整报告</strong> 或 <strong>导出完整 TXT</strong>。</p>
+        <figure class="screenshot chapter-shot">
+          <a href="SPD_details.png" aria-label="查看SPD 详情大图">
+            <img src="SPD_details.png" alt="SPD 详情" width="1803" height="1003" loading="lazy">
+          </a>
+        </figure>
+
+        <h3 id="acpi-dram-high-voltage">ACPI 内存高压</h3>
+        <p><strong>ACPI 内存高压</strong> 状态显示在 <code>DRAM VDD</code> 上方，标为 <strong>已解锁</strong> 或 <strong>受限</strong>。点击可查看解锁条件，满足以下任意一项即可解锁，解锁后上限最高为 <code>1.65 V</code>。</p>
+        <ol>
+          <li>EXPO 高电压标识已置位（<code>SPD[0x347] bit 0</code>）。</li>
+          <li>PMIC 在 AGESA APCB 白名单中。</li>
+          <li>在 BIOS 中将 <code>AMD Overclocking → Onboard Voltage Control → VDDIO Voltage Control</code> 设为 <code>10 mV</code> 步进（需内存支持，只能在 BIOS 内查看）。</li>
+        </ol>
+        <figure class="screenshot chapter-shot">
+          <a href="ACPI_HV.png" aria-label="查看ACPI 内存高压解锁条件大图">
+            <img src="ACPI_HV.png" alt="ACPI 内存高压解锁条件" width="1803" height="1003" loading="lazy">
+          </a>
+        </figure>
+
         <h3 id="targets">读取 SPD，填写目标值</h3>
         <ol>
           <li>打开「内存超频」，查看内存型号、颗粒、EXPO 配置和已加载的可调项目。表格并排显示「当前」和「目标」，蓝色目标值表示待写入修改。</li>
@@ -219,6 +265,7 @@
           <li>确认后，程序会核对固件接口与相关参数，保存 <code>profiles\memory_backup_&lt;时间&gt;.json</code>，再通过主板的 AMD_ACPI WMI 接口逐项写入和回读。校验或备份失败时，程序会在写入前停止。</li>
           <li>确认写入结果后重启电脑，等待内存训练完成。回到软件查看频率、时序等实时读数，再进行稳定性测试。</li>
         </ol>
+        <p><strong>DRAM VDD / VDDQ</strong> 写入上限为台式机 <code>1.65 V</code>、笔记本 <code>1.50 V</code>。<strong>ACPI 内存高压</strong> 显示 <strong>受限</strong> 时，目标电压仍会正常写入，重启后实际生效的电压取决于内存 PMIC 与主板。若未达到目标值，先重置主板 BIOS（或将 AMD Overclocking 电压还原为 <code>Auto</code>），再在主板 BIOS 中手动设置。</p>
         <p>若中途报错，之前的部分项目可能已写入。先根据「运行日志」和回读结果确认状态，再决定如何恢复。</p>
       </section>
 
@@ -289,11 +336,15 @@
       <p class="nav-label">本页目录</p>
       <nav aria-label="本页目录">
         <a href="#requirements">运行要求</a>
+        <a href="#htfmax-test">HTFmax 测试</a>
+        <a href="#per-core-limit">逐核限频</a>
         <a href="#curves">CO 与 Curve Shaper</a>
         <a href="#boot-apply">开机自动应用</a>
         <a href="#pbo-bios">PBO 固件写入</a>
         <a href="#test-plans">y-cruncher 测试计划</a>
         <a href="#measure">单核测量与电压对齐</a>
+        <a href="#spd-details">SPD 详情</a>
+        <a href="#acpi-dram-high-voltage">ACPI 内存高压</a>
         <a href="#targets">读取 SPD 与填写目标</a>
         <a href="#write">内存写入 BIOS</a>
         <a href="#resume">异常重启后继续测试</a>

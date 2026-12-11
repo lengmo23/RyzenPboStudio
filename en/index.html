@@ -112,13 +112,38 @@
 
       <section class="chapter" id="monitor" aria-labelledby="monitor-title">
         <h2 id="monitor-title">Live monitoring</h2>
-        <p><strong>System Overview</strong> in the sidebar shows the CPU, memory capacity, live FCLK and UCLK, motherboard model, BIOS and AGESA versions, GPU and driver, and Windows version. The live monitor appears at the top of <strong>PBO Tuning</strong>, <strong>Stability Test</strong>, and <strong>Run Log</strong>. It collapses on <strong>Memory OC</strong>.</p>
+        <p><strong>System Overview</strong> in the sidebar shows the CPU, memory capacity, live FCLK and UCLK, motherboard model, BIOS and AGESA versions, GPU and driver, and Windows version. The <strong>System Overview</strong> card shows the topology below the CPU name as <code>x CCD / x CCX / x PHY CORES</code>. The physical core count excludes fused-off cores and cores disabled in the BIOS. The live monitor appears at the top of <strong>PBO Tuning</strong>, <strong>Stability Test</strong>, and <strong>Run Log</strong>. It collapses on <strong>Memory OC</strong>.</p>
         <dl class="specs">
           <div><dt>Power, current, and temperature</dt><dd>Current readings and limits for PPT (package power), TDC (sustained current), EDC (peak current), and THM (temperature).</dd></div>
-          <div><dt>Voltage and frequency</dt><dd>TEL, VID, Vdroop, FMax, and BCLK. Systems with asynchronous base clocks show BCLK and BCLK2 separately.</dd></div>
+          <div><dt>Voltage and frequency</dt><dd>TEL, VID, Vdroop, FMax, <strong>Freq Limit</strong>, and BCLK. Systems with asynchronous base clocks show BCLK and BCLK2 separately. <strong>Freq Limit</strong> shows the current global frequency limit reported by the SMU, based on a 100 MHz BCLK. When HTFmax (High-Temperature Fmax) is active, the column is labeled <strong>HTFmax</strong> in amber.</dd></div>
           <div><dt>CCD and per-core readings</dt><dd>Each CCD shows average utilization and hotspot temperature. Each core shows its CPPC rank (with gold and silver markers), frequency, effective frequency (EFF), CO, and Core VID.</dd></div>
         </dl>
         <p>Use <strong>EFF</strong> to see a core's effective frequency during a test. If CPPC rankings are blank on Ryzen 5000, check whether CPPC is enabled in BIOS.</p>
+
+        <h3 id="htfmax-test">HTFmax Test</h3>
+        <figure class="screenshot chapter-shot">
+          <a href="../HTFmax_test.png" aria-label="View the full-size screenshot of HTFmax Test">
+            <img src="../HTFmax_test.png" alt="HTFmax Test" width="1803" height="1003" loading="lazy">
+          </a>
+        </figure>
+        <ul>
+          <li>Click the <strong>Freq Limit</strong> column to open the <strong>HTFmax Test</strong> window.</li>
+          <li><strong>Start test</strong> applies a load to all threads, ramping it linearly from 0% to 100% over 4 minutes while recording the Tctl and frequency limit curves. The test ends at the temperature limit, a temperature plateau, or the time limit. When HTFmax engagement is detected, the test shows its temperature under <strong>HTFmax onset</strong>.</li>
+          <li><strong>Watch only</strong> records the curves without applying a load. It is the only mode available during a stress test or single-core measurement.</li>
+          <li>Click <strong>Export CSV</strong> to export the results.</li>
+        </ul>
+
+        <h3 id="per-core-limit">Per-Core Limit</h3>
+        <figure class="screenshot chapter-shot">
+          <a href="../per-corelimit.png" aria-label="View the full-size screenshot of Per-Core Limit">
+            <img src="../per-corelimit.png" alt="Per-Core Limit" width="1803" height="1003" loading="lazy">
+          </a>
+        </figure>
+        <ul>
+          <li>Click <strong>Per-Core Limit</strong> next to a CCD card title to set that CCD's maximum frequency through CPPC MaxPerf. Enable <strong>Apply limit at startup</strong> to apply the saved limits automatically at startup.</li>
+          <li>On Zen 4 / Zen 5, enable PSS Support (CPPC) in the BIOS. The button is grayed out when PSS Support is disabled.</li>
+          <li>After <strong>PBO Apply</strong> or <strong>Apply PBO at startup</strong> writes FMax / PPT, each thread's CPPC MaxPerf is restored to its pre-write value, including any frequency limits set by the motherboard.</li>
+        </ul>
       </section>
 
       <section class="chapter" id="pbo" aria-labelledby="pbo-title">
@@ -203,6 +228,27 @@
         </dl>
         <p>The page refreshes about every two seconds and displays live voltage and DIMM data when the hardware supplies it. <strong>Memory Write &amp; Profiles</strong> shows the number of configurable settings and the current operation status.</p>
 
+        <h3 id="spd-details">SPD Details</h3>
+        <p><strong>SPD Details</strong> shows the full DDR5 SPD decode for each slot. It covers <strong>Module &amp; DRAM IC</strong> (module and chip manufacturers, part number, production date, serial number, organization, row and column bit widths, and SPD Hub), <strong>PMIC &amp; Sensors</strong> (PMIC chip, live temperature, live power, current limit, and shutdown temperature threshold), <strong>JEDEC Base Timings</strong>, and <strong>EXPO / XMP Profiles</strong>. Choose <strong>Copy Full Report</strong> or <strong>Export Full TXT</strong>.</p>
+        <figure class="screenshot chapter-shot">
+          <a href="../SPD_details.png" aria-label="View the full-size screenshot of SPD Details">
+            <img src="../SPD_details.png" alt="SPD Details" width="1803" height="1003" loading="lazy">
+          </a>
+        </figure>
+
+        <h3 id="acpi-dram-high-voltage">ACPI DRAM High Voltage</h3>
+        <p><strong>ACPI DRAM High Voltage</strong> appears above <code>DRAM VDD</code> as <strong>Unlocked</strong> or <strong>Limited</strong>. Click the status to view the unlock conditions. Any one of the following conditions unlocks high voltage, with a ceiling of up to <code>1.65 V</code>.</p>
+        <ol>
+          <li>The EXPO High Voltage Flag is set (<code>SPD[0x347] bit 0</code>).</li>
+          <li>The PMIC is on the AGESA APCB whitelist.</li>
+          <li>In the BIOS, set <code>AMD Overclocking → Onboard Voltage Control → VDDIO Voltage Control</code> to <code>10 mV</code> stepping (requires memory support and can only be checked in the BIOS).</li>
+        </ol>
+        <figure class="screenshot chapter-shot">
+          <a href="../ACPI_HV.png" aria-label="View the full-size screenshot of ACPI DRAM high voltage unlock conditions">
+            <img src="../ACPI_HV.png" alt="ACPI DRAM high voltage unlock conditions" width="1803" height="1003" loading="lazy">
+          </a>
+        </figure>
+
         <h3 id="targets">Read SPD and set target values</h3>
         <ol>
           <li>Open <strong>Memory OC</strong> to see the modules, DRAM ICs, EXPO profiles, and available controls. <strong>Current</strong> and <strong>Target</strong> are shown side by side. Blue targets are pending changes.</li>
@@ -219,6 +265,7 @@
           <li>After confirmation, the application checks the firmware interface and relevant settings, saves <code>profiles\memory_backup_&lt;time&gt;.json</code>, then writes and reads back each item through the motherboard's AMD_ACPI WMI interface. A failed validation or backup stops the process before any writes.</li>
           <li>Review the result, restart your computer, and give it time to complete memory training. Open the program again to check live frequency and timings, then run a stability test.</li>
         </ol>
+        <p>The maximum writable <strong>DRAM VDD / VDDQ</strong> is <code>1.65 V</code> on desktops and <code>1.50 V</code> on laptops. When <strong>ACPI DRAM High Voltage</strong> shows <strong>Limited</strong>, the target voltage is still written. The voltage applied after a restart depends on the memory PMIC and motherboard. If it falls short of the target, reset the motherboard BIOS (or restore the AMD Overclocking voltage settings to <code>Auto</code>), then set the voltage manually in the motherboard BIOS.</p>
         <p>If the write fails partway through, some settings may already have been written. Review <strong>Run Log</strong> and the values read back from firmware before deciding how to recover.</p>
       </section>
 
@@ -289,11 +336,15 @@
       <p class="nav-label">On this page</p>
       <nav aria-label="On this page">
         <a href="#requirements">System requirements</a>
+        <a href="#htfmax-test">HTFmax Test</a>
+        <a href="#per-core-limit">Per-Core Limit</a>
         <a href="#curves">CO &amp; Curve Shaper</a>
         <a href="#boot-apply">Apply PBO at startup</a>
         <a href="#pbo-bios">Write PBO to BIOS</a>
         <a href="#test-plans">y-cruncher test plans</a>
         <a href="#measure">Single Core Boost &amp; Voltage Alignment</a>
+        <a href="#spd-details">SPD Details</a>
+        <a href="#acpi-dram-high-voltage">ACPI DRAM High Voltage</a>
         <a href="#targets">SPD &amp; target values</a>
         <a href="#write">Write memory to BIOS</a>
         <a href="#resume">Resume after a crash</a>
