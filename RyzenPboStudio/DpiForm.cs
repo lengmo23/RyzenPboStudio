@@ -11,6 +11,8 @@ internal class DpiForm : Form
     public static float ScreenScale { get; set; } = 1f;
 
     private float _screenScale = 1f;   // ScreenScale this dialog is laid out for
+    private int _layoutDpi = 96;       // DPI the layout is scaled for
+    private bool _titleOffsetDone;
 
     /// <summary>Badge glyph of the drawn title bar.</summary>
     public TitleGlyph TitleIcon { get; set; } = TitleGlyph.Info;
@@ -65,16 +67,22 @@ internal class DpiForm : Form
         catch { /* Square corners are acceptable. */ }
     }
 
+    // Load runs again each time a kept dialog is shown modally (its handle is recreated), so the title bar offset
+    // is applied once and the DPI scale only by the change since the last layout.
     protected override void OnLoad(EventArgs e)
     {
         // Content placed at the top sits below the title bar; docked content is already arranged by docking.
-        if (_titleBar != null)
+        if (_titleBar != null && !_titleOffsetDone)
+        {
             foreach (Control c in Controls)
                 if (c != _titleBar && c.Dock == DockStyle.None)
                     c.Top += _titleBar.Height;
-        float f = DeviceDpi / 96f;
+            _titleOffsetDone = true;
+        }
+        float f = DeviceDpi / (float)_layoutDpi;
         if (Math.Abs(f - 1f) > 0.01f)
             Scale(new SizeF(f, f));
+        _layoutDpi = DeviceDpi;
         FitScreenScale();
         base.OnLoad(e);
         Recenter();
@@ -114,6 +122,7 @@ internal class DpiForm : Form
         base.OnDpiChanged(e);
         float f = (float)e.DeviceDpiNew / e.DeviceDpiOld;
         Scale(new SizeF(f, f));
+        _layoutDpi = e.DeviceDpiNew;
         Location = e.SuggestedRectangle.Location;
     }
 }

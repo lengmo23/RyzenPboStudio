@@ -53,7 +53,7 @@ internal static class CppcLimit
         }
     }
 
-    private static bool IsZen4OrLater()
+    public static bool IsZen4OrLater()
     {
         lock (RyzenSmu.IoLock)
         {

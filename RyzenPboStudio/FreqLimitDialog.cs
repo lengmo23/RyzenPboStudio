@@ -70,7 +70,10 @@ internal static class FreqLimitDialog
             inner.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, innerW));
             card.Controls.Add(inner);
             root.Controls.Add(card);
-            inner.SizeChanged += (_, _) => card.Size = new Size(W, inner.Height + PadY * 2);
+            // Sized from the inner panel's live bounds so it follows DPI / window-zoom scaling.
+            void Fit() => card.Size = new Size(inner.Width + inner.Left * 2, inner.Height + inner.Top * 2);
+            inner.SizeChanged += (_, _) => Fit();
+            inner.LocationChanged += (_, _) => Fit();
             return inner;
         }
 

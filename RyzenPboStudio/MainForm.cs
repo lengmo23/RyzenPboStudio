@@ -637,9 +637,14 @@ internal sealed partial class MainForm : Form, IMessageFilter
         _sideRail.TestingClicked += (_, _) => ShowPage(Page.Testing);
         _sideRail.MemoryClicked += (_, _) => ShowPage(Page.Memory);
         _sideRail.LoggingClicked += (_, _) => ShowPage(Page.Logging);
-        _sideRail.VersionShattered += (_, _) => _pboBiosStage1Armed = true;
+        _sideRail.VersionShattered += (_, _) =>
+        {
+            _pboBiosStage1Armed = true;
+            _sideRail.InfoHint = true;   // points to the next step in About
+        };
         _sideRail.InfoClicked += (_, _) =>
         {
+            _sideRail.InfoHint = false;
             _pboBiosRestartPending = false;
             _infoDialog.ShowDialog(this);
             if (_pboBiosRestartPending) RestartApp("--egg-unlocked");

@@ -130,7 +130,7 @@ internal sealed partial class MainForm
             Width = 160,
             Margin = new Padding(0, 6, 0, 6),
         };
-        DarkCombo.Apply(language);
+        DarkCombo.Apply(language, rounded: true);
         language.Items.AddRange(names.Cast<object>().ToArray());
         language.SelectedIndex = Math.Max(0, codes.IndexOf(settings.Language));
         Row(general, L.T("Language"), language);
@@ -188,14 +188,28 @@ internal sealed partial class MainForm
             Maximum = AppSettings.MaxMonitorIntervalMs,
             Increment = 100,
             Value = settings.MonitorIntervalMs,
-            Width = 90,
+            Width = 84,
             BackColor = Theme.SurfaceAlt,
             ForeColor = Theme.TextHi,
-            BorderStyle = BorderStyle.FixedSingle,
+            BorderStyle = BorderStyle.None,
             TextAlign = HorizontalAlignment.Center,
-            Margin = new Padding(0, 5, 6, 5),
         };
-        DarkSpin.Apply(interval);
+        DarkSpin.Apply(interval, flat: true);
+        // Borderless spin box inside a rounded box, matching the ghost buttons.
+        var intervalBox = new Card
+        {
+            Radius = 8,
+            Fill = Theme.SurfaceAlt,
+            Stroke = Theme.SurfaceAlt,
+            Size = new Size(100, 28),
+            Margin = new Padding(0, 4, 6, 4),
+        };
+        intervalBox.Controls.Add(interval);
+        // The box height follows the inherited font and DPI, so it is centered from the current sizes.
+        void CenterInterval() => interval.Location = new Point((intervalBox.Width - interval.Width) / 2, (intervalBox.Height - interval.Height) / 2);
+        interval.SizeChanged += (_, _) => CenterInterval();
+        intervalBox.SizeChanged += (_, _) => CenterInterval();
+        CenterInterval();
         void SaveInterval()
         {
             int ms = (int)interval.Value;
@@ -206,7 +220,7 @@ internal sealed partial class MainForm
         interval.ValueChanged += (_, _) => SaveInterval();
         // Value commits typed text, clamped to the range.
         dialog.FormClosing += (_, _) => SaveInterval();
-        Row(monitor, L.T("Monitor refresh interval"), Flow(interval,
+        Row(monitor, L.T("Monitor refresh interval"), Flow(intervalBox,
             new Label { Text = "ms", AutoSize = true, ForeColor = Theme.TextLo, BackColor = Theme.Surface, Margin = new Padding(0, 9, 0, 0) }));
 
         // Data

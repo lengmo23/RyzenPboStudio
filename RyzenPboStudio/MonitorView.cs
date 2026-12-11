@@ -204,7 +204,12 @@ internal sealed class MonitorView : UserControl
         _gpuLine = $"{gpu}{(driver.Length > 0 ? $" ({driver})" : "")}";
         _osLine = SystemInfo.GetOsVersion();
 
-        _sideRail?.SetSpecs(_cpuLine, installedMemory, "", _boardLine, _biosLine, _gpuLine, _osLine);
+        // Fuse topology (same as ZenStates-Core / SMUDebugTool); the core count excludes fused-off and BIOS-disabled cores.
+        var topo = cpu.info.topology;
+        int activeCores = slotDisabled.Count(d => !d);
+        string topoLine = topo.ccds > 0 && activeCores > 0 ? $"{topo.ccds} CCD / {topo.ccxs} CCX / {activeCores} PHY CORES" : "";
+
+        _sideRail?.SetSpecs(_cpuLine, topoLine, installedMemory, "", _boardLine, _biosLine, _gpuLine, _osLine);
         _header?.SetClock($"{DateTime.Now:yyyy/MM/dd HH:mm}");
         _kpiStrip?.UpdateBclk(bclk, bclkPll);
     }
@@ -276,7 +281,7 @@ internal sealed class MonitorView : UserControl
             ccdPanels[c] = panel;
         }
 
-        // Frequency limit is offered on Zen4 / Zen5 with CPPC enabled.
+        // Frequency limit is offered on Zen4 / Zen5 with CPPC enabled; with CPPC off the button is shown greyed.
         if (CppcLimit.IsSupported)
             for (int c = 0; c < displayCcds; c++)
             {
@@ -284,6 +289,8 @@ internal sealed class MonitorView : UserControl
                 RefreshFreqLimit(ccd);
                 ccdPanels[c].LimitClick += (_, _) => FreqLimitClick?.Invoke(ccd);
             }
+        else if (CppcLimit.IsZen4OrLater())
+            foreach (var p in ccdPanels) p.SetLimitDisabled(L.T("Requires PSS Support (CPPC) enabled in the BIOS"));
         return grid;
     }
 
@@ -833,9 +840,11 @@ internal sealed class KpiTelemetryStrip : Control
         int gap = Math.Max(4, (int)Math.Round(8 * s));
         int innerW = Math.Max(30, Width - gap * 2);
 
-        int w1 = (int)Math.Round(innerW * 0.54f);
-        int w2 = (int)Math.Round(innerW * 0.27f);
-        int w3 = Math.Max(10, innerW - w1 - w2);
+        // The power card ends where the first CCD card below ends (CCD columns split 50/50 with the same gap).
+        int w1 = Math.Max(10, (Width - gap) / 2);
+        int rest = Math.Max(20, innerW - w1);
+        int w2 = (int)Math.Round(rest * 0.62f);
+        int w3 = Math.Max(10, rest - w2);
 
         var r1 = new Rectangle(0, 0, w1 - 1, Height - 1);
         var r2 = new Rectangle(w1 + gap, 0, w2 - 1, Height - 1);
@@ -1048,6 +1057,9 @@ internal sealed class CcdTilePanel : Control
     private int? _limitMHz;
     private Rectangle _limitRect;
     private bool _limitHover;
+    private string? _limitDisabledTip;   // set when the button is greyed (CPPC off); shown on hover
+    private ToolTip? _tip;
+    private string? _tipText;
 
     /// <summary>Raised when the frequency-limit button beside "CCD n" is clicked.</summary>
     public event EventHandler? LimitClick;
@@ -1061,10 +1073,29 @@ internal sealed class CcdTilePanel : Control
         Invalidate();
     }
 
+    /// <summary>Shows the frequency-limit button greyed and inert, with <paramref name="tip"/> on hover.</summary>
+    public void SetLimitDisabled(string tip)
+    {
+        _limitVisible = true;
+        _limited = false;
+        _limitMHz = null;
+        _limitDisabledTip = tip;
+        Invalidate();
+    }
+
+    private void SetTip(string? text)
+    {
+        if (text == _tipText) return;
+        _tipText = text;
+        (_tip ??= new ToolTip { AutoPopDelay = 12000, InitialDelay = 350, ReshowDelay = 120 }).SetToolTip(this, text);
+    }
+
     protected override void OnMouseMove(MouseEventArgs e)
     {
         base.OnMouseMove(e);
-        bool hover = _limitVisible && _limitRect.Contains(e.Location);
+        bool over = _limitVisible && _limitRect.Contains(e.Location);
+        SetTip(over ? _limitDisabledTip : null);
+        bool hover = over && _limitDisabledTip == null;
         if (hover == _limitHover) return;
         _limitHover = hover;
         Cursor = hover ? Cursors.Hand : Cursors.Default;
@@ -1074,6 +1105,7 @@ internal sealed class CcdTilePanel : Control
     protected override void OnMouseLeave(EventArgs e)
     {
         base.OnMouseLeave(e);
+        SetTip(null);
         if (!_limitHover) return;
         _limitHover = false;
         Cursor = Cursors.Default;
@@ -1083,7 +1115,7 @@ internal sealed class CcdTilePanel : Control
     protected override void OnMouseClick(MouseEventArgs e)
     {
         base.OnMouseClick(e);
-        if (e.Button == MouseButtons.Left && _limitVisible && _limitRect.Contains(e.Location))
+        if (e.Button == MouseButtons.Left && _limitVisible && _limitDisabledTip == null && _limitRect.Contains(e.Location))
             LimitClick?.Invoke(this, EventArgs.Empty);
     }
 
@@ -1269,7 +1301,8 @@ internal sealed class CcdTilePanel : Control
                 g.FillPath(lb, lp);
                 g.DrawPath(lpen, lp);
             }
-            TextRenderer.DrawText(g, limitText, _occLblFont, _limitRect, active ? Theme.AccentHover : Theme.TextHi,
+            Color limitColor = _limitDisabledTip != null ? Theme.TextLo : active ? Theme.AccentHover : Theme.TextHi;
+            TextRenderer.DrawText(g, limitText, _occLblFont, _limitRect, limitColor,
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
             minLeft = _limitRect.Right + (int)Math.Round(12 * s);
         }
@@ -1497,6 +1530,7 @@ internal sealed class CcdTilePanel : Control
             _effFont?.Dispose();
             _coFont?.Dispose();
             _vidFont?.Dispose();
+            _tip?.Dispose();
         }
         base.Dispose(disposing);
     }

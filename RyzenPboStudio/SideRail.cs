@@ -40,6 +40,13 @@ internal sealed class SideRail : Panel
         set => _utilStrip.UpdateAvailable = value;
     }
 
+    /// <summary>Red dot on the About button.</summary>
+    public bool InfoHint
+    {
+        get => _utilStrip.InfoHint;
+        set => _utilStrip.InfoHint = value;
+    }
+
     public SideRail()
     {
         Width = RailWidth;
@@ -156,8 +163,8 @@ internal sealed class SideRail : Panel
         _loggingBtn.Invalidate();
     }
 
-    public void SetSpecs(string cpu, string memCap, string memBus, string board, string firmware, string gpu, string os)
-        => _specCard.SetSpecs(cpu, memCap, memBus, board, firmware, gpu, os);
+    public void SetSpecs(string cpu, string cpuTopology, string memCap, string memBus, string board, string firmware, string gpu, string os)
+        => _specCard.SetSpecs(cpu, cpuTopology, memCap, memBus, board, firmware, gpu, os);
 
     public void SetMemoryBus(string memCap, string memBus)
         => _specCard.SetMemoryBus(memCap, memBus);
@@ -534,10 +541,11 @@ internal sealed class SideRail : Panel
             );
         }
 
-        public void SetSpecs(string cpu, string memCap, string memBus, string board, string firmware, string gpu, string os)
+        public void SetSpecs(string cpu, string cpuTopology, string memCap, string memBus, string board, string firmware, string gpu, string os)
         {
             bool changed = false;
             changed |= SetField(_primary, 0, cpu);
+            changed |= SetField(_secondary, 0, cpuTopology);
             changed |= SetField(_primary, 1, memCap);
             if (!string.IsNullOrWhiteSpace(memBus)) changed |= SetField(_secondary, 1, memBus);
             changed |= SetField(_primary, 2, board);
@@ -689,6 +697,7 @@ internal sealed class SideRail : Panel
         private int _hoverBtn = -1, _pressedBtn = -1;
         private string _updateTip = L.T("Check for updates");
         private bool _updateAvailable;
+        private bool _infoHint;
 
         public event EventHandler? UpdateClicked;
         public event EventHandler? SponsorClicked;
@@ -710,6 +719,12 @@ internal sealed class SideRail : Panel
         {
             get => _updateAvailable;
             set { if (_updateAvailable != value) { _updateAvailable = value; Invalidate(); } }
+        }
+
+        public bool InfoHint
+        {
+            get => _infoHint;
+            set { if (_infoHint != value) { _infoHint = value; Invalidate(); } }
         }
 
         public UtilityStrip(ToolTip tip)
@@ -763,7 +778,7 @@ internal sealed class SideRail : Panel
                 int iconSz = Math.Max(12, (int)Math.Round(16 * s));
                 DrawUtilIcon(g, i, r.Left + r.Width / 2, r.Top + r.Height / 2, iconSz, fg);
 
-                if (i == BtnUpdate && _updateAvailable)
+                if ((i == BtnUpdate && _updateAvailable) || (i == BtnInfo && _infoHint))
                 {
                     int dotD = Math.Max(5, (int)Math.Round(6 * s));
                     using var dotBrush = new SolidBrush(Theme.Accent);
