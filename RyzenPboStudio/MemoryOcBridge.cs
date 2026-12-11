@@ -31,6 +31,12 @@ public interface IMemoryOcButton
     event EventHandler Click;
     void SetExpoStyle(bool active);
     void Invalidate();
+    int Radius { get; set; }
+    Color BackColor { get; set; }
+    Color Normal { get; set; }
+    Color Hover { get; set; }
+    Color Outline { get; set; }
+    Color ForeColor { get; set; }
 }
 
 /// <summary>Host-provided card notice dialog abstraction.</summary>
@@ -77,6 +83,7 @@ public interface IMemoryOcHost
     Color Warn { get; }
     Color Danger { get; }
     Color Success { get; }
+    Color Telemetry { get; }
     string FontFamily { get; }
 
     string Translate(string key);
@@ -361,6 +368,12 @@ internal sealed partial class MainForm
         public DialogResult DialogResult { get => _btn.DialogResult; set => _btn.DialogResult = value; }
         public event EventHandler Click { add => _btn.Click += value; remove => _btn.Click -= value; }
         public void Invalidate() => _btn.Invalidate();
+        public int Radius { get => _btn.Radius; set => _btn.Radius = value; }
+        public Color BackColor { get => _btn.BackColor; set => _btn.BackColor = value; }
+        public Color Normal { get => _btn.Normal; set => _btn.Normal = value; }
+        public Color Hover { get => _btn.Hover; set => _btn.Hover = value; }
+        public Color Outline { get => _btn.Outline; set => _btn.Outline = value; }
+        public Color ForeColor { get => _btn.ForeColor; set => _btn.ForeColor = value; }
 
         public void SetExpoStyle(bool active)
         {
@@ -434,6 +447,7 @@ internal sealed partial class MainForm
         public Color Warn => Theme.Warn;
         public Color Danger => Theme.Danger;
         public Color Success => Theme.Success;
+        public Color Telemetry => Theme.Telemetry;
         public string FontFamily => Theme.FontFamily;
 
         public string Translate(string key) => L.T(key);

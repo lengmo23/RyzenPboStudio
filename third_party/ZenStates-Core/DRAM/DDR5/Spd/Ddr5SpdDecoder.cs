@@ -730,6 +730,7 @@ namespace ZenStates.Core
 
             if (info.HasExpo)
             {
+                info.ExpoHighVoltage = spd.Length > SPD_EXPO_HEADER + 7 && (B(spd, SPD_EXPO_HEADER + 7) & 0x01) != 0;
                 byte profileBits = B(spd, SPD_EXPO_PROFILES);
 
                 info.ExpoProfile1 = DecodeExpoProfile(

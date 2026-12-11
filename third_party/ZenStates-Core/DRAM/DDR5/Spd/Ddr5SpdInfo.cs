@@ -115,6 +115,8 @@ namespace ZenStates.Core
         public Ddr5XmpProfile[] XmpProfiles;   // up to 5 (3 vendor + 2 user)
 
         public bool HasExpo;
+        /// <summary>EXPO header byte 7 (SPD[839]) bit 0: high-voltage flag checked by AGESA AodDxe.</summary>
+        public bool ExpoHighVoltage;
         public Ddr5ExpoProfile ExpoProfile1;
         public Ddr5ExpoProfile ExpoProfile2;
 
