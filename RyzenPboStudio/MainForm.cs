@@ -29,6 +29,9 @@ internal sealed partial class MainForm : Form, IMessageFilter
     private Version? _prepareVersion;
     private Version? _promptedVersion; // Prompted in this session.
     private Version? _knownNewVersion; // Keep a declined update visible on the update button.
+    private Version? _forcedVersion; // A forced update being downloaded or waiting for the program to be idle.
+    private bool _installingUpdate; // Files are being replaced; the program must not exit.
+    private readonly System.Windows.Forms.Timer _forcedUpdateTimer = new() { Interval = 2 * 60 * 60 * 1000 };
 
     // Align test controls and the combined Start/Stop buttons to one width.
     private const int TestRowWidth = 368;
@@ -91,7 +94,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
         (L.T("YC018 — Pi Benchmark 5b / 10b (memory-heavy, sized by installed memory)"), YCruncher.BenchMode, "bench"),
     };
 
-    public MainForm(bool autostartLaunch = false, bool eggUnlocked = false)
+    public MainForm(bool autostartLaunch = false, bool eggUnlocked = false, bool inTray = false)
     {
         _autostartLaunch = autostartLaunch;
         Config.StepOnError = _multi.BackoffStep; // Before crash recovery reads it.
@@ -107,7 +110,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
         TrySetIcon();
         BuildUi();
         // An interrupted test asks whether to continue, so that launch always shows the window.
-        _startHidden = autostartLaunch && AppSettings.Current.BackgroundStart && !Workspace.WasInterrupted();
+        _startHidden = (inTray || autostartLaunch && AppSettings.Current.BackgroundStart) && !Workspace.WasInterrupted();
         SyncTray();
         FormClosed += (_, _) => DisposeTray();
         InitLimitGuard();
@@ -156,11 +159,12 @@ internal sealed partial class MainForm : Form, IMessageFilter
             if (IsDisposed) return;
             if (_startHidden) ShowBootReport();
             // Check silently; prompt only when an update is available. Skips itself once a resumed test runs.
-            // In the tray it waits until the window is opened.
+            // In the tray it waits until the window is opened, except for a forced update.
+            InitForcedUpdateTimer();
             if (AppSettings.Current.AutoCheckUpdate)
             {
                 if (_startHidden) _updateCheckPending = true;
-                else await RunUpdateFlowAsync(manual: false);
+                await RunUpdateFlowAsync(manual: false, forcedOnly: _startHidden);
             }
         }
         catch (Exception e)
@@ -1648,9 +1652,10 @@ internal sealed partial class MainForm : Form, IMessageFilter
     /// <summary>
     /// Checks GitHub Releases and starts downloading a new version in the background. A startup check stays silent until
     /// the update is downloaded and ready to install, and on no update or failure; a manual check prompts at once and
-    /// reports every outcome.
+    /// reports every outcome. A forced update found by a silent check installs by itself; <paramref name="forcedOnly"/>
+    /// ignores any other update.
     /// </summary>
-    private async Task RunUpdateFlowAsync(bool manual)
+    private async Task RunUpdateFlowAsync(bool manual, bool forcedOnly = false)
     {
         if (_updateBusy) return;
         if (UpdateBlocked(manual)) return;
@@ -1694,8 +1699,16 @@ internal sealed partial class MainForm : Form, IMessageFilter
                 return;
             }
 
-            Log.Write(L.F("New version {0} available (current v{1})", info.Tag, Updater.CurrentVersion));
+            if (_knownNewVersion != info.Version)
+                Log.Write(L.F("New version {0} available (current v{1})", info.Tag, Updater.CurrentVersion));
             _knownNewVersion = info.Version;
+
+            if (!manual && info.Forced)
+            {
+                _ = ForceUpdateAsync(info);
+                return;
+            }
+            if (forcedOnly) return;
 
             // Keep a skipped version visible on the update button without downloading or prompting at startup.
             if (!manual && Updater.IsSkipped(info.Version)) return;
@@ -1823,22 +1836,8 @@ internal sealed partial class MainForm : Form, IMessageFilter
             // A test, measurement or memory write started during the download keeps the installed version.
             if (UpdateBlocked(notify: true)) return;
 
-            try
-            {
-                SetStatus(L.F("Installing update {0}...", info.Tag), Theme.Warn);
-                await Task.Run(() => Updater.InstallAndRestart(newRoot));
-            }
-            catch (Exception e)
-            {
-                SetStatus(L.T("Update failed"), Theme.Danger);
-                Log.Write(L.F("Failed to install the update: {0}", e.Message), "WARN");
-                ThemedDialog.Show(Form.ActiveForm ?? this, L.F("Cannot install the update: {0}\n\nThe installed version is unchanged.", e.Message), L.T("Update"));
-                return;
-            }
-
-            Log.Write(L.F("Update {0} installed, restarting", info.Tag));
-            _skipExitConfirm = true;
-            Close();
+            if (await InstallAndCloseAsync(info, newRoot) is { } error)
+                ThemedDialog.Show(Form.ActiveForm ?? this, L.F("Cannot install the update: {0}\n\nThe installed version is unchanged.", error), L.T("Update"));
         }
         finally
         {
@@ -1846,6 +1845,106 @@ internal sealed partial class MainForm : Form, IMessageFilter
             RefreshUpdateTip();
         }
     }
+
+    /// <summary>Installs the extracted update, starts the new version and closes this one. Returns the error message when
+    /// the installation failed.</summary>
+    private async Task<string?> InstallAndCloseAsync(UpdateInfo info, string newRoot)
+    {
+        bool inTray = !Visible;
+        SetStatus(L.F("Installing update {0}...", info.Tag), Theme.Warn);
+        _installingUpdate = true;
+        EnableWindow(Handle, false);   // no test or write may start while files are replaced
+        try
+        {
+            await Task.Run(() => Updater.InstallAndRestart(newRoot, inTray));
+        }
+        catch (Exception e)
+        {
+            SetStatus(L.T("Update failed"), Theme.Danger);
+            Log.Write(L.F("Failed to install the update: {0}", e.Message), "WARN");
+            return e.Message;
+        }
+        finally
+        {
+            _installingUpdate = false;
+            EnableWindow(Handle, true);
+        }
+
+        Log.Write(L.F("Update {0} installed, restarting", info.Tag));
+        _skipExitConfirm = true;
+        Close();
+        return null;
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool EnableWindow(IntPtr hwnd, bool enable);
+
+    /// <summary>Looks for a forced update every two hours, so a program left running receives it too.</summary>
+    private void InitForcedUpdateTimer()
+    {
+        _forcedUpdateTimer.Tick += (_, _) =>
+        {
+            if (AppSettings.Current.AutoCheckUpdate) _ = RunUpdateFlowAsync(manual: false, forcedOnly: true);
+        };
+        _forcedUpdateTimer.Start();
+        FormClosed += (_, _) => _forcedUpdateTimer.Dispose();
+    }
+
+    /// <summary>Downloads a forced update, waits until the program has been idle for 15 s, then installs it and restarts
+    /// without asking. A failed download is tried again at the next check.</summary>
+    private async Task ForceUpdateAsync(UpdateInfo info)
+    {
+        if (_forcedVersion != null) return;
+        _forcedVersion = info.Version;
+        try
+        {
+            await PrepareUpdate(info);
+            Log.Write(L.F("Required update {0} is ready and installs when no task is running", info.Tag));
+            string newRoot;
+            do
+            {
+                for (int idle = 0; idle < 3; idle = ForcedUpdateBlocked() ? 0 : idle + 1)
+                {
+                    await Task.Delay(5000);
+                    if (IsDisposed) return;
+                }
+                // The wait can take hours: verify the archive and extract it again rather than trust the files in %TEMP%.
+                _prepareTask = null;
+                newRoot = await PrepareUpdate(info);
+                if (IsDisposed) return;
+            }
+            while (ForcedUpdateBlocked());
+
+            _updateBusy = true;
+            try
+            {
+                Updater.MarkForced(info.Version);
+                await InstallAndCloseAsync(info, newRoot);
+            }
+            finally
+            {
+                _updateBusy = false;
+                RefreshUpdateTip();
+            }
+        }
+        catch (UpdateDownloadException) { }   // logged by PrepareUpdateAsync
+        catch (Exception e)
+        {
+            Log.Write(L.F("Failed to install the update: {0}", e.Message), "WARN");
+        }
+        finally
+        {
+            _forcedVersion = null;
+        }
+    }
+
+    /// <summary>True while a forced restart would cut off a task, a hardware write or an open dialog, or drop the recovery
+    /// state of an interrupted test, which a normal exit clears.</summary>
+    private bool ForcedUpdateBlocked() =>
+        _updateBusy || UpdateBlocked(notify: false)
+        || _coApplying || _csApplying || _pboApplying || _bootApplying || _limitGuardBusy || !_bootSequenceDone
+        || Workspace.WasInterrupted()
+        || Application.OpenForms.Cast<Form>().Any(f => f.Modal);
 
     /// <summary>True while a stress test, a single-core measurement or a BIOS memory write must not be cut short by the
     /// exit an update needs.</summary>
@@ -4070,6 +4169,11 @@ internal sealed partial class MainForm : Form, IMessageFilter
 
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
+        if (_installingUpdate && e.CloseReason == CloseReason.UserClosing)
+        {
+            e.Cancel = true;
+            return;
+        }
         if (HideToTrayOnClose(e)) return;
 
         // Only user-initiated close is a normal exit; preserve recovery state on shutdown or termination.
