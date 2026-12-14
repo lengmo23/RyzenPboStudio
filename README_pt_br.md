@@ -115,7 +115,11 @@ Ajuste de CO:
 
   1. O indicador de alta tensão EXPO está ativado (`SPD[0x347] bit 0`)
   2. O PMIC está na lista de permissões APCB do AGESA
-  3. No BIOS, `AMD Overclocking → Onboard Voltage Control → VDDIO Voltage Control` está configurado em passos de `10 mV` (requer suporte da memória e só pode ser verificado no BIOS)
+  3. No BIOS, abra `AMD Overclocking → Onboard Voltage Control → VDDIO Voltage Control` e, nesse menu, defina `VDD Stepping Control` e `VDDQ Stepping Control` como `10 mV` cada.
+
+     > **Importante:** Com esse método de desbloqueio, os PMICs que não constam na lista de compatibilidade do fabricante da placa-mãe podem não aceitar gravações de alta tensão via ACPI. Depois de aplicar as configurações e reiniciar, confira se as tensões `DRAM VDD` e `DRAM VDDQ` informadas pela placa-mãe correspondem aos valores definidos.
+     >
+     > Se a gravação via ACPI falhar, faça backup das configurações atuais do BIOS antes de restaurar os padrões. Depois, ajuste manualmente os parâmetros de memória necessários no menu de memória integrado ao BIOS da placa-mãe.
 
   ![Condições para desbloquear a alta tensão DRAM ACPI](ACPI_HV.png)
 

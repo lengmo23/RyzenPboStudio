@@ -115,7 +115,11 @@ CO 調整方式：
 
   1. EXPO 高電壓標記已設定（`SPD[0x347] bit 0`）
   2. PMIC 在 AGESA APCB 白名單中
-  3. 在 BIOS 中將 `AMD Overclocking → Onboard Voltage Control → VDDIO Voltage Control` 設為 `10 mV` 步進（需記憶體支援，只能在 BIOS 內查看）
+  3. 在 BIOS 中，進入 `AMD Overclocking → Onboard Voltage Control → VDDIO Voltage Control`，將選單下的 `VDD Stepping Control` 和 `VDDQ Stepping Control` 分別設為 `10 mV`。
+
+     > **注意:** 以此方式解鎖後，未列入主機板廠商白名單的 PMIC 不一定接受 ACPI 高電壓寫入。套用設定並重新啟動後，請確認主機板回報的 `DRAM VDD` 和 `DRAM VDDQ` 電壓是否達到設定值。
+     >
+     > 若透過 ACPI 寫入失敗，建議先備份目前的 BIOS 設定，再還原 BIOS 預設值，接著在主機板 BIOS 內建的記憶體調校選單中手動設定所需參數。
 
   ![ACPI 記憶體高壓解鎖條件](ACPI_HV.png)
 

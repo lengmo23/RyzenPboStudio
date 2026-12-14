@@ -115,7 +115,11 @@ CO-Anpassung:
 
   1. Das EXPO-Hochspannungsflag ist gesetzt (`SPD[0x347] bit 0`)
   2. Der PMIC steht auf der AGESA-APCB-Whitelist
-  3. Im BIOS ist unter `AMD Overclocking → Onboard Voltage Control → VDDIO Voltage Control` eine Schrittweite von `10 mV` eingestellt (der Speicher muss dies unterstützen, die Einstellung lässt sich nur im BIOS prüfen)
+  3. Im BIOS `AMD Overclocking → Onboard Voltage Control → VDDIO Voltage Control` öffnen. In diesem Menü `VDD Stepping Control` und `VDDQ Stepping Control` jeweils auf `10 mV` einstellen.
+
+     > **Hinweis:** Bei dieser Art der Freischaltung akzeptieren PMICs, die nicht auf der Freigabeliste des Mainboardherstellers stehen, möglicherweise keine ACPI-Schreibvorgänge für höhere Spannungen. Prüfen Sie nach dem Anwenden der Einstellungen und einem Neustart, ob die vom Mainboard gemeldeten Spannungen `DRAM VDD` und `DRAM VDDQ` den Sollwerten entsprechen.
+     >
+     > Falls das Schreiben über ACPI fehlschlägt, sichern Sie die aktuellen BIOS-Einstellungen, bevor Sie die Standardwerte laden. Stellen Sie anschließend die erforderlichen Speicherparameter manuell im integrierten BIOS-Speichermenü des Mainboards ein.
 
   ![Voraussetzungen für die Freischaltung der ACPI DRAM-Hochspannung](ACPI_HV.png)
 

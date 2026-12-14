@@ -111,11 +111,15 @@ CO 调整方式：
 
 - **内存写入与配置**：**写入 BIOS**、**重置目标**、**导入配置**、**导出配置**，下方显示已载入的可调参数数量与当前状态
 - **电压与其他**：`SOC`、`VDDP`、`VDDG CCD / IOD`、`VDD MISC`、`CPU VDDIO`、`DRAM VDD / VDDQ / VPP`、平均 `DIMM Temp`（SPD 温度传感器）与 `DIMM Power`（PMIC，悬停可看单条读数）、`FCLK OC Mode`，以及只读项 `BGS`、`BGS Alt`、`GDM`、`Cmd2T`。SoC 侧电压取自 PM Table，内存电压取自 PMIC，每 2 秒刷新一次
-- **ACPI 内存高压** 状态显示在 `DRAM VDD` 上方，标为 **已解锁** 或 **受限**。点击可查看解锁条件，满足以下任意一项即可解锁，解锁后上限最高为 `1.65 V`
+- `DRAM VDD` 上方显示 ACPI 内存高压状态：**已解锁**或**受限**。点击状态可查看解锁条件。满足以下任一条件，ACPI 接口可请求的电压上限最高可解锁至 `1.65 V`：
 
-  1. EXPO 高电压标识已置位（`SPD[0x347] bit 0`）
-  2. PMIC 在 AGESA APCB 白名单中
-  3. 在 BIOS 中将 `AMD Overclocking → Onboard Voltage Control → VDDIO Voltage Control` 设为 `10 mV` 步进（需内存支持，只能在 BIOS 内查看）
+  1. EXPO 高电压标识已置位（`SPD[0x347] bit 0`）。
+  2. PMIC 在 AGESA APCB 白名单内。
+  3. 在 BIOS 中进入 `AMD Overclocking → Onboard Voltage Control → VDDIO Voltage Control`，将菜单下的 `VDD Stepping Control` 和 `VDDQ Stepping Control` 分别设为 `10 mV`。
+
+     > **注意：** 通过此方式解锁后，未列入主板厂商白名单的 PMIC 不一定接受 ACPI 高压写入。应用设置并重启后，请核对主板回读的 `DRAM VDD` 和 `DRAM VDDQ` 电压是否达到设定值。
+     >
+     > 若通过 ACPI 写入失败，建议先备份当前 BIOS 配置，再恢复 BIOS 默认设置，随后在主板 BIOS 自带的内存调校界面中手动配置所需参数。
 
   ![ACPI 内存高压解锁条件](ACPI_HV.png)
 

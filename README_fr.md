@@ -115,7 +115,11 @@ Ajustement du CO :
 
   1. L’indicateur haute tension EXPO est activé (`SPD[0x347] bit 0`)
   2. Le PMIC figure sur la liste blanche APCB d’AGESA
-  3. Dans le BIOS, `AMD Overclocking → Onboard Voltage Control → VDDIO Voltage Control` est réglé par pas de `10 mV` (la mémoire doit être compatible et le réglage se vérifie uniquement dans le BIOS)
+  3. Dans le BIOS, ouvrez `AMD Overclocking → Onboard Voltage Control → VDDIO Voltage Control`, puis réglez `VDD Stepping Control` et `VDDQ Stepping Control` sur `10 mV` chacun dans ce menu.
+
+     > **Important:** Avec cette méthode de déverrouillage, les PMIC qui ne figurent pas sur la liste de compatibilité du fabricant de la carte mère peuvent ne pas accepter les écritures de tension élevée via ACPI. Après avoir appliqué les réglages et redémarré, vérifiez que les tensions `DRAM VDD` et `DRAM VDDQ` indiquées par la carte mère correspondent aux valeurs demandées.
+     >
+     > Si l’écriture via ACPI échoue, sauvegardez les réglages actuels du BIOS avant de rétablir les valeurs par défaut. Configurez ensuite manuellement les paramètres mémoire nécessaires dans le menu mémoire intégré au BIOS de la carte mère.
 
   ![Conditions de déverrouillage de la haute tension DRAM ACPI](ACPI_HV.png)
 

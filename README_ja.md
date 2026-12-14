@@ -115,7 +115,11 @@ CO 調整方式：
 
   1. EXPO 高電圧フラグがセットされている（`SPD[0x347] bit 0`）
   2. PMIC が AGESA の APCB ホワイトリストに登録されている
-  3. BIOS の `AMD Overclocking → Onboard Voltage Control → VDDIO Voltage Control` が `10 mV` 刻みに設定されている（メモリの対応が必要。設定の確認は BIOS 内のみ）
+  3. BIOS で `AMD Overclocking → Onboard Voltage Control → VDDIO Voltage Control` を開き、そのメニュー内の `VDD Stepping Control` と `VDDQ Stepping Control` をそれぞれ `10 mV` に設定する。
+
+     > **注意:** この方法でロックを解除しても、マザーボードメーカーのホワイトリストにない PMIC は、ACPI 経由の高電圧書き込みを受け付けない場合があります。設定を適用して再起動した後、マザーボードが報告する `DRAM VDD` と `DRAM VDDQ` が設定値に達しているか確認してください。
+     >
+     > ACPI 経由の書き込みに失敗した場合は、現在の BIOS 設定をバックアップしてから既定値に戻し、マザーボードの BIOS にあるメモリ調整メニューで必要な項目を手動設定してください。
 
   ![ACPI DRAM 高電圧の解除条件](ACPI_HV.png)
 

@@ -115,7 +115,11 @@ Ajuste de CO:
 
   1. El indicador de alto voltaje EXPO está activado (`SPD[0x347] bit 0`)
   2. El PMIC figura en la lista blanca APCB de AGESA
-  3. En la BIOS, `AMD Overclocking → Onboard Voltage Control → VDDIO Voltage Control` está configurado con pasos de `10 mV` (requiere compatibilidad de la memoria y solo se puede comprobar en la BIOS)
+  3. En la BIOS, abre `AMD Overclocking → Onboard Voltage Control → VDDIO Voltage Control` y, dentro de ese menú, configura `VDD Stepping Control` y `VDDQ Stepping Control` en `10 mV` cada uno.
+
+     > **Importante:** Al desbloquear el límite de esta forma, los PMIC que no figuren en la lista de compatibilidad del fabricante de la placa base podrían no aceptar escrituras de voltajes altos mediante ACPI. Tras aplicar los cambios y reiniciar, comprueba si los voltajes `DRAM VDD` y `DRAM VDDQ` que indica la placa base coinciden con los valores configurados.
+     >
+     > Si falla la escritura mediante ACPI, guarda una copia de la configuración actual de la BIOS antes de restaurar los valores predeterminados. Después, ajusta manualmente los parámetros de memoria necesarios en el menú de memoria de la BIOS de la placa base.
 
   ![Condiciones de desbloqueo del alto voltaje DRAM ACPI](ACPI_HV.png)
 

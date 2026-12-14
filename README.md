@@ -111,11 +111,15 @@ CO adjustment:
 
 - **Memory Write & Profiles**: **Write to BIOS**, **Revert**, **Import**, and **Export**, with the count of loaded adjustable parameters and current status below
 - **Misc & Voltages**: `SOC`, `VDDP`, `VDDG CCD / IOD`, `VDD MISC`, `CPU VDDIO`, `DRAM VDD / VDDQ / VPP`, average `DIMM Temp` (SPD hub sensor) and `DIMM Power` (PMIC; hover for per-DIMM readings), `FCLK OC Mode`, and read-only items (`BGS`, `BGS Alt`, `GDM`, `Cmd2T`). SoC-side voltages read from the PM table and DRAM voltages from module PMICs, refreshing every 2 seconds
-- **ACPI DRAM High Voltage** appears above `DRAM VDD` as **Unlocked** or **Limited**. Click the status to view the unlock conditions. Any one of the following conditions unlocks high voltage, with a ceiling of up to `1.65 V`
+- Above `DRAM VDD`, the ACPI DRAM high-voltage status appears as **Unlocked** or **Limited**. Click the status to view the unlock conditions. If any of the following conditions is met, the ACPI voltage request limit can be unlocked up to `1.65 V`:
 
   1. The EXPO High Voltage Flag is set (`SPD[0x347] bit 0`)
   2. The PMIC is on the AGESA APCB whitelist
-  3. In the BIOS, set `AMD Overclocking → Onboard Voltage Control → VDDIO Voltage Control` to `10 mV` stepping (requires memory support and can only be checked in the BIOS)
+  3. In the BIOS, open `AMD Overclocking → Onboard Voltage Control → VDDIO Voltage Control`. In that menu, set `VDD Stepping Control` and `VDDQ Stepping Control` to `10 mV` each.
+
+     > **Important:** When unlocked this way, PMICs not on the motherboard vendor’s whitelist may not accept ACPI high-voltage writes. After applying the settings and rebooting, check whether the `DRAM VDD` and `DRAM VDDQ` voltages reported by the motherboard match the requested values.
+     >
+     > If an ACPI write fails, back up your current BIOS configuration before restoring BIOS defaults. Then configure the required memory settings manually in the motherboard’s built-in BIOS memory-tuning menu.
 
   ![ACPI DRAM high voltage unlock conditions](ACPI_HV.png)
 

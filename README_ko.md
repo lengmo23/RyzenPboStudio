@@ -115,7 +115,11 @@ CO 조정 방식:
 
   1. EXPO 고전압 플래그가 설정되어 있음(`SPD[0x347] bit 0`)
   2. PMIC가 AGESA APCB 화이트리스트에 포함되어 있음
-  3. BIOS의 `AMD Overclocking → Onboard Voltage Control → VDDIO Voltage Control`이 `10 mV` 단위로 설정되어 있음(메모리 지원이 필요하며 BIOS에서만 확인 가능)
+  3. BIOS에서 `AMD Overclocking → Onboard Voltage Control → VDDIO Voltage Control` 메뉴를 열고, 그 안의 `VDD Stepping Control`과 `VDDQ Stepping Control`을 각각 `10 mV`로 설정한다.
+
+     > **주의:** 이 방법으로 잠금을 해제하더라도 메인보드 제조사의 허용 목록에 없는 PMIC는 ACPI 고전압 쓰기를 수락하지 않을 수 있습니다. 설정을 적용하고 재부팅한 뒤 메인보드에서 보고하는 `DRAM VDD` 및 `DRAM VDDQ` 전압이 설정값에 도달했는지 확인하세요.
+     >
+     > ACPI 쓰기에 실패하면 현재 BIOS 설정을 백업한 뒤 기본값으로 복원하고, 메인보드 BIOS에 내장된 메모리 설정 메뉴에서 필요한 값을 직접 설정하세요.
 
   ![ACPI DRAM 고전압 제한 해제 조건](ACPI_HV.png)
 
