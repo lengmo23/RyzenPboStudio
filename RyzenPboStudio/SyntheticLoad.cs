@@ -41,7 +41,7 @@ internal sealed class SyntheticLoad : IDisposable
     private int flatRays;   // rays per frame that take the brute-force path, derived from heavy
     private volatile bool stop;
     private volatile int dutyPct = 100;
-    private const double DutyPeriodSec = 0.02;   // run / sleep window for DutyPct below 100
+    private const double DutyPeriodSec = 0.02;   // run / spin window for DutyPct below 100
     private readonly double dutyPhase;
     private long targetMask, appliedMask, errors, frames;
 
@@ -70,7 +70,8 @@ internal sealed class SyntheticLoad : IDisposable
         thread.Start();
     }
 
-    /// <summary>Share of each 20 ms window spent running frames (0–100); the rest of the window sleeps.</summary>
+    /// <summary>Share of each 20 ms window spent running frames (0–100). The rest spins at the lowest priority, so the
+    /// core stays fully occupied and neither sleeps nor lowers its clock.</summary>
     public int DutyPct
     {
         get => dutyPct;
@@ -105,6 +106,7 @@ internal sealed class SyntheticLoad : IDisposable
 
         long period = (long)(DutyPeriodSec * Stopwatch.Frequency);
         long window = Stopwatch.GetTimestamp() - (long)(dutyPhase * period);
+        bool idling = false;
         while (!stop)
         {
             int duty = dutyPct;
@@ -119,10 +121,12 @@ internal sealed class SyntheticLoad : IDisposable
                 }
                 if (el >= DutyPeriodSec * duty / 100.0)
                 {
-                    Thread.Sleep(Math.Max(1, (int)((DutyPeriodSec - el) * 1000)));
+                    if (!idling) { thread.Priority = ThreadPriority.Lowest; idling = true; }
+                    Thread.SpinWait(200);
                     continue;
                 }
             }
+            if (idling) { thread.Priority = ThreadPriority.Normal; idling = false; }
             Apply();
             if (RunFrame() != reference) Interlocked.Increment(ref errors);
             Interlocked.Increment(ref frames);
