@@ -315,6 +315,45 @@ internal static class RyzenSmu
         public int FreqLimitIdx = -1; // Global frequency limit (HWiNFO "Frequency Limit - Global"); -1 when absent.
     }
 
+    /// <summary>Resolves the PM table version and address again, since another program using the SMU can corrupt the result
+    /// read at startup. Logs the values when they changed.</summary>
+    internal static void RelocatePowerTable()
+    {
+        try
+        {
+            lock (IoLock)
+            {
+                var cpu = GetCpu();
+                uint oldVersion = cpu.smu.TableVersion;
+                long oldAddress = cpu.powerTable?.DramBaseAddress ?? 0;
+                cpu.RelocatePowerTable();
+                uint version = cpu.smu.TableVersion;
+                long address = cpu.powerTable?.DramBaseAddress ?? 0;
+                if (version != oldVersion || address != oldAddress)
+                    Log.Write(L.F("PM table located again: version {0} → {1}, address {2} → {3}",
+                        $"0x{oldVersion:X6}", $"0x{version:X6}", $"0x{oldAddress:X}", $"0x{address:X}"));
+            }
+        }
+        catch (Exception e) { Log.Write(L.F("Failed to locate the PM table: {0}", e.Message), "WARN"); }
+    }
+
+    /// <summary>Logs the PM table version, address, size and header values for diagnosing an unrecognized table.</summary>
+    internal static void LogPowerTableInfo()
+    {
+        const int headerCount = 48, perLine = 8;
+        lock (IoLock)
+        {
+            var cpu = GetCpu();
+            var table = cpu.powerTable?.Table ?? Array.Empty<float>();
+            string text = L.F("PM table version {0}, address {1}, size {2}",
+                $"0x{cpu.smu.TableVersion:X6}", $"0x{cpu.powerTable?.DramBaseAddress ?? 0:X}", $"0x{table.Length * 4:X}");
+            for (int i = 0; i < Math.Min(headerCount, table.Length); i += perLine)
+                text += $"\n[{i:D2}] " + string.Join("  ", table.Skip(i).Take(perLine)
+                    .Select(v => v.ToString("G5", System.Globalization.CultureInfo.InvariantCulture)));
+            Log.Write(text);
+        }
+    }
+
     private static bool IsPtVolt(float v) => v is >= 0.20f and <= 1.60f;
     private static bool IsPtTemp(float v) => v is >= 15f and <= 115f;
 
