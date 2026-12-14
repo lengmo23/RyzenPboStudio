@@ -1,6 +1,85 @@
 AMD Ryzen PBO Studio 更新日志 / Changelog
 
 
+# v4.0.5
+
+<!-- lang:zh -->
+## **系统概况显示核显**
+
+「图形与系统」现在会显示核心显卡型号。
+
+## **优化处理器名称显示**
+
+修复部分缩放比例下处理器名称换行，较长的名称分两行均匀显示。
+
+## **支持重要更新自动安装**
+
+重要版本会在后台下载，并在没有测试等任务时自动安装并重启。
+
+## **修复偶发的 Core VID 等读数缺失**
+
+检测到读数异常时，程序会自动重新读取，无需重启。
+
+## **新增导出完整日志**
+
+「运行日志」页加入导出当前页面日志功能。
+
+## **优化 HTFmax 测试压力**
+
+测试加载过程中所有核心保持满占用。
+
+## **修复微星主板 CPU VDDIO 读数错误**
+
+内存页改为显示主板实测的 CPU VDDIO 电压。
+
+## **修复微星主板驱动强度读数错位**
+
+修复内存页 DramDqDs PD、ProcCsDs 等当前值显示错误。
+
+## **电压对齐支持自定义初始 CO**
+
+未超外频时也可以在电压对齐窗口填写初始 CO。
+
+---
+
+<!-- lang:en -->
+## **Integrated GPU in System Overview**
+
+Graphics and System now shows the integrated GPU model.
+
+## **Better processor name layout**
+
+The processor name no longer wraps at some display scales, and long names take two even lines.
+
+## **Automatic installation of required updates**
+
+Required versions download in the background, then install and restart the program when no test or other task is running.
+
+## **Fixed occasionally missing Core VID and other readings**
+
+The program now reads the values again by itself when they look wrong, without a restart.
+
+## **Export the full log**
+
+The Run Log page can now export its log.
+
+## **Improved HTFmax test load**
+
+All cores stay fully occupied while the load ramps up.
+
+## **Fixed wrong CPU VDDIO on MSI boards**
+
+The memory page now shows the CPU VDDIO measured by the motherboard.
+
+## **Fixed shifted drive strength readings on MSI boards**
+
+Current values such as DramDqDs PD and ProcCsDs on the memory page are now correct.
+
+## **Custom start CO for Voltage Alignment**
+
+The start CO can now be set in the Voltage Alignment window without a raised BCLK.
+
+
 # v4.0.4
 
 <!-- lang:zh -->
