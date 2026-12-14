@@ -611,7 +611,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
         _testingPanel.Dock = DockStyle.Fill;
         _memoryPanel = BuildMemoryPanel();
         _memoryPanel.Dock = DockStyle.Fill;
-        _loggingPanel = BuildLogCard(_logBox, L.T("Full Run Log"), L.T("Clear log"));
+        _loggingPanel = BuildLogCard(_logBox, L.T("Full Run Log"), withActions: true);
         _loggingPanel.Dock = DockStyle.Fill;
         _pageHost.Controls.Add(_pboPanel);
         _pageHost.Controls.Add(_testingPanel);
@@ -724,7 +724,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
         left.Controls.Add(BuildParamBar(), 0, 1);
         left.Controls.Add(credit, 0, 2);
 
-        var logCard = BuildLogCard(_logBoxPbo, L.T("Run Log"), L.T("Clear log"));
+        var logCard = BuildLogCard(_logBoxPbo, L.T("Run Log"), withActions: false);
         logCard.Padding = new Padding(14, 10, 14, 12);
 
         page.Controls.Add(left, 0, 0);
@@ -2078,8 +2078,8 @@ internal sealed partial class MainForm : Form, IMessageFilter
     }
 
     /// <summary>Builds a log card for either page; separate textboxes mirror the same log
-    /// because one control cannot belong to two parents.</summary>
-    private Control BuildLogCard(TextBox box, string titleText, string clearText)
+    /// because one control cannot belong to two parents. <paramref name="withActions"/> adds the export and clear buttons.</summary>
+    private Control BuildLogCard(TextBox box, string titleText, bool withActions)
     {
         var card = NewCard();
         card.Margin = new Padding(0);
@@ -2088,13 +2088,14 @@ internal sealed partial class MainForm : Form, IMessageFilter
         var header = new TableLayoutPanel
         {
             Dock = DockStyle.Top,
-            Height = 32,
-            ColumnCount = 2,
+            Height = withActions ? 38 : 32,
+            ColumnCount = 3,
             RowCount = 1,
             BackColor = Theme.Surface,
             Margin = new Padding(0, 0, 0, 6),
         };
         header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        header.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         header.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         header.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
@@ -2106,13 +2107,29 @@ internal sealed partial class MainForm : Form, IMessageFilter
             BackColor = Theme.Surface,
             Font = new Font(Theme.FontFamily, 10F, FontStyle.Bold),
             TextAlign = ContentAlignment.MiddleLeft,
+            Padding = new Padding(0, 0, 0, withActions ? 4 : 0), // Centers the title on the buttons.
         }, 0, 0);
 
-        // Clearing the display does not remove the session log on disk.
-        var clearBtn = HeaderActionBtn(clearText, 50, primary: false, ClearLog);
-        clearBtn.Margin = new Padding(6, 3, 0, 0);
-        _tips.SetToolTip(clearBtn, L.T("Clears the displayed log; the log file on disk is unaffected"));
-        header.Controls.Add(clearBtn, 1, 0);
+        if (withActions)
+        {
+            var exportBtn = LogActionBtn(L.T("Export full log"), PillIcon.Export, ExportLog);
+            exportBtn.Normal = Theme.TelemetrySoft;
+            exportBtn.Hover = Color.FromArgb(0x1C, 0x38, 0x52);
+            exportBtn.Outline = Color.FromArgb(0x24, 0x4B, 0x6E);
+            exportBtn.ForeColor = Theme.Telemetry;
+            _tips.SetToolTip(exportBtn, L.T("Exports the full log since the program started"));
+            header.Controls.Add(exportBtn, 1, 0);
+
+            // Clearing the display does not remove the session log on disk.
+            var clearBtn = LogActionBtn(L.T("Clear log"), PillIcon.Trash, ClearLog);
+            clearBtn.Normal = Theme.SurfaceAlt;
+            clearBtn.Hover = Theme.AccentSoft;
+            clearBtn.Outline = Theme.SpinBorder;
+            clearBtn.ForeColor = Theme.TextMid;
+            clearBtn.HoverText = Theme.Danger;
+            _tips.SetToolTip(clearBtn, L.T("Clears the displayed log; the log file on disk is unaffected"));
+            header.Controls.Add(clearBtn, 2, 0);
+        }
 
         box.Multiline = true;
         box.ReadOnly = true;
@@ -2143,22 +2160,20 @@ internal sealed partial class MainForm : Form, IMessageFilter
         return card;
     }
 
-    private static PillButton HeaderActionBtn(string text, int width, bool primary, Action onClick)
+    private static PillButton LogActionBtn(string text, PillIcon icon, Action onClick)
     {
         var b = new PillButton
         {
             Text = text,
-            Size = new Size(width, 26),
-            Radius = 6,
-            Font = new Font(Theme.FontFamily, 8.5F, primary ? FontStyle.Bold : FontStyle.Regular),
+            Icon = icon,
+            Height = 30,
+            Radius = 8,
+            Font = new Font(Theme.FontFamily, 9F),
             BackColor = Theme.Surface,
-            Normal = primary ? Theme.Accent : Theme.SurfaceAlt,
-            Hover = primary ? Theme.AccentHover : Theme.SurfaceHover,
-            ForeColor = primary ? Theme.AccentText : Theme.TextHi,
-            Margin = new Padding(0, 0, 4, 0),
+            Margin = new Padding(8, 2, 0, 0),
         };
-        // width is a minimum; the button grows with the translated text.
-        b.Width = Math.Max(width, TextRenderer.MeasureText(text, b.Font).Width + 20);
+        // The button grows with the translated text.
+        b.Width = Math.Max(96, TextRenderer.MeasureText(text, b.Font).Width + 44);
         b.Click += (_, _) => onClick();
         return b;
     }
@@ -4017,6 +4032,27 @@ internal sealed partial class MainForm : Form, IMessageFilter
         _logBox.Clear();
         _logBoxPbo.Clear();
         _resultsPanel.LogBox.Clear();
+    }
+
+    /// <summary>Saves this session's full log, including entries cleared from the display.</summary>
+    private void ExportLog()
+    {
+        using var dlg = new SaveFileDialog
+        {
+            Title = L.T("Export full log"),
+            Filter = "Text Files (*.txt)|*.txt",
+            FileName = $"RyzenPboStudio_Log_{DateTime.Now:yyyyMMdd_HHmmss}.txt",
+        };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        try
+        {
+            Log.Export(dlg.FileName, _logBox.Text);
+            Log.Write(L.F("Run log exported: {0}", Path.GetFileName(dlg.FileName)));
+        }
+        catch (Exception e)
+        {
+            ThemedDialog.Show(this, L.F("Cannot export the log: {0}", e.Message), L.T("Export full log"));
+        }
     }
 
     /// <summary>Dispatches an action to the UI thread when the window is available.</summary>
