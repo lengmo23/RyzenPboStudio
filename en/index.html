@@ -200,7 +200,7 @@
           <div><dt>Single Core Boost</dt><dd>Loads one core at a time with the current CO and records its frequency, effective frequency, VID, and Core VID. Your tuning settings stay in effect.</dd></div>
           <div><dt>Voltage Alignment</dt><dd>Starts each core at the same CO, then picks a reference core for each CCD. It adjusts other cores toward similar voltages at the same frequency and looks for the CCD's single-core frequency plateau. Cores that produce computation errors are backed off. The program applies CO changes during the run and fills the editor with the resulting values. Stress-test the result before saving it manually.</dd></div>
         </dl>
-        <p>At the standard base clock, alignment starts at CO 0. When the application detects a raised CPU base clock, the confirmation dialog lets you set the starting CO. The result table and log show per-core measurements and alignment status. Click <strong>Stop</strong> to end the run.</p>
+        <p>Starting in v4.0.5, you can set a custom starting CO in the Voltage Alignment window even at the standard CPU base clock. The result table and log show per-core measurements and alignment status. Click <strong>Stop</strong> to end the run.</p>
 
         <h3 id="memory-test">YC018 and memory validation</h3>
         <p>YC018 is a memory-intensive Pi benchmark available as a single test. It selects 2.5, 5, or 10 billion digits based on installed memory and uses all cores. The round count sets the number of runs. YC018 ignores the duration and core scope settings. To isolate memory changes, keep CO fixed, choose <strong>Manual</strong>, confirm the live frequency and timings after restarting, then validate with suitable memory stability tests.</p>
@@ -237,11 +237,18 @@
         </figure>
 
         <h3 id="acpi-dram-high-voltage">ACPI DRAM High Voltage</h3>
-        <p><strong>ACPI DRAM High Voltage</strong> appears above <code>DRAM VDD</code> as <strong>Unlocked</strong> or <strong>Limited</strong>. Click the status to view the unlock conditions. Any one of the following conditions unlocks high voltage, with a ceiling of up to <code>1.65 V</code>.</p>
+        <p>Above <code>DRAM VDD</code>, the ACPI DRAM high-voltage status appears as <strong>Unlocked</strong> or <strong>Limited</strong>. Click the status to view the unlock conditions. If any of the following conditions is met, the ACPI voltage request limit can be unlocked up to <code>1.65 V</code>:</p>
         <ol>
           <li>The EXPO High Voltage Flag is set (<code>SPD[0x347] bit 0</code>).</li>
           <li>The PMIC is on the AGESA APCB whitelist.</li>
-          <li>In the BIOS, set <code>AMD Overclocking → Onboard Voltage Control → VDDIO Voltage Control</code> to <code>10 mV</code> stepping (requires memory support and can only be checked in the BIOS).</li>
+          <li>
+            In the BIOS, open <code>AMD Overclocking → Onboard Voltage Control → VDDIO Voltage Control</code>. In that menu, set <code>VDD Stepping Control</code> and <code>VDDQ Stepping Control</code> to <code>10 mV</code> each.
+            <aside class="notice">
+              <strong>Important</strong>
+              <p>When unlocked this way, PMICs not on the motherboard vendor’s whitelist may not accept ACPI high-voltage writes. After applying the settings and rebooting, check whether the <code>DRAM VDD</code> and <code>DRAM VDDQ</code> voltages reported by the motherboard match the requested values.</p>
+              <p>If an ACPI write fails, back up your current BIOS configuration before restoring BIOS defaults. Then configure the required memory settings manually in the motherboard’s built-in BIOS memory-tuning menu.</p>
+            </aside>
+          </li>
         </ol>
         <figure class="screenshot chapter-shot">
           <a href="../ACPI_HV.png" aria-label="View the full-size screenshot of ACPI DRAM high voltage unlock conditions">
@@ -272,7 +279,7 @@
       <section class="chapter" id="recovery" aria-labelledby="recovery-title">
         <h2 id="recovery-title">Logs and recovery</h2>
         <h3 id="logs">Find logs and configuration files</h3>
-        <p><strong>Run Log</strong> shows the full log, also mirrored on the right side of <strong>PBO Tuning</strong>. It records y-cruncher rounds, timings and speeds, failing-core mappings, CO backoffs, and BIOS writes. <strong>Clear log</strong> clears the displayed log. Files in <code>logs\</code> remain available.</p>
+        <p><strong>Run Log</strong> shows the full log, also mirrored on the right side of <strong>PBO Tuning</strong>. It records y-cruncher rounds, timings and speeds, failing-core mappings, CO backoffs, and BIOS writes. Starting in v4.0.5, you can export the full log from the <strong>Run Log</strong> page. <strong>Clear log</strong> clears the displayed log. Files in <code>logs\</code> remain available.</p>
         <dl class="specs">
           <div><dt><code>logs\</code></dt><dd>Application sessions, y-cruncher output, and firmware commands and responses in <code>acpi-command-trace.jsonl</code>.</dd></div>
           <div><dt><code>profiles\</code></dt><dd>CO and CS profiles, test plans and results, write history, recovery state, program settings, and memory BIOS backups.</dd></div>

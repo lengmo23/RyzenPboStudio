@@ -200,7 +200,7 @@
           <div><dt>单核测量</dt><dd>以当前 CO 逐核施加负载，记录频率、有效频率、VID 与 Core VID。测量保留当前调参值。</dd></div>
           <div><dt>电压对齐</dt><dd>先统一起始 CO，再在各 CCD 选参考核心，逐步调整其他核心的 CO，使同频电压趋于一致，并寻找该 CCD 的单核频率平台。检测到运算错误的核心会回退。程序在过程中实时写入 CO，最后将结果填回编辑器。请通过压力测试验证后手动保存。</dd></div>
         </dl>
-        <p>标准外频平台从 CO 0 开始。检测到升高的 CPU 外频时，可在确认窗口设置起始 CO。结果表和日志会显示每核测量与对齐状态，运行中可点「停止测试」。</p>
+        <p>从 v4.0.5 起，即使 CPU 使用标准外频，也可以在「电压对齐」窗口自定义起始 CO。结果表和日志会显示每核测量与对齐状态，运行中可点「停止测试」。</p>
 
         <h3 id="memory-test">YC018 与内存配置验证</h3>
         <p>YC018 是仅用于单项测试的内存密集型 Pi 基准，程序根据内存容量选择 25 亿、50 亿或 100 亿位规模，固定使用全核。轮数决定运行次数，每轮秒数和所选核心范围对 YC018 无效。若要单独排查内存配置，可固定 CO、使用手动模式，在重启后先确认实时频率与时序，再结合适合内存的稳定性测试验证。</p>
@@ -237,11 +237,18 @@
         </figure>
 
         <h3 id="acpi-dram-high-voltage">ACPI 内存高压</h3>
-        <p><strong>ACPI 内存高压</strong> 状态显示在 <code>DRAM VDD</code> 上方，标为 <strong>已解锁</strong> 或 <strong>受限</strong>。点击可查看解锁条件，满足以下任意一项即可解锁，解锁后上限最高为 <code>1.65 V</code>。</p>
+        <p><code>DRAM VDD</code> 上方显示 ACPI 内存高压状态：<strong>已解锁</strong>或<strong>受限</strong>。点击状态可查看解锁条件。满足以下任一条件，ACPI 接口可请求的电压上限最高可解锁至 <code>1.65 V</code>：</p>
         <ol>
           <li>EXPO 高电压标识已置位（<code>SPD[0x347] bit 0</code>）。</li>
-          <li>PMIC 在 AGESA APCB 白名单中。</li>
-          <li>在 BIOS 中将 <code>AMD Overclocking → Onboard Voltage Control → VDDIO Voltage Control</code> 设为 <code>10 mV</code> 步进（需内存支持，只能在 BIOS 内查看）。</li>
+          <li>PMIC 在 AGESA APCB 白名单内。</li>
+          <li>
+            在 BIOS 中进入 <code>AMD Overclocking → Onboard Voltage Control → VDDIO Voltage Control</code>，将菜单下的 <code>VDD Stepping Control</code> 和 <code>VDDQ Stepping Control</code> 分别设为 <code>10 mV</code>。
+            <aside class="notice">
+              <strong>注意</strong>
+              <p>通过此方式解锁后，未列入主板厂商白名单的 PMIC 不一定接受 ACPI 高压写入。应用设置并重启后，请核对主板回读的 <code>DRAM VDD</code> 和 <code>DRAM VDDQ</code> 电压是否达到设定值。</p>
+              <p>若通过 ACPI 写入失败，建议先备份当前 BIOS 配置，再恢复 BIOS 默认设置，随后在主板 BIOS 自带的内存调校界面中手动配置所需参数。</p>
+            </aside>
+          </li>
         </ol>
         <figure class="screenshot chapter-shot">
           <a href="ACPI_HV.png" aria-label="查看ACPI 内存高压解锁条件大图">
@@ -272,7 +279,7 @@
       <section class="chapter" id="recovery" aria-labelledby="recovery-title">
         <h2 id="recovery-title">日志与恢复</h2>
         <h3 id="logs">查看日志和配置文件</h3>
-        <p>「运行日志」提供完整日志，「PBO 调参」页右侧同步显示。日志记录 y-cruncher 的轮次、耗时与速度、出错核心映射、CO 回退和 BIOS 写入结果。「清除日志」只清空界面显示，磁盘日志仍可在 <code>logs\</code> 中查看。</p>
+        <p>「运行日志」提供完整日志，「PBO 调参」页右侧同步显示。日志记录 y-cruncher 的轮次、耗时与速度、出错核心映射、CO 回退和 BIOS 写入结果。从 v4.0.5 起，可在「运行日志」页导出当前页面的完整日志。「清除日志」只清空界面显示，磁盘日志仍可在 <code>logs\</code> 中查看。</p>
         <dl class="specs">
           <div><dt><code>logs\</code></dt><dd>程序会话、y-cruncher 输出，以及 <code>acpi-command-trace.jsonl</code> 中的固件命令和返回结果。</dd></div>
           <div><dt><code>profiles\</code></dt><dd>CO 与 CS 配置、测试计划和最终结果、写入历史、恢复点、程序设置及内存 BIOS 备份。</dd></div>
