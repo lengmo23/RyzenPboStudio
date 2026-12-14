@@ -209,6 +209,8 @@ internal sealed class MonitorView : UserControl
         string gpu = SystemInfo.GetGpuName();
         string driver = gpu == "—" ? "" : SystemInfo.GetGpuDriverVersion(gpu);
         _gpuLine = $"{gpu}{(driver.Length > 0 ? $" ({driver})" : "")}";
+        string igpu = SystemInfo.GetIntegratedGpuName();
+        if (igpu.Length > 0 && !SystemInfo.IsIntegratedRadeon(gpu)) _gpuLine += "\n" + igpu;
         _osLine = SystemInfo.GetOsVersion();
 
         // Fuse topology (same as ZenStates-Core / SMUDebugTool); the core count excludes fused-off and BIOS-disabled cores.
