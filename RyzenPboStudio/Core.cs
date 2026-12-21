@@ -69,6 +69,23 @@ internal static class Log
         }
     }
 
+    /// <summary>Copies this session's full log to <paramref name="path"/>. The displayed text is used when the log file
+    /// could not be written.</summary>
+    public static void Export(string path, string displayed)
+    {
+        lock (FileLock)
+        {
+            if (_writer == null || _writeFailureReported)
+            {
+                File.WriteAllText(path, displayed, new UTF8Encoding(false));
+                return;
+            }
+            using var source = new FileStream(RunFile, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            using var target = new FileStream(path, FileMode.Create, FileAccess.Write);
+            source.CopyTo(target);
+        }
+    }
+
     /// <summary>
     /// Per-core CO as one entry: the title, then one aligned line per core; fused-off slots are skipped. A full list on
     /// a two-CCD CPU puts CCD1 beside CCD0. With <paramref name="before"/> only the changed cores are listed, one per

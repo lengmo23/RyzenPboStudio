@@ -35,9 +35,9 @@ Wähle bei [GitHub Releases](https://github.com/lengmo23/RyzenPboStudio/releases
 > [!WARNING]
 > PBO- und Speicheränderungen können Rechenfehler, Bluescreens, Neustarts oder Datenverlust verursachen. Scheitert das Speichertraining, startet der PC womöglich nicht. Speichere deine Arbeit und prüfe vor BIOS-Schreibvorgängen Zielwerte und Wiederherstellungsverfahren des Mainboards.
 
-1. **Entpacke alles** samt `tools` und `lang` in einen beschreibbaren Ordner. Starte `AMD Ryzen PBO Studio.exe` als Administrator.
+1. **Entpacke das gesamte Archiv** und starte `AMD Ryzen PBO Studio.exe` als Administrator.
 2. Bestätige bei Bedarf die Installation des mitgelieferten [PawnIO](https://pawnio.eu)-Treibers. Prüfe unter **PBO-Tuning** Kerntakte, CO und Leistungsaufnahme.
-3. Lass zunächst alle Werte unverändert. Wähle im **Stabilitätstest** die Optionen **Manuell** und **Alle Kerne**, markiere die Tests und klicke auf **Test starten**.
+3. Notiere dir vor dem ersten Test deine aktuellen CO-/CS- und FMax-Werte. Wechsle zu **Stabilitätstest**, klicke bei Bedarf auf **Spannungsabgleich**, um erste CO-Startwerte je Kern zu erzeugen, stelle CO/CS ein, wähle **Manuell** und **Alle Kerne**, markiere die Tests und klicke auf **Test starten**.
 4. Prüfe die Runden im **Laufprotokoll**. Nach erfolgreichem Abschluss stehen die CO-Werte in `profiles\final_offsets.txt`. Das Ergebnis gilt nur für die getesteten Lasten. Prüfe auch Alltagsanwendungen, bevor du PBO beim Start automatisch anwendest.
 
 ## ✨ Funktionen
@@ -45,21 +45,20 @@ Wähle bei [GitHub Releases](https://github.com/lengmo23/RyzenPboStudio/releases
 ### Abstimmung und Überwachung pro Kern
 
 - **PBO-Tuning** — Ändere CO je Kern sowie PPT, TDC, EDC und bei Unterstützung FMax. Ryzen 9000 bietet mit Curve Shaper (CS) fünf Frequenz- und drei Temperaturbereiche.
-- **Einzelkernmessung** — Lies Takt, effektiven Takt, VID und Core VID nacheinander je Kern aus, ohne Einstellungen zu ändern.
-- **Spannungsabgleich** — Die App vergleicht Spannungen bei gleichem Takt mit einem Referenzkern je CCD und trägt CO-Vorschläge in den Editor ein. Prüfe sie unter Last und speichere sie manuell.
+- **Einzelkernmessung** — Lies Takt, effektiven Takt und Core VID nacheinander je Kern aus.
+- **Spannungsabgleich** — **Kernfunktion.** Vergleicht Spannungen bei gleichem Takt mit einem Referenzkern je CCD und trägt CO-Vorschläge in den Editor ein. Die Werte werden nicht automatisch gespeichert; prüfe die CO-Stabilität danach unbedingt im Stresstest.
 - **HTFmax-Test und Kerntaktlimits** — Beobachte die Taktgrenze bei steigender Temperatur und begrenze den Maximaltakt einzelner Kerne.
 
-<details>
-<summary>HTFmax-Test und Kerntaktlimits</summary>
-
-![HTFmax](../docs/images/htfmax-test.png)
-![HTFmax-Test und Kerntaktlimits](../docs/images/per-core-limit.png)
-
-</details>
+<table>
+<tr>
+<td width="50%" valign="top"><img src="../docs/images/htfmax-test.png" width="390" alt="HTFmax-Testkurve"><br><b>HTFmax-Test</b>: Verfolgt die Taktgrenze bei steigender Temperatur, inkl. Nur-Aufzeichnen-Modus und CSV-Export.</td>
+<td width="50%" valign="top"><img src="../docs/images/per-core-limit.png" width="390" alt="Kerntaktlimits"><br><b>Kerntaktlimits</b>: Kalibriert oder justiert CPPC MaxPerf je Kern pro CCD, optional mit Autostart-Anwendung.</td>
+</tr>
+</table>
 
 ### Stresstests nach Kern oder CCD
 
-Teste alle oder ausgewählte Kerne, ein CCD oder alle CCDs nacheinander. Für den Einstieg empfehlen wir **Sequenziell** mit Standardwerten.
+Teste alle oder ausgewählte Kerne, ein CCD oder alle CCDs nacheinander. Empfohlen wird der Modus **Sequenziell**.
 
 | Modus | Ablauf | Standarddauer |
 | --- | --- | --- |
@@ -67,47 +66,43 @@ Teste alle oder ausgewählte Kerne, ein CCD oder alle CCDs nacheinander. Für de
 | **Sequenziell (für Einsteiger)** | Erst 20 Runden VT3, dann 10 BKT und 10 SVT. | 2 Min. je Runde, insgesamt ca. 80 Min. |
 | **Kombiniert** | In jeder der 10 Runden laufen VT3 → BKT → SVT. | 2 Min. je Test, ca. 6 Min. je Runde und 60 Min. insgesamt |
 
-Die Zeiten gelten für eine Auswahl ohne Wechsel und Wiederholungen. Bei einzeln getesteten CCDs läuft das gesamte Programm pro CCD.
+Die Zeiten gelten für eine Testauswahl; bei Fehlern und Wiederholungen verlängert sich die Gesamtdauer. Bei einzeln getesteten CCDs läuft das gesamte Programm pro CCD.
 
-#### Welche Kerne ändern sich bei einem Testfehler?
+#### Fehlerbehandlung und automatische CO-Korrektur
 
-Angenommen, der Curve Optimizer (CO) steht für alle Kerne auf `-20`. In Runde 8 meldet y-cruncher einen Fehler. Die App ordnet den betroffenen logischen Thread dem physischen Kern zu. Ist nur Kern 3 betroffen, setzt die Automatik ihn mit der Standardschrittweite auf `-18`, belässt alle anderen bei `-20` und wiederholt die ganze Runde.
+Meldet y-cruncher einen Fehler, ordnet die App den betroffenen logischen Thread dem zugehörigen physischen Kern zu. Im Automatikmodus wird nur der CO der betroffenen physischen Kerne um die eingestellte Schrittweite zurückgenommen, alle anderen Kerne bleiben unverändert und die aktuelle Runde wird wiederholt.
 
-| Ergebnis | Manuell | Automatisch |
+| Fehlerfall | Manueller Modus | Automatikmodus |
 | --- | --- | --- |
-| Betroffene Kerne bekannt | Fehler melden und ohne Änderung anhalten | CO je betroffenem physischem Kern einmal zurücknehmen |
-| y-cruncher stürzt ohne Kernangabe ab | Fehler melden und ohne Änderung anhalten | CO nur für die aktuell getesteten Kerne zurücknehmen |
+| Fehlerhafter Kern erkannt | Fehler melden und ohne Änderung anhalten | Nur betroffene physische Kerne zurücknehmen (dedupliziert, einmal je Kern und Runde) |
+| y-cruncher stürzt ohne Kernangabe ab | Fehler melden und ohne Änderung anhalten | Nur Kerne im aktuellen Testbereich zurücknehmen; übrige bleiben unverändert |
 
-**Zur Prüfung der aktuellen Werte eignet sich der manuelle Modus.** Die Automatik korrigiert CO und testet erneut. Die Schrittweite reicht von `+1` bis `+5` (Standard `+2`). Ist bis zur Grenze von `+30` keine Korrektur mehr möglich, endet der Test.
-
-![Welche Kerne ändern sich bei einem Testfehler?](../docs/images/stability-test.png)
+Der manuelle Modus dient zum Prüfen bestehender Einstellungen; der Automatikmodus konvergiert CO je Kern automatisch. Die Schrittweite reicht von `+1` bis `+5` (Standard `+2`), die CO-Obergrenze liegt bei `+30`; ohne weiteren Spielraum stoppt der Test automatisch.
 
 ### Protokoll und Fortsetzung
 
 Das Protokoll zeigt fehlerhafte Threads, zugehörige physische Kerne und CO-Korrekturen. Protokolle liegen in `logs\`, Einstellungen und Fortschritt in `profiles\`.
 
-**Nach einem Systemabsturz oder Stromausfall** kannst du den unterbrochenen Abschnitt nach der Windows-Anmeldung fortsetzen. Alle aktiven CO-Einträge gehen einen Schritt zurück. Bei manueller Übernahme im Leerlauf bleiben deine Werte erhalten.
+**Tritt während eines Tests ein Systemabsturz oder Stromausfall auf, startet die App nach dem Neustart und der Windows-Anmeldung automatisch und setzt den unterbrochenen Abschnitt fort.** Standardmäßig werden alle aktiven CO-Einträge um einen Schritt zurückgenommen; bei manueller Übernahme bleiben deine manuellen Werte erhalten.
 
-<details>
-<summary>Protokoll und Fortsetzung</summary>
-
-![Protokoll und Fortsetzung](../docs/images/logging.png)
-
-</details>
+<table>
+<tr>
+<td width="50%" valign="top"><img src="../docs/images/stability-test.png" width="390" alt="Stabilitätstest, Kernauswahl und CO-Optionen"><br><b>Stabilitätstest</b>: Einzel-, Sequenziell- und Kombiniert-Modi, Kernauswahl sowie Einzelkernmessung und Spannungsabgleich.</td>
+<td width="50%" valign="top"><img src="../docs/images/logging.png" width="390" alt="Laufprotokoll und Testverlauf"><br><b>Laufprotokoll</b>: Zeichnet jede Runde, fehlerhafte Threads samt physischem Kern und jede automatische CO-Korrektur auf.</td>
+</tr>
+</table>
 
 ### DDR5-Übertaktung
 
 Prüfe SPD, Speicherchips, JEDEC-Timings und EXPO-/XMP-Profile je Steckplatz. Übernimm Zielwerte aus EXPO oder importiere Profile dieser App oder von Cat-girl memoryOC. Prüfe Takt, Timings und Spannungen vor dem Export.
 
-![DDR5-Übertaktung](../docs/images/memory-oc.png)
-
-**Ins BIOS schreiben** erfordert `AMD_ACPI` auf dem Mainboard und den Expertenmodus in den Einstellungen. Prüfe die Werte nach Neustart und Speichertraining. SPD-Anzeige und Zielwertbearbeitung sind ohne Expertenmodus möglich.
+**Ins BIOS schreiben** ist standardmäßig gesperrt und wird über den Expertenmodus in den Einstellungen freigeschaltet (erfordert `AMD_ACPI`-Unterstützung des Mainboards). Prüfe die Werte nach Neustart und Speichertraining. SPD-Anzeige und Zielwertbearbeitung sind ohne Expertenmodus möglich.
 
 #### Voraussetzungen für erhöhte PMIC-Spannung
 
 Klicke über `DRAM VDD` auf den ACPI-Hochspannungsstatus. **Eine** der folgenden Bedingungen genügt für erhöhte Spannungsanforderungen.
 
-1. Das EXPO-Hochspannungsbit ist gesetzt (`SPD[0x347] bit 0 = 1`).
+1. EXPO-Hochspannungsbit (`SPD[0x347] bit 0 = 1`).
 2. Der PMIC steht auf der AGESA-APCB-Freigabeliste.
 3. Stelle im BIOS unter `AMD Overclocking → Onboard Voltage Control → VDDIO Voltage Control` **beide** Optionen `VDD Stepping Control` und `VDDQ Stepping Control` auf `10 mV`.
 
@@ -116,17 +111,19 @@ Klicke über `DRAM VDD` auf den ACPI-Hochspannungsstatus. **Eine** der folgenden
 >
 > Die Schreibgrenzen von `1.65 V` für Desktop-PCs und `1.50 V` für Notebooks sind keine Empfehlungen. Bei Fehlern hilft die [ACPI-Anleitung](https://lengmo23.github.io/RyzenPboStudio/en/#acpi-dram-high-voltage).
 
-<details>
-<summary>SPD · Voraussetzungen für erhöhte PMIC-Spannung</summary>
-
-![DDR5 SPD](../docs/images/spd-details.png)
-![Voraussetzungen für erhöhte PMIC-Spannung](../docs/images/acpi-hv.png)
-
-</details>
+<table>
+<tr>
+<td width="33%" valign="top"><img src="../docs/images/memory-oc.png" width="260" alt="DDR5-Übertaktung Ist- und Zielwerte"><br><b>Speicher-OC</b>: Ist- und Zielwerte für Takt, Timings, Spannungen und Signale vergleichen und ins BIOS schreiben.</td>
+<td width="33%" valign="top"><img src="../docs/images/spd-details.png" width="260" alt="DDR5-SPD-Details je Steckplatz"><br><b>SPD-Details</b>: Speicherchips, PMIC-Sensoren, JEDEC-Timings und EXPO-/XMP-Profile je Steckplatz prüfen.</td>
+<td width="33%" valign="top"><img src="../docs/images/acpi-hv.png" width="260" alt="ACPI-Hochspannungsvoraussetzungen"><br><b>ACPI-Hochspannung</b>: Aktive Spannungsgrenze und Status der drei Freigabebedingungen prüfen.</td>
+</tr>
+</table>
 
 ## Kompatibilität
 
-Erforderlich sind **Windows 10 / 11 x64**, Administratorrechte und ein funktionierender PawnIO-Treiber. Die App ermittelt die verfügbaren Funktionen anhand von CPU, Mainboard und BIOS.
+Erforderlich sind **Windows 10 / 11 x64** und Administratorrechte. Verfügbare Funktionen hängen von CPU, Mainboard und BIOS ab und werden zur Laufzeit erkannt.
+
+PM Tables der meisten gängigen Ryzen-5000-, 7000- und 9000-Prozessoren werden unterstützt. Falls auf einzelnen Mobilplattformen, neueren Modellen oder nach einem AGESA-Update Leistungs-, Spannungs- oder Taktwerte fehlen oder unplausibel sind, sende bitte die Protokolle aus `logs\` samt CPU-, Mainboard- und BIOS-Angaben über [GitHub Issues](https://github.com/lengmo23/RyzenPboStudio/issues) oder die QQ-Gruppe.
 
 | Funktion | Ryzen 5000 · Zen 3 | Ryzen 7000 · Zen 4 | Ryzen 9000 · Zen 5 |
 | --- | :---: | :---: | :---: |

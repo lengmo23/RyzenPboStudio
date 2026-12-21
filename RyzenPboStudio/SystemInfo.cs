@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Security.Principal;
+using System.Text.RegularExpressions;
 using Microsoft.Win32;
 
 namespace RyzenPboStudio;
@@ -121,6 +122,25 @@ internal static class SystemInfo
         return GetGpuNameFromDisplayDevices() ?? GetGpuNameFromRegistry() ?? "—";
     }
 
+    /// <summary>Name of the CPU's integrated Radeon, or an empty string when the CPU has none, the BIOS turned it off
+    /// (the device is gone) or it is disabled in Device Manager (a non-zero ConfigManagerErrorCode).</summary>
+    public static string GetIntegratedGpuName()
+    {
+        try
+        {
+            using var searcher = new System.Management.ManagementObjectSearcher(
+                "SELECT Name FROM Win32_VideoController WHERE ConfigManagerErrorCode = 0");
+            foreach (var o in searcher.Get())
+                if (o["Name"] is string name && IsIntegratedRadeon(name)) return name.Trim();
+        }
+        catch { }
+        return "";
+    }
+
+    /// <summary>Matches names such as "AMD Radeon(TM) Graphics", "AMD Radeon 780M Graphics" and "AMD Radeon(TM) 8060S".</summary>
+    public static bool IsIntegratedRadeon(string name) =>
+        Regex.IsMatch(name.Trim(), @"^AMD Radeon\s*(\(TM\))?\s+(Graphics|\d{3,4}[MS](\s+Graphics)?)$", RegexOptions.IgnoreCase);
+
     /// <summary>Enumerates active display adapters, excluding removed devices.</summary>
     private static string? GetGpuNameFromDisplayDevices()
     {
@@ -160,6 +180,7 @@ internal static class SystemInfo
                 @"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}");
             if (classKey == null) return null;
 
+            string integrated = GetIntegratedGpuName();
             string? best = null;
             int bestScore = int.MinValue;
             foreach (var sub in classKey.GetSubKeyNames())
@@ -169,6 +190,7 @@ internal static class SystemInfo
                 var desc = (dev?.GetValue("DriverDesc") as string ?? "").Trim();
                 int score = ScoreAdapter(desc);
                 if (score == int.MinValue) continue;
+                if (IsIntegratedRadeon(desc) && integrated.Length == 0) continue;   // Driver entry of a disabled integrated GPU.
 
                 if (score > bestScore)
                 {

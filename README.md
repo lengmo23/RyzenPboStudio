@@ -35,9 +35,9 @@ The app uses `update` and `net8patch` for automatic updates.
 > [!WARNING]
 > Changing PBO or memory settings can cause calculation errors, blue screens, restarts or data loss. Failed memory training can prevent booting. Save your work before testing. Before writing to BIOS, check the target values and review your motherboard’s recovery procedure.
 
-1. **Extract the entire archive** to a writable folder, keeping `tools` and `lang`. Run `AMD Ryzen PBO Studio.exe` as administrator.
+1. **Extract the entire archive** and run `AMD Ryzen PBO Studio.exe` as administrator.
 2. If prompted, approve installation of the bundled [PawnIO](https://pawnio.eu) driver. In **PBO Tuning**, check per-core frequencies, CO and power readings.
-3. Keep your current settings for the first run. In **Stability Test**, choose **Manual** and **All cores**, select the tests and click **Start test**.
+3. Before your first run, note down your current CO / CS and FMax values. Switch to **Stability Test**, optionally click **Voltage Alignment** to generate initial per-core CO values, then adjust your CO / CS settings, choose **Manual** and **All cores**, select the tests and click **Start test**.
 4. Check each round in **Run Log**. Once all tests pass, find the final CO values in `profiles\final_offsets.txt`. A pass covers only the selected workloads. Try everyday applications before enabling automatic PBO application at startup.
 
 ## ✨ Features
@@ -45,21 +45,20 @@ The app uses `update` and `net8patch` for automatic updates.
 ### Per-core tuning and monitoring
 
 - **PBO tuning** — Edit CO per core and adjust PPT, TDC, EDC and FMax where supported. Ryzen 9000 also offers Curve Shaper (CS) offsets across five frequency bands and three temperature ranges.
-- **Single-core measurement** — Read frequency, effective frequency, VID and Core VID on each core in turn without changing settings.
-- **Voltage alignment** — Compare voltages at equal frequencies against a reference core in each CCD. The editor fills in suggested CO values. Stress-test them before saving manually.
+- **Single-core measurement** — Read frequency, effective frequency and Core VID on each core in turn.
+- **Voltage alignment** — **Core feature.** Compare voltages at equal frequencies against a reference core in each CCD and fill suggested CO values into the editor. Results are not saved automatically; always stress-test after voltage alignment to verify CO stability.
 - **HTFmax test and per-core limits** — Track the frequency ceiling as temperature rises and cap individual cores.
 
-<details>
-<summary>HTFmax test and per-core limits</summary>
-
-![HTFmax](docs/images/htfmax-test.png)
-![HTFmax test and per-core limits](docs/images/per-core-limit.png)
-
-</details>
+<table>
+<tr>
+<td width="50%" valign="top"><img src="docs/images/htfmax-test.png" width="390" alt="HTFmax test curve"><br><b>HTFmax test</b>: Track the frequency ceiling as temperature rises, with record-only mode and CSV export.</td>
+<td width="50%" valign="top"><img src="docs/images/per-core-limit.png" width="390" alt="Per-core frequency limits"><br><b>Per-core limits</b>: Calibrate or fine-tune CPPC MaxPerf per core by CCD, with optional startup apply.</td>
+</tr>
+</table>
 
 ### Stress testing by core or CCD
 
-Test all cores, a custom selection, one CCD or each CCD in turn. For your first run, use the default **Sequential** settings.
+Test all cores, a custom selection, one CCD or each CCD in turn. **Sequential** mode is recommended.
 
 | Mode | How it runs | Default duration |
 | --- | --- | --- |
@@ -67,41 +66,37 @@ Test all cores, a custom selection, one CCD or each CCD in turn. For your first 
 | **Sequential (recommended for beginners)** | Finish 20 rounds of VT3, then 10 of BKT and 10 of SVT. | 2 minutes per round, about 80 minutes total |
 | **Combined** | Run VT3 → BKT → SVT in each of 10 rounds. | 2 minutes per test, about 6 minutes per round and 60 minutes total |
 
-Estimates cover one test scope and exclude switching time and retries. Testing CCDs in turn repeats the full sequence for each CCD.
+Estimates cover a single test scope; actual runtime may increase if errors trigger retries. Testing CCDs in turn repeats the full sequence for each CCD.
 
-#### Which cores change after a stress test fails?
+#### Error handling and automatic CO back-off
 
-Suppose you set Curve Optimizer (CO) to `-20` on every core. In round 8, y-cruncher reports an error. The app maps the failing logical thread to its physical core. If only core 3 failed, automatic mode moves it to `-18` with the default step, leaves the others at `-20` and reruns the entire round.
+When y-cruncher reports an error, the app maps the failing logical thread to its corresponding physical core. In automatic mode, only the affected physical core's CO is backed off by the configured step while all other cores remain unchanged, and the current round is rerun.
 
-| Result | Manual mode | Automatic mode |
+| Failure case | Manual mode | Automatic mode |
 | --- | --- | --- |
-| Failing cores identified | Report the error and stop without changing settings | Back off CO once per affected physical core |
-| y-cruncher crashes without identifying a core | Report the error and stop without changing settings | Back off CO only on cores in the current test scope |
+| Failing core identified | Report the error and stop without changing settings | Back off only the affected physical cores (deduplicated, once per core per round) |
+| y-cruncher crashes without identifying a core | Report the error and stop without changing settings | Back off only cores within the current test scope; cores outside remain unchanged |
 
-**Choose manual mode to verify your current settings.** Automatic mode adjusts CO and retries. The step ranges from `+1` to `+5` (default `+2`). Testing stops when no further adjustment is possible within the `+30` limit.
-
-![Which cores change after a stress test fails?](docs/images/stability-test.png)
+Manual mode verifies the stability of existing settings; automatic mode converges per-core CO automatically. The back-off step ranges from `+1` to `+5` (default `+2`). CO is capped at `+30`, and testing stops automatically when no core can be backed off further.
 
 ### Logs and recovery
 
 The run log shows failing threads, their physical cores and each CO adjustment. Full logs go to `logs\` and settings and progress to `profiles\`.
 
-**After a system freeze or power loss**, sign back into Windows to resume the interrupted stage. Recovery backs off all enabled CO slots by one step unless you took manual control while idle, in which case it keeps your values.
+**If a system freeze or power loss occurs during testing, the app automatically relaunches after you sign back into Windows and resumes the interrupted stage.** By default, recovery backs off all enabled CO slots by one step; if you manually adjusted and took over CO, recovery keeps your manual values.
 
-<details>
-<summary>Logs and recovery</summary>
-
-![Logs and recovery](docs/images/logging.png)
-
-</details>
+<table>
+<tr>
+<td width="50%" valign="top"><img src="docs/images/stability-test.png" width="390" alt="Stability test modes, core scope and CO options"><br><b>Stability test</b>: Choose single, sequential or combined tests, core scope, single-core measurement and voltage alignment.</td>
+<td width="50%" valign="top"><img src="docs/images/logging.png" width="390" alt="Run log and test history"><br><b>Run log</b>: Records each round, failing logical threads mapped to physical cores and every automatic CO back-off.</td>
+</tr>
+</table>
 
 ### DDR5 memory overclocking
 
 Inspect SPD, memory chips, JEDEC timings and EXPO / XMP profiles by slot. Fill targets from EXPO or import a profile from this app or Cat-girl memoryOC. Review frequency, timings and voltages before exporting.
 
-![DDR5 memory overclocking](docs/images/memory-oc.png)
-
-**Write to BIOS** requires motherboard support for `AMD_ACPI` and Expert mode in Settings. Restart, let memory training finish and check the applied values. Viewing SPD and editing targets work without Expert mode.
+**Write to BIOS** is locked by default and requires enabling Expert mode in Settings (along with motherboard `AMD_ACPI` support). Restart, let memory training finish and check the applied values. Viewing SPD and editing targets work without Expert mode.
 
 #### PMIC high-voltage requirements
 
@@ -116,17 +111,19 @@ Click **ACPI DRAM high voltage** above `DRAM VDD` to check the status. **Any one
 >
 > The app limits writes to `1.65 V` on desktops and `1.50 V` on laptops. These are ceilings, not recommended settings. If a write fails, see the [ACPI high-voltage guide](https://lengmo23.github.io/RyzenPboStudio/en/#acpi-dram-high-voltage).
 
-<details>
-<summary>SPD · PMIC high-voltage requirements</summary>
-
-![DDR5 SPD](docs/images/spd-details.png)
-![PMIC high-voltage requirements](docs/images/acpi-hv.png)
-
-</details>
+<table>
+<tr>
+<td width="33%" valign="top"><img src="docs/images/memory-oc.png" width="260" alt="DDR5 memory overclocking current and target values"><br><b>Memory OC</b>: Compare current and target frequency, timings, voltages and signaling before writing to BIOS.</td>
+<td width="33%" valign="top"><img src="docs/images/spd-details.png" width="260" alt="DDR5 SPD details per slot"><br><b>SPD details</b>: Inspect memory ICs, PMIC sensors, JEDEC timings and EXPO / XMP profiles by slot.</td>
+<td width="33%" valign="top"><img src="docs/images/acpi-hv.png" width="260" alt="ACPI DRAM high-voltage requirements"><br><b>ACPI high voltage</b>: Check the active voltage ceiling and which of the three unlock conditions are met.</td>
+</tr>
+</table>
 
 ## Compatibility
 
-Requires **Windows 10 / 11 x64**, administrator rights and a working PawnIO driver. The app detects available features based on your CPU, motherboard and BIOS.
+Requires **Windows 10 / 11 x64** and administrator rights. Available features depend on your CPU, motherboard and BIOS, as detected at runtime.
+
+PM Tables for most mainstream Ryzen 5000 / 7000 / 9000 processors are supported. If power, voltage or frequency readings are missing or inaccurate on certain mobile platforms, newer models or updated AGESA versions, please share your `logs\` output along with your CPU, motherboard and BIOS version via [GitHub Issues](https://github.com/lengmo23/RyzenPboStudio/issues) or the QQ group for adaptation.
 
 | Feature | Ryzen 5000 · Zen 3 | Ryzen 7000 · Zen 4 | Ryzen 9000 · Zen 5 |
 | --- | :---: | :---: | :---: |

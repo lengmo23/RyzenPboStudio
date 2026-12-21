@@ -21,12 +21,6 @@ internal static class HtfTestDialog
 
     private enum Phase { Idle, Heating, Watching }
 
-    [System.Runtime.InteropServices.DllImport("winmm.dll", EntryPoint = "timeBeginPeriod")]
-    private static extern uint TimeBeginPeriod(uint ms);
-
-    [System.Runtime.InteropServices.DllImport("winmm.dll", EntryPoint = "timeEndPeriod")]
-    private static extern uint TimeEndPeriod(uint ms);
-
     private sealed record Rec(double Sec, HtfSample S);
 
     /// <summary>Model number from the brand string, e.g. "9950X" from "AMD Ryzen 9 9950X 16-Core Processor".</summary>
@@ -151,7 +145,6 @@ internal static class HtfTestDialog
         var clock = System.Diagnostics.Stopwatch.StartNew();
         double phaseStart = 0, fullAt = -1;
         int duty = 0;
-        bool fineTimer = false;
         HtfSample? last = null;
         DateTime testStart = DateTime.Now;
 
@@ -159,8 +152,6 @@ internal static class HtfTestDialog
 
         void StopLoad()
         {
-            if (fineTimer) TimeEndPeriod(1);
-            fineTimer = false;
             foreach (var l in loads) l.Dispose();
             loads.Clear();
         }
@@ -199,8 +190,6 @@ internal static class HtfTestDialog
         {
             try
             {
-                // 1 ms timer resolution keeps the duty window's sleep accurate.
-                fineTimer = TimeBeginPeriod(1) == 0;
                 for (int i = 0; i < logical; i++)
                     loads.Add(new SyntheticLoad(1UL << i, LoadHeavyPct, (double)i / logical) { DutyPct = 0 });
                 return true;

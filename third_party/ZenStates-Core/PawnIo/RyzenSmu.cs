@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Text;
+using System.Threading;
 
 namespace ZenStates.Core
 {
@@ -29,8 +30,8 @@ namespace ZenStates.Core
         private readonly CpuCodeName _cpuCodeName;
         private readonly bool _isSupported;
         private readonly Exception _initializationException;
-        private readonly uint _pmTableVersion;
-        private readonly long _dramBaseAddress;
+        private uint _pmTableVersion;
+        private long _dramBaseAddress;
         private uint _pmTableSize;
         private uint _pmTableSizeAlt;
         private uint _detectedPmTableSize;
@@ -141,10 +142,7 @@ namespace ZenStates.Core
                 _cpuCodeName = (CpuCodeName)GetCodeName();
 
                 // Resolve PM table information
-                ResolvePmTable(out _pmTableVersion, out _dramBaseAddress);
-
-                // Configure PM table size based on CPU and version
-                ConfigurePmTableSize();
+                LocatePmTable();
 
                 _isSupported = true;
             }
@@ -391,6 +389,38 @@ namespace ZenStates.Core
                 version = Convert.ToUInt32(result[0] & 0xffffffff);
                 baseAddress = result[1];
             }
+        }
+
+        /// <summary>
+        /// Resolves the PM table version and base address and sets the table size. A program that ignores the Access_PCI
+        /// mutex can replace an SMU response, so a result is accepted once two reads in a row agree; otherwise the last
+        /// non-zero one is kept, which is also the address the driver module reads from.
+        /// </summary>
+        /// <returns>True when two reads in a row agreed.</returns>
+        public bool LocatePmTable()
+        {
+            const int attempts = 8;
+            const int retryDelayMs = 25;
+
+            bool confirmed = false;
+            uint previousVersion = 0;
+            long previousBase = 0;
+            for (int i = 0; i < attempts && !confirmed; i++)
+            {
+                if (i > 0) Thread.Sleep(retryDelayMs);
+                ResolvePmTable(out uint version, out long baseAddress);
+                confirmed = version != 0 && baseAddress != 0 && version == previousVersion && baseAddress == previousBase;
+                previousVersion = version;
+                previousBase = baseAddress;
+                if (baseAddress != 0)
+                {
+                    _pmTableVersion = version;
+                    _dramBaseAddress = baseAddress;
+                }
+            }
+
+            ConfigurePmTableSize();
+            return confirmed;
         }
 
         public long[] ReadPmTable(int size)

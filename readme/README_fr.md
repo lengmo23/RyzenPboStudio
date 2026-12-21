@@ -35,9 +35,9 @@ Dans **Assets** sur [GitHub Releases](https://github.com/lengmo23/RyzenPboStudio
 > [!WARNING]
 > Modifier le PBO ou la mémoire peut entraîner des erreurs de calcul, des écrans bleus, des redémarrages ou des pertes de données. Un échec de l’entraînement mémoire peut bloquer le démarrage. Enregistrez votre travail. Avant d’écrire dans le BIOS, vérifiez les cibles et la procédure de récupération de la carte mère.
 
-1. **Extrayez toute l’archive**, y compris `tools` et `lang`, dans un dossier accessible en écriture. Lancez `AMD Ryzen PBO Studio.exe` en tant qu’administrateur.
+1. **Extrayez toute l’archive** et lancez `AMD Ryzen PBO Studio.exe` en tant qu’administrateur.
 2. Si nécessaire, acceptez l’installation du pilote [PawnIO](https://pawnio.eu) fourni. Dans les réglages PBO, vérifiez les fréquences par cœur, le CO et la consommation.
-3. Gardez les valeurs actuelles. Dans le test de stabilité, choisissez le mode manuel et tous les cœurs, sélectionnez les tests et lancez-les.
+3. Avant le premier test, notez vos valeurs actuelles de CO / CS et FMax. Passez à **Test de stabilité**, utilisez **Alignement des tensions** si besoin pour générer des valeurs initiales de CO par cœur, ajustez CO / CS, choisissez le mode manuel et tous les cœurs, sélectionnez les tests et lancez-les.
 4. Consultez chaque tour dans le journal. Après réussite de tous les tests, les CO finaux figurent dans `profiles\final_offsets.txt`. Seules les charges choisies ont été vérifiées. Essayez vos applications habituelles avant d’activer le PBO automatique au démarrage.
 
 ## ✨ Fonctionnalités
@@ -45,21 +45,20 @@ Dans **Assets** sur [GitHub Releases](https://github.com/lengmo23/RyzenPboStudio
 ### Réglage et suivi par cœur
 
 - **Réglage PBO** — Modifiez le CO par cœur, PPT, TDC, EDC et FMax si disponible. Sur Ryzen 9000, Curve Shaper (CS) propose cinq plages de fréquences et trois plages de températures.
-- **Mesure individuelle** — Relevez la fréquence, la fréquence effective, le VID et le Core VID de chaque cœur sans modifier les réglages.
-- **Alignement des tensions** — L’application compare les tensions à fréquence égale avec un cœur de référence par CCD et propose des CO dans l’éditeur. Validez-les sous charge et enregistrez-les manuellement.
+- **Mesure individuelle** — Relevez la fréquence, la fréquence effective et le Core VID de chaque cœur.
+- **Alignement des tensions** — **Fonctionnalité clé.** Compare les tensions à fréquence égale avec un cœur de référence par CCD et renseigne des valeurs de CO suggérées dans l’éditeur. Les résultats ne sont pas enregistrés automatiquement ; validez toujours la stabilité du CO par un test de charge après l’alignement.
 - **Test HTFmax et limites par cœur** — Suivez le plafond de fréquence quand la température monte et limitez chaque cœur séparément.
 
-<details>
-<summary>Test HTFmax et limites par cœur</summary>
-
-![HTFmax](../docs/images/htfmax-test.png)
-![Test HTFmax et limites par cœur](../docs/images/per-core-limit.png)
-
-</details>
+<table>
+<tr>
+<td width="50%" valign="top"><img src="../docs/images/htfmax-test.png" width="390" alt="Courbe de test HTFmax"><br><b>Test HTFmax</b> : Suit le plafond de fréquence à mesure que la température augmente, avec mode enregistrement seul et export CSV.</td>
+<td width="50%" valign="top"><img src="../docs/images/per-core-limit.png" width="390" alt="Limites de fréquence par cœur"><br><b>Limites par cœur</b> : Calibre ou ajuste CPPC MaxPerf par cœur et par CCD, avec application optionnelle au démarrage.</td>
+</tr>
+</table>
 
 ### Tests de charge par cœur ou CCD
 
-Testez tous les cœurs, une sélection, un CCD ou chaque CCD à tour de rôle. Pour débuter, utilisez le **test séquentiel** par défaut.
+Testez tous les cœurs, une sélection, un CCD ou chaque CCD à tour de rôle. Le mode **Séquentiel** est recommandé.
 
 | Mode | Déroulement | Durée par défaut |
 | --- | --- | --- |
@@ -67,47 +66,43 @@ Testez tous les cœurs, une sélection, un CCD ou chaque CCD à tour de rôle. P
 | **Séquentiel (conseillé pour débuter)** | Terminez 20 tours de VT3, puis 10 de BKT et 10 de SVT. | 2 min par tour, environ 80 min au total |
 | **Combiné** | Chaque tour enchaîne VT3 → BKT → SVT, sur 10 tours. | 2 min par test, environ 6 min par tour et 60 min au total |
 
-Estimations pour une sélection, hors transitions et reprises. En mode CCD par CCD, la séquence complète se répète sur chaque CCD.
+Estimations pour une seule sélection ; la durée réelle peut augmenter en cas d’erreurs et de reprises. En mode CCD par CCD, la séquence complète se répète sur chaque CCD.
 
-#### Quels cœurs sont ajustés en cas d’erreur ?
+#### Gestion des erreurs et correction automatique du CO
 
-Supposons que le Curve Optimizer (CO) soit réglé sur `-20` pour tous les cœurs. Au 8ᵉ tour, y-cruncher signale une erreur. L’application identifie le cœur physique associé au thread en cause. Si seul le cœur 3 échoue, le mode automatique le passe à `-18` avec le pas par défaut, laisse les autres à `-20` et relance le tour complet.
+Lorsqu’une erreur est signalée par y-cruncher, l’application associe le thread logique fautif à son cœur physique. En mode automatique, seul le CO des cœurs physiques concernés est relevé du pas configuré, les autres cœurs restent inchangés et le tour en cours est relancé.
 
-| Résultat | Mode manuel | Mode automatique |
+| Cas d’erreur | Mode manuel | Mode automatique |
 | --- | --- | --- |
-| Cœurs fautifs identifiés | Signale l’erreur et s’arrête sans rien modifier | Corrige le CO une fois par cœur physique concerné |
-| Arrêt brutal de y-cruncher sans identification du cœur | Signale l’erreur et s’arrête sans rien modifier | Corrige le CO uniquement pour les cœurs du test en cours |
+| Cœur fautif identifié | Signale l’erreur et s’arrête sans rien modifier | Corrige uniquement les cœurs physiques concernés (dédupliqués, une fois par cœur et par tour) |
+| Arrêt brutal de y-cruncher sans cœur identifié | Signale l’erreur et s’arrête sans rien modifier | Corrige uniquement les cœurs du périmètre testé ; les autres restent inchangés |
 
-**Utilisez le mode manuel pour valider vos réglages.** Le mode automatique corrige le CO et relance le test. Le pas va de `+1` à `+5` (par défaut `+2`). Le test s’arrête si la limite de `+30` empêche toute correction.
-
-![Quels cœurs sont ajustés en cas d’erreur ?](../docs/images/stability-test.png)
+Le mode manuel vérifie la stabilité de réglages existants ; le mode automatique fait converger automatiquement le CO par cœur. Le pas va de `+1` à `+5` (par défaut `+2`), avec un plafond à `+30` ; le test s’arrête automatiquement lorsqu’aucune correction n’est plus possible.
 
 ### Journal et reprise
 
 Le journal relie les threads en erreur aux cœurs physiques et détaille les corrections du CO. Les journaux se trouvent dans `logs\`, les réglages et la progression dans `profiles\`.
 
-**Après un blocage du système ou une coupure de courant**, reconnectez-vous à Windows pour reprendre l’étape interrompue. La reprise corrige d’un pas toutes les entrées CO actives, sauf si vous avez repris la main au repos. Vos valeurs sont alors conservées.
+**En cas de blocage du système ou de coupure de courant pendant un test, l’application se relance automatiquement après votre reconnexion à Windows et reprend l’étape interrompue.** Par défaut, la reprise corrige d’un pas tous les emplacements CO actifs ; si vous avez repris la main manuellement, vos valeurs manuelles sont conservées.
 
-<details>
-<summary>Journal et reprise</summary>
-
-![Journal et reprise](../docs/images/logging.png)
-
-</details>
+<table>
+<tr>
+<td width="50%" valign="top"><img src="../docs/images/stability-test.png" width="390" alt="Modes de test de stabilité, sélection des cœurs et options CO"><br><b>Test de stabilité</b> : Choisissez des tests individuels, séquentiels ou combinés, le périmètre de cœurs, la mesure individuelle et l’alignement des tensions.</td>
+<td width="50%" valign="top"><img src="../docs/images/logging.png" width="390" alt="Journal d’exécution et historique"><br><b>Journal</b> : Enregistre chaque tour, les threads fautifs associés aux cœurs physiques et chaque correction automatique du CO.</td>
+</tr>
+</table>
 
 ### Overclocking de la DDR5
 
 Consultez le SPD, les puces, les timings JEDEC et les profils EXPO / XMP par emplacement. Chargez les cibles depuis EXPO ou importez un profil de cette application ou de Cat-girl memoryOC. Vérifiez fréquence, timings et tensions avant l’export.
 
-![Overclocking de la DDR5](../docs/images/memory-oc.png)
-
-**L’écriture dans le BIOS** nécessite une carte mère compatible `AMD_ACPI` et le mode expert dans les paramètres. Vérifiez les valeurs après redémarrage et entraînement mémoire. La consultation du SPD et la modification des cibles restent possibles sans mode expert.
+Le bouton **Écrire dans le BIOS** est verrouillé par défaut et se débloque en activant le mode expert dans les paramètres (carte mère compatible `AMD_ACPI` requise). Vérifiez les valeurs après redémarrage et entraînement mémoire. La consultation du SPD et la modification des cibles ne nécessitent pas le mode expert.
 
 #### Conditions de haute tension du PMIC
 
 Cliquez sur l’état haute tension ACPI au-dessus de `DRAM VDD`. **Une seule** condition suffit pour autoriser les demandes de haute tension via ACPI.
 
-1. Le drapeau haute tension EXPO est actif (`SPD[0x347] bit 0 = 1`).
+1. Drapeau haute tension EXPO (`SPD[0x347] bit 0 = 1`).
 2. Le PMIC figure dans la liste des composants autorisés par AGESA APCB.
 3. Dans le BIOS, ouvrez `AMD Overclocking → Onboard Voltage Control → VDDIO Voltage Control` et réglez **les deux options** `VDD Stepping Control` et `VDDQ Stepping Control` sur `10 mV`.
 
@@ -116,17 +111,19 @@ Cliquez sur l’état haute tension ACPI au-dessus de `DRAM VDD`. **Une seule** 
 >
 > Les plafonds d’écriture de `1.65 V` sur PC fixe et `1.50 V` sur portable ne sont pas des valeurs conseillées. En cas d’échec, consultez le [guide haute tension ACPI](https://lengmo23.github.io/RyzenPboStudio/en/#acpi-dram-high-voltage).
 
-<details>
-<summary>SPD · Conditions de haute tension du PMIC</summary>
-
-![DDR5 SPD](../docs/images/spd-details.png)
-![Conditions de haute tension du PMIC](../docs/images/acpi-hv.png)
-
-</details>
+<table>
+<tr>
+<td width="33%" valign="top"><img src="../docs/images/memory-oc.png" width="260" alt="Overclocking DDR5 valeurs actuelles et cibles"><br><b>OC mémoire</b> : Comparez les valeurs actuelles et cibles (fréquence, timings, tensions, signaux) avant d’écrire dans le BIOS.</td>
+<td width="33%" valign="top"><img src="../docs/images/spd-details.png" width="260" alt="Détails SPD DDR5 par emplacement"><br><b>Détails SPD</b> : Consultez les puces, capteurs PMIC, timings JEDEC et profils EXPO / XMP par emplacement.</td>
+<td width="33%" valign="top"><img src="../docs/images/acpi-hv.png" width="260" alt="Conditions de haute tension ACPI"><br><b>Haute tension ACPI</b> : Vérifiez le plafond de tension actif et l’état des trois conditions de déverrouillage.</td>
+</tr>
+</table>
 
 ## Compatibilité
 
-Il faut **Windows 10 / 11 x64**, les droits d’administrateur et un pilote PawnIO opérationnel. Les fonctions détectées dépendent du processeur, de la carte mère et du BIOS.
+Nécessite **Windows 10 / 11 x64** et les droits d’administrateur. Les fonctions disponibles dépendent du processeur, de la carte mère et du BIOS, selon la détection au lancement.
+
+Les tables PM Table de la plupart des processeurs Ryzen 5000 / 7000 / 9000 courants sont prises en charge. Si certaines plateformes mobiles, nouveaux modèles ou versions récentes d’AGESA présentent des relevés de puissance, tension ou fréquence manquants ou erronés, partagez les journaux de `logs\` avec votre processeur, carte mère et version de BIOS sur [GitHub Issues](https://github.com/lengmo23/RyzenPboStudio/issues) ou dans le groupe QQ pour adaptation.
 
 | Fonction | Ryzen 5000 · Zen 3 | Ryzen 7000 · Zen 4 | Ryzen 9000 · Zen 5 |
 | --- | :---: | :---: | :---: |

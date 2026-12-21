@@ -32,9 +32,10 @@ internal sealed class GhAsset
 /// <summary>One change from the Release notes: a headline and its one-line explanation.</summary>
 internal sealed record ReleaseNote(string Title, string Detail);
 
-/// <summary>Available update metadata; Sha256 is null when the Release does not publish a digest.</summary>
+/// <summary>Available update metadata; Sha256 is null when the Release does not publish a digest. Forced updates install
+/// without asking.</summary>
 internal sealed record UpdateInfo(Version Version, string Tag, IReadOnlyList<ReleaseNote> Notes, string DownloadUrl, long Size,
-    string? Sha256);
+    string? Sha256, bool Forced);
 
 /// <summary>
 /// Checks GitHub Releases and applies updates.
@@ -135,9 +136,15 @@ internal static class Updater
         }
         if (zip == null) return (null, null);
 
-        return (new UpdateInfo(latest, release.TagName, ParseNotes(release.Body), zip.DownloadUrl, zip.Size,
-            ParseSha256(zip.Digest)), null);
+        string? sha256 = ParseSha256(zip.Digest);
+        // The archive may come from a mirror, so nothing installs unattended without GitHub's digest.
+        bool forced = sha256 != null && HasForceMarker(release.Body) && !WasForced(latest);
+        return (new UpdateInfo(latest, release.TagName, ParseNotes(release.Body), zip.DownloadUrl, zip.Size, sha256, forced), null);
     }
+
+    /// <summary>True when the Release notes carry a <c>&lt;!-- force-update --&gt;</c> line.</summary>
+    internal static bool HasForceMarker(string markdown) =>
+        Regex.IsMatch(markdown, @"^\s*<!--\s*force-update\s*-->\s*$", RegexOptions.IgnoreCase | RegexOptions.Multiline);
 
     /// <summary>Hex SHA-256 from a GitHub asset digest such as "sha256:ab12…"; null for other or missing digests.</summary>
     private static string? ParseSha256(string? digest)
@@ -286,10 +293,28 @@ internal static class Updater
         catch { return false; }
     }
 
-    /// <summary>Clears an obsolete skipped-version record when already current.</summary>
+    /// <summary>Clears obsolete skipped-version and forced-version records when already current.</summary>
     public static void ClearSkip()
     {
         try { if (File.Exists(SkipFile)) File.Delete(SkipFile); } catch { }
+        try { if (File.Exists(ForcedFile)) File.Delete(ForcedFile); } catch { }
+    }
+
+    private static string ForcedFile => Path.Combine(Workspace.ProfilesDir, "update_forced.txt");
+
+    /// <summary>Records a version before its forced install, which is tried only once: a failed or mislabelled package
+    /// then falls back to the normal prompt instead of restarting the program over and over. Throws when it cannot be saved.</summary>
+    public static void MarkForced(Version version) => File.WriteAllText(ForcedFile, version.ToString());
+
+    private static bool WasForced(Version version)
+    {
+        try
+        {
+            return File.Exists(ForcedFile)
+                && Version.TryParse(File.ReadAllText(ForcedFile).Trim(), out Version? forced)
+                && forced == version;
+        }
+        catch { return true; }
     }
 
     /// <summary>Parses tags with or without a leading v.</summary>
@@ -535,6 +560,9 @@ internal static class Updater
     /// <summary>Argument the updated program is started with, followed by the pid of the instance it replaces.</summary>
     public const string AfterUpdateArg = "--after-update";
 
+    /// <summary>Argument that keeps the updated program in the tray when the replaced instance was there.</summary>
+    public const string InTrayArg = "--in-tray";
+
     private static string WorkDir => Path.Combine(Path.GetTempPath(), "RyzenPboStudioUpdate");
 
     /// <summary>Runtime data the update never touches.</summary>
@@ -551,7 +579,7 @@ internal static class Updater
     /// installation is either complete or unchanged. Files the package lacks, logs and profiles stay as they are; the
     /// *.old files are removed when the next instance starts.
     /// </summary>
-    public static void InstallAndRestart(string newVersionRoot)
+    public static void InstallAndRestart(string newVersionRoot, bool inTray)
     {
         string installDir = AppContext.BaseDirectory;
         string exePath = Environment.ProcessPath ?? Path.Combine(installDir, "AMD Ryzen PBO Studio.exe");
@@ -577,6 +605,7 @@ internal static class Updater
             var start = new ProcessStartInfo(exePath) { UseShellExecute = false, WorkingDirectory = installDir };
             start.ArgumentList.Add(AfterUpdateArg);
             start.ArgumentList.Add(Environment.ProcessId.ToString());
+            if (inTray) start.ArgumentList.Add(InTrayArg);
             using var process = Process.Start(start) ?? throw new InvalidOperationException(exePath);
         }
         catch

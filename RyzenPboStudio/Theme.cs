@@ -113,6 +113,8 @@ internal sealed class Card : Panel
     }
 }
 
+internal enum PillIcon { None, Export, Trash }
+
 /// <summary>Flat rounded button with hover, pressed, and disabled states.</summary>
 internal sealed class PillButton : Button
 {
@@ -122,6 +124,10 @@ internal sealed class PillButton : Button
     public Color Disabled { get; set; } = Theme.SurfaceAlt;
     /// <summary>Optional outline for secondary/selected buttons; disabled outlines become border gray.</summary>
     public Color Outline { get; set; } = Color.Empty;
+    /// <summary>Optional text color while hovered.</summary>
+    public Color HoverText { get; set; } = Color.Empty;
+    /// <summary>Optional line icon drawn left of the text.</summary>
+    public PillIcon Icon { get; set; } = PillIcon.None;
 
     private bool _hover;
     private bool _pressed;
@@ -191,9 +197,46 @@ internal sealed class PillButton : Button
             using var pen = new Pen(active ? Outline : Theme.Border, 1.35f * sw);
             e.Graphics.DrawPath(pen, op);
         }
-        TextRenderer.DrawText(e.Graphics, Text, Font, r,
-            active ? ForeColor : Theme.TextLo,
-            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
+        Color textColor = !active ? Theme.TextLo : _hover && HoverText != Color.Empty ? HoverText : ForeColor;
+        const TextFormatFlags flags = TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding;
+        if (Icon == PillIcon.None)
+        {
+            TextRenderer.DrawText(e.Graphics, Text, Font, r, textColor, flags | TextFormatFlags.HorizontalCenter);
+            return;
+        }
+        // The icon and the text are centered together.
+        int icon = (int)Math.Round(Height * 0.43f), gap = (int)Math.Round(Height * 0.2f);
+        int textW = TextRenderer.MeasureText(e.Graphics, Text, Font, Size.Empty, TextFormatFlags.SingleLine | TextFormatFlags.NoPadding).Width;
+        int x = Math.Max(gap, (Width - icon - gap - textW) / 2);
+        DrawIcon(e.Graphics, new RectangleF(x, (Height - icon) / 2f, icon, icon), Icon, textColor);
+        int textX = x + icon + gap;
+        TextRenderer.DrawText(e.Graphics, Text, Font, new Rectangle(textX, 0, Math.Max(1, Width - textX), Height - 1), textColor, flags);
+    }
+
+    private static void DrawIcon(Graphics g, RectangleF r, PillIcon icon, Color color)
+    {
+        using var pen = new Pen(color, Math.Max(1.2f, r.Width / 10f))
+        {
+            StartCap = LineCap.Round,
+            EndCap = LineCap.Round,
+            LineJoin = LineJoin.Round,
+        };
+        PointF P(float x, float y) => new(r.X + r.Width * x, r.Y + r.Height * y);
+        switch (icon)
+        {
+            case PillIcon.Export: // Arrow leaving a tray.
+                g.DrawLine(pen, P(0.50f, 0.64f), P(0.50f, 0.06f));
+                g.DrawLines(pen, new[] { P(0.27f, 0.29f), P(0.50f, 0.06f), P(0.73f, 0.29f) });
+                g.DrawLines(pen, new[] { P(0.06f, 0.62f), P(0.06f, 0.94f), P(0.94f, 0.94f), P(0.94f, 0.62f) });
+                break;
+            case PillIcon.Trash:
+                g.DrawLine(pen, P(0.06f, 0.22f), P(0.94f, 0.22f));
+                g.DrawLines(pen, new[] { P(0.35f, 0.22f), P(0.35f, 0.05f), P(0.65f, 0.05f), P(0.65f, 0.22f) });
+                g.DrawLines(pen, new[] { P(0.17f, 0.22f), P(0.23f, 0.95f), P(0.77f, 0.95f), P(0.83f, 0.22f) });
+                g.DrawLine(pen, P(0.41f, 0.43f), P(0.41f, 0.74f));
+                g.DrawLine(pen, P(0.59f, 0.43f), P(0.59f, 0.74f));
+                break;
+        }
     }
 
     private static Color BlendDown(Color c) =>

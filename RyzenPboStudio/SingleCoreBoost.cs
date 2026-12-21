@@ -62,6 +62,7 @@ internal sealed class SingleCoreBoost : IDisposable
     private readonly double refMHz;
     private RyzenSmu.PtLayout? layout;
     private int powIdx = -1, c0Idx = -1;
+    private bool tableRead; // The PM table was read at least once, whether or not its layout was recognized.
     private SyntheticLoad? load;
 
     public int SlotCount { get; }
@@ -148,11 +149,15 @@ internal sealed class SingleCoreBoost : IDisposable
             {
                 scb.ProbeLayout();
                 if (scb.layout is { PerCoreVoltIdx: >= 0, PerCoreFreqIdx: >= 0 } && scb.powIdx >= 0) break;
+                if (k == 2 && scb.layout == null) RyzenSmu.RelocatePowerTable();
                 if (k < 4) Thread.Sleep(300);
             }
             if (scb.layout == null)
             {
-                Log.Write(L.T("Failed to read the PM table, cannot measure"), "ERROR");
+                Log.Write(scb.tableRead
+                    ? L.T("PM table layout not recognized, cannot measure")
+                    : L.T("Failed to read the PM table, cannot measure"), "ERROR");
+                RyzenSmu.LogPowerTableInfo();
                 scb.Dispose();
                 return null;
             }
@@ -234,6 +239,7 @@ internal sealed class SingleCoreBoost : IDisposable
     {
         var t = ReadTable();
         if (t == null) return false;
+        tableRead = true;
         var lay = RyzenSmu.ProbePtLayout(t, SlotCount, bclk);
         if (lay == null) return false;
         // Keep the more complete layout

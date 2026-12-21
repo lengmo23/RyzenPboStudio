@@ -5,7 +5,7 @@ using ZenStates.Core;
 namespace RyzenPboStudio;
 
 /// <summary>Aligns each CCD's cores to its highest-ranked, lowest-voltage core at a common frequency.
-/// The target stays at CO 0 during voltage alignment; frequency probing then shifts the CCD together.
+/// The target stays at the start CO during voltage alignment; frequency probing then shifts the CCD together.
 /// All CO writes go through Tuning.Apply.</summary>
 internal static class VoltageAlign
 {
@@ -14,6 +14,8 @@ internal static class VoltageAlign
     private const int MaxStepPerIterationPositive = 4;  // a positive start means the margin below it is thin
     private const double OcBclkMHz = 100.2;       // CPU BCLK above this counts as raised; leaves room for 100.05 readings
     private const int MaxStartCo = 30;            // same ceiling as the CO editor
+    private const int CautionStartCo = -20;          // a start below this is shown in yellow
+    private const int RecommendedMinStartCo = -30;   // a start below this is allowed but shown in red
     private const int OvershootBackoff = 1;       // a core overshot below the target gets this many counts back per iteration
     private const int CoarseFrequencyStep = 4;
     private const int FineFrequencyStep = 2;
@@ -64,7 +66,7 @@ internal static class VoltageAlign
     }
 
     /// <summary>Confirmation dialog; the target core is chosen from the starting measurement, not by the user.
-    /// Under raised BCLK the user sets the common starting CO, since the positive CO a core needs depends on the BCLK.</summary>
+    /// The user sets the common starting CO; a raised BCLK often needs a positive one.</summary>
     public static bool Confirm(IWin32Window owner, MonitorView? monitor, out int startCo)
     {
         startCo = 0;
@@ -82,13 +84,14 @@ internal static class VoltageAlign
         Color warnTitle = Color.FromArgb(0xFA, 0xCC, 0x15), warnText = Color.FromArgb(0xEE, 0xD4, 0x8A);
         Color riskFill = Color.FromArgb(0x1B, 0x17, 0x1D), riskStroke = Color.FromArgb(0x4E, 0x22, 0x25);
         Color riskTitle = Color.FromArgb(0xF8, 0x71, 0x71), riskText = Color.FromArgb(0xD7, 0xDC, 0xE6);
-        Color bclkFill = Color.FromArgb(0x1B, 0x1C, 0x1B), bclkStroke = Color.FromArgb(0x5E, 0x4E, 0x1A);
+        Color stepFill = Color.FromArgb(0x12, 0x29, 0x1B), stepStroke = Color.FromArgb(0x24, 0x69, 0x3F), stepAccent = Color.FromArgb(0x5A, 0xD6, 0x8A);
+        Color bclkFill = Color.FromArgb(0x10, 0x20, 0x2E), bclkStroke = Color.FromArgb(0x2B, 0x7D, 0xB5), bclkTitle = Color.FromArgb(0x5C, 0xC8, 0xFA);
 
         using var bodyFont = new Font(Theme.FontFamily, 9.5F);
         using var titleFont = new Font(Theme.FontFamily, 9.5F, FontStyle.Bold);
         using var pillFont = new Font(Theme.FontFamily, 8.5F, FontStyle.Bold);
         using var stepNumFont = new Font(Theme.FontFamily, 8.25F, FontStyle.Bold);
-        using var bclkFont = new Font(Theme.FontFamily, 9F);
+        using var bclkFont = new Font(Theme.FontFamily, 11.5F, FontStyle.Bold);
         using var spinFont = new Font(Theme.FontFamily, 10F, FontStyle.Bold);
         using var btnPrimaryFont = new Font(Theme.FontFamily, 9.5F, FontStyle.Bold);
         using var btnSecondaryFont = new Font(Theme.FontFamily, 9.5F);
@@ -224,12 +227,12 @@ internal static class VoltageAlign
                 e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
                 var r = new Rectangle(0, 0, pill.Width - 1, pill.Height - 1);
                 using var path = Theme.RoundRect(r, r.Height / 2);
-                using var bg = new SolidBrush(Theme.TelemetrySoft);
-                using var pen = new Pen(Color.FromArgb(90, Theme.Telemetry));
+                using var bg = new SolidBrush(stepFill);
+                using var pen = new Pen(stepStroke);
                 e.Graphics.FillPath(bg, path);
                 e.Graphics.DrawPath(pen, path);
                 TextRenderer.DrawText(e.Graphics, pillText, pill.Font, new Rectangle(0, 0, pill.Width, pill.Height),
-                    Theme.Telemetry, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
+                    stepAccent, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
             };
 
             var hdr = new TableLayoutPanel
@@ -260,8 +263,7 @@ internal static class VoltageAlign
 
             string[] steps =
             {
-                raised ? L.T("1. Set every core's CO to the start CO below, CS unchanged;\n")
-                       : L.T("1. Set every core's CO to 0, CS unchanged;\n"),
+                L.T("1. Set every core's CO to the start CO below, CS unchanged;\n"),
                 L.T("2. Run Single Core Boost to record each core's frequency and voltage, and pick a reference core per CCD;\n"),
                 L.F("3. Voltage alignment: lower CO step by step on cores above the reference core until they converge to it (up to {0} rounds);\n", MaxIterations),
                 L.T("4. Frequency alignment: lower CO per CCD to find the single-core frequency plateau, re-measure all cores, then fine-tune cores that run low.\n"),
@@ -294,12 +296,12 @@ internal static class VoltageAlign
                     e.Graphics.Clear(Theme.Surface);
                     e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
                     using var path = Theme.RoundRect(new Rectangle(0, 0, badge.Width - 1, badge.Height - 1), badge.Height * 5 / 18);
-                    using var bg = new SolidBrush(Theme.SurfaceAlt);
-                    using var pen = new Pen(Theme.SpinBorder);
+                    using var bg = new SolidBrush(stepFill);
+                    using var pen = new Pen(stepStroke);
                     e.Graphics.FillPath(bg, path);
                     e.Graphics.DrawPath(pen, path);
                     TextRenderer.DrawText(e.Graphics, badgeText, badge.Font, badge.ClientRectangle,
-                        Theme.Telemetry, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
+                        stepAccent, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
                 };
                 stepsGrid.Controls.Add(badge, 0, i);
                 stepsGrid.Controls.Add(new Label
@@ -382,93 +384,99 @@ internal static class VoltageAlign
             }
         });
 
-        // Card 5 (raised BCLK only): horizontal bar with warning on left and Start CO spinbox on right
-        NumericUpDown? startBox = null;
-        if (raised)
+        // Card 5: horizontal bar with the description on the left and the Start CO spinbox on the right
+        NumericUpDown startBox = null!;
+        Color startFill = raised ? bclkFill : Theme.Surface, startStroke = raised ? bclkStroke : Theme.Border;
+        // Default to the highest positive CO now in effect, usually what the BIOS needs for this BCLK
+        int current = Math.Max(0, RyzenSmu.ReadOffsets(RyzenSmu.SlotCount).DefaultIfEmpty(0).Max());
+        AddCard(startFill, startStroke, raised ? Theme.Telemetry : Color.Empty, (inner, innerW) =>
         {
-            // Default to the highest positive CO now in effect, usually what the BIOS needs for this BCLK
-            int current = Math.Max(0, RyzenSmu.ReadOffsets(RyzenSmu.SlotCount).DefaultIfEmpty(0).Max());
-            AddCard(bclkFill, bclkStroke, Color.Empty, (inner, innerW) =>
+            var ctrlFlow = new FlowLayoutPanel
             {
-                var ctrlFlow = new FlowLayoutPanel
-                {
-                    FlowDirection = FlowDirection.LeftToRight,
-                    WrapContents = false,
-                    AutoSize = true,
-                    BackColor = Theme.Surface,
-                    Location = new Point(10, 6),
-                    Margin = Padding.Empty,
-                    Padding = Padding.Empty,
-                };
-                ctrlFlow.Controls.Add(new Label
-                {
-                    Text = L.T("Start CO"),
-                    AutoSize = true,
-                    ForeColor = Theme.TextHi,
-                    BackColor = Theme.Surface,
-                    Font = titleFont,
-                    Margin = new Padding(0, 5, 8, 0),
-                });
-                startBox = new NumericUpDown
-                {
-                    Minimum = 0,
-                    Maximum = MaxStartCo,
-                    Value = Math.Min(current, MaxStartCo),
-                    Width = 66,
-                    BackColor = Theme.SurfaceAlt,
-                    ForeColor = Theme.TextHi,
-                    BorderStyle = BorderStyle.FixedSingle,
-                    TextAlign = HorizontalAlignment.Center,
-                    Font = spinFont,
-                    Margin = Padding.Empty,
-                };
-                DarkSpin.Apply(startBox);
-                ctrlFlow.Controls.Add(startBox);
-
-                var ctrlCard = new Card
-                {
-                    Fill = Theme.Surface,
-                    Stroke = Theme.Border,
-                    Radius = 8,
-                    BackColor = bclkFill,
-                    Anchor = AnchorStyles.Right,
-                    Margin = new Padding(16, 0, 0, 0),
-                };
-                ctrlCard.Controls.Add(ctrlFlow);
-                Size ctrlPref = ctrlFlow.PreferredSize;
-                ctrlCard.Size = new Size(ctrlPref.Width + 20, ctrlPref.Height + 12);
-
-                int rightColW = ctrlCard.Width + 16;
-                int leftColW = Math.Max(200, innerW - rightColW);
-                var bclkRow = new TableLayoutPanel
-                {
-                    AutoSize = true,
-                    AutoSizeMode = AutoSizeMode.GrowAndShrink,
-                    Width = innerW,
-                    ColumnCount = 2,
-                    BackColor = bclkFill,
-                    Margin = Padding.Empty,
-                    Padding = Padding.Empty,
-                };
-                bclkRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, leftColW));
-                bclkRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, rightColW));
-                bclkRow.Controls.Add(new Label
-                {
-                    Text = L.F("Core BCLK is {0:F2} MHz. With a raised BCLK some cores may need a positive CO to be stable, so enter a start CO: " +
-                               "alignment starts with every core at this value and never ends above it; with a start above 0 each step lowers CO by at most " +
-                               "{1}. The default is the highest positive CO now in effect.", bclk, MaxStepPerIterationPositive),
-                    AutoSize = true,
-                    MaximumSize = new Size(leftColW, 0),
-                    ForeColor = warnText,
-                    BackColor = bclkFill,
-                    Font = bclkFont,
-                    Anchor = AnchorStyles.Left,
-                    Margin = Padding.Empty,
-                }, 0, 0);
-                bclkRow.Controls.Add(ctrlCard, 1, 0);
-                inner.Controls.Add(bclkRow);
+                FlowDirection = FlowDirection.LeftToRight,
+                WrapContents = false,
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,   // the default size would cover the card's border
+                BackColor = Theme.Surface,
+                Location = new Point(12, 8),
+                Margin = Padding.Empty,
+                Padding = Padding.Empty,
+            };
+            ctrlFlow.Controls.Add(new Label
+            {
+                Text = L.T("Start CO"),
+                AutoSize = true,
+                ForeColor = Theme.TextHi,
+                BackColor = Theme.Surface,
+                Font = titleFont,
+                Margin = new Padding(0, 5, 8, 0),
             });
-        }
+            startBox = new NumericUpDown
+            {
+                Minimum = GenerationCoMin(),
+                Maximum = MaxStartCo,
+                Value = Math.Min(current, MaxStartCo),
+                Width = 66,
+                BackColor = Theme.SurfaceAlt,
+                ForeColor = Theme.TextHi,
+                BorderStyle = BorderStyle.FixedSingle,
+                TextAlign = HorizontalAlignment.Center,
+                Font = spinFont,
+                Margin = Padding.Empty,
+            };
+            DarkSpin.Apply(startBox);
+            ctrlFlow.Controls.Add(startBox);
+
+            var ctrlCard = new Card
+            {
+                Fill = Theme.Surface,
+                Stroke = startStroke,
+                Radius = 8,
+                BackColor = startFill,
+                Anchor = AnchorStyles.Right,
+                Margin = new Padding(16, 0, 0, 0),
+            };
+            ctrlCard.Controls.Add(ctrlFlow);
+            Size ctrlPref = ctrlFlow.PreferredSize;
+            ctrlCard.Size = new Size(ctrlPref.Width + 24, ctrlPref.Height + 16);
+
+            int rightColW = ctrlCard.Width + 16;
+            int leftColW = Math.Max(200, innerW - rightColW);
+            var bclkRow = new TableLayoutPanel
+            {
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                Width = innerW,
+                ColumnCount = 2,
+                BackColor = startFill,
+                Margin = Padding.Empty,
+                Padding = Padding.Empty,
+            };
+            bclkRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, leftColW));
+            bclkRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, rightColW));
+            Label StartText(string text, Font font, Color color, AnchorStyles anchor, int bottom) => new()
+            {
+                Text = text,
+                AutoSize = true,
+                MaximumSize = new Size(leftColW, 0),
+                ForeColor = color,
+                BackColor = startFill,
+                Font = font,
+                Anchor = AnchorStyles.Left | anchor,
+                Margin = new Padding(0, 0, 0, bottom),
+            };
+            bclkRow.Controls.Add(StartText(raised ? L.F("Current BCLK: {0:0.##} MHz", bclk) : L.T("Start CO setting"),
+                raised ? bclkFont : titleFont, raised ? bclkTitle : Theme.TextHi, AnchorStyles.Bottom, 4), 0, 0);
+            bclkRow.Controls.Add(StartText(raised
+                    ? L.T("Start from a positive CO; too low a value can freeze the PC")
+                    : L.T("Alignment starts with every core at this value"),
+                bodyFont, raised ? Theme.TextHi : bodyText, AnchorStyles.Top, 0), 0, 1);
+            bclkRow.Controls.Add(ctrlCard, 1, 0);
+            bclkRow.SetRowSpan(ctrlCard, 2);
+            startBox.ValueChanged += (_, _) => startBox.ForeColor =
+                startBox.Value < RecommendedMinStartCo ? Theme.Danger : startBox.Value < CautionStartCo ? Theme.Warn : Theme.TextHi;
+            inner.Controls.Add(bclkRow);
+        });
 
         var buttons = new FlowLayoutPanel
         {
@@ -513,7 +521,7 @@ internal static class VoltageAlign
         dlg.CancelButton = cancel;
 
         if (dlg.ShowDialog(owner) != DialogResult.OK) return false;
-        startCo = startBox != null ? (int)startBox.Value : 0;
+        startCo = (int)startBox.Value;
         return true;
     }
 

@@ -1151,6 +1151,15 @@ namespace ZenStates.Core
 
         public SMU.Status RefreshPowerTable() => powerTable != null ? powerTable.Refresh() : SMU.Status.FAILED;
 
+        /// <summary>Resolves the PM table version and address again, for a table that cannot be read or recognized.</summary>
+        public SMU.Status RelocatePowerTable()
+        {
+            if (powerTable == null) return SMU.Status.FAILED;
+            SMU.Status status = powerTable.Relocate();
+            smu.TableVersion = _pawnRyzenSmu.PmTableVersion;
+            return status;
+        }
+
         public int GetCorePerformanceData(uint index)
         {
             CmdResult result = new GetCorePerformanceData(smu).Execute(index);

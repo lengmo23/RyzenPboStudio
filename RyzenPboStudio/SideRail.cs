@@ -571,6 +571,41 @@ internal sealed class SideRail : Panel
             return true;
         }
 
+        /// <summary>Returns the value font stepped down until every line of the text fits, or null when it already fits
+        /// or would become too small to read. Hinting widens the text at some DPI scales.</summary>
+        private Font? FitLines(Graphics g, string text, int width, TextFormatFlags flags, out bool fits)
+        {
+            string[] lines = text.Split('\n');
+            bool Fits(Font f) => lines.All(l => TextRenderer.MeasureText(g, l, f, Size.Empty, flags).Width <= width);
+
+            float basePt = _valFont!.Size;
+            fits = Fits(_valFont);
+            for (float pt = basePt - 0.25f; !fits && pt >= basePt * 0.84f; pt -= 0.25f)
+            {
+                var font = new Font(_valFont.FontFamily, pt, _valFont.Style);
+                if (Fits(font)) { fits = true; return font; }
+                font.Dispose();
+            }
+            return null;
+        }
+
+        /// <summary>Breaks the text at the space that makes the two lines closest in width.</summary>
+        private static string BalanceTwoLines(Graphics g, string text, Font font, TextFormatFlags flags)
+        {
+            int Measure(string l) => TextRenderer.MeasureText(g, l, font, Size.Empty, flags).Width;
+
+            string best = text;
+            int bestDiff = int.MaxValue;
+            for (int i = text.IndexOf(' '); i >= 0; i = text.IndexOf(' ', i + 1))
+            {
+                int diff = Math.Abs(Measure(text[..i]) - Measure(text[(i + 1)..]));
+                if (diff >= bestDiff) continue;
+                bestDiff = diff;
+                best = text[..i] + "\n" + text[(i + 1)..];
+            }
+            return best;
+        }
+
         private static int MeasureWrappedHeight(Graphics g, string text, Font font, int width, TextFormatFlags flags, int minH)
         {
             if (width <= 4 || string.IsNullOrEmpty(text)) return minH;
@@ -607,13 +642,23 @@ internal sealed class SideRail : Panel
             int innerGap = Math.Max(1, (int)Math.Round(2 * s));
             int subGap = Math.Max(2, (int)Math.Round(3 * s));
 
+            // The processor name stays on one line when a slightly smaller font allows it, otherwise it takes two even lines.
+            string cpuText = _primary[0];
+            Font? cpuFitted = FitLines(g, cpuText, innerW, hdrFlags, out bool cpuFits);
+            if (!cpuFits)
+            {
+                cpuText = BalanceTwoLines(g, cpuText, _valFont, hdrFlags);
+                cpuFitted = FitLines(g, cpuText, innerW, hdrFlags, out _);
+            }
+            using var cpuFittedScope = cpuFitted;
+            Font cpuFont = cpuFitted ?? _valFont;
             int[] valHeights = new int[5];
             int[] subHeights = new int[5];
             int totalNeeded = 0;
             for (int i = 0; i < 5; i++)
             {
-                string p = _primary[i].Length > 0 ? _primary[i] : "—";
-                valHeights[i] = MeasureWrappedHeight(g, p, _valFont, innerW, wrapFlags, valLineH);
+                string p = _primary[i].Length == 0 ? "—" : i == 0 ? cpuText : _primary[i];
+                valHeights[i] = MeasureWrappedHeight(g, p, i == 0 ? cpuFont : _valFont, innerW, wrapFlags, valLineH);
                 bool hasSub = _secondary[i].Length > 0;
                 if (hasSub)
                 {
@@ -648,11 +693,11 @@ internal sealed class SideRail : Panel
                 TextRenderer.DrawText(g, Labels[i], _lblFont, new Rectangle(padX, y, innerW, lblH), Theme.TextLo, hdrFlags);
                 y += lblH + innerGap;
 
-                string p = _primary[i].Length > 0 ? _primary[i] : "—";
+                string p = _primary[i].Length == 0 ? "—" : i == 0 ? cpuText : _primary[i];
                 int drawValH = Math.Min(valHeights[i], Math.Max(0, bottomLimit - y));
                 if (drawValH > 0)
                 {
-                    TextRenderer.DrawText(g, p, _valFont, new Rectangle(padX, y, innerW, drawValH), Theme.TextHi, wrapFlags);
+                    TextRenderer.DrawText(g, p, i == 0 ? cpuFont : _valFont, new Rectangle(padX, y, innerW, drawValH), Theme.TextHi, wrapFlags);
                     y += drawValH;
                 }
 

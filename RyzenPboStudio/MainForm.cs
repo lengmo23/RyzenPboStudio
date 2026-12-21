@@ -29,6 +29,9 @@ internal sealed partial class MainForm : Form, IMessageFilter
     private Version? _prepareVersion;
     private Version? _promptedVersion; // Prompted in this session.
     private Version? _knownNewVersion; // Keep a declined update visible on the update button.
+    private Version? _forcedVersion; // A forced update being downloaded or waiting for the program to be idle.
+    private bool _installingUpdate; // Files are being replaced; the program must not exit.
+    private readonly System.Windows.Forms.Timer _forcedUpdateTimer = new() { Interval = 2 * 60 * 60 * 1000 };
 
     // Align test controls and the combined Start/Stop buttons to one width.
     private const int TestRowWidth = 368;
@@ -91,7 +94,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
         (L.T("YC018 — Pi Benchmark 5b / 10b (memory-heavy, sized by installed memory)"), YCruncher.BenchMode, "bench"),
     };
 
-    public MainForm(bool autostartLaunch = false, bool eggUnlocked = false)
+    public MainForm(bool autostartLaunch = false, bool eggUnlocked = false, bool inTray = false)
     {
         _autostartLaunch = autostartLaunch;
         Config.StepOnError = _multi.BackoffStep; // Before crash recovery reads it.
@@ -107,7 +110,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
         TrySetIcon();
         BuildUi();
         // An interrupted test asks whether to continue, so that launch always shows the window.
-        _startHidden = autostartLaunch && AppSettings.Current.BackgroundStart && !Workspace.WasInterrupted();
+        _startHidden = (inTray || autostartLaunch && AppSettings.Current.BackgroundStart) && !Workspace.WasInterrupted();
         SyncTray();
         FormClosed += (_, _) => DisposeTray();
         InitLimitGuard();
@@ -156,11 +159,12 @@ internal sealed partial class MainForm : Form, IMessageFilter
             if (IsDisposed) return;
             if (_startHidden) ShowBootReport();
             // Check silently; prompt only when an update is available. Skips itself once a resumed test runs.
-            // In the tray it waits until the window is opened.
+            // In the tray it waits until the window is opened, except for a forced update.
+            InitForcedUpdateTimer();
             if (AppSettings.Current.AutoCheckUpdate)
             {
                 if (_startHidden) _updateCheckPending = true;
-                else await RunUpdateFlowAsync(manual: false);
+                await RunUpdateFlowAsync(manual: false, forcedOnly: _startHidden);
             }
         }
         catch (Exception e)
@@ -611,7 +615,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
         _testingPanel.Dock = DockStyle.Fill;
         _memoryPanel = BuildMemoryPanel();
         _memoryPanel.Dock = DockStyle.Fill;
-        _loggingPanel = BuildLogCard(_logBox, L.T("Full Run Log"), L.T("Clear log"));
+        _loggingPanel = BuildLogCard(_logBox, L.T("Full Run Log"), withActions: true);
         _loggingPanel.Dock = DockStyle.Fill;
         _pageHost.Controls.Add(_pboPanel);
         _pageHost.Controls.Add(_testingPanel);
@@ -724,7 +728,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
         left.Controls.Add(BuildParamBar(), 0, 1);
         left.Controls.Add(credit, 0, 2);
 
-        var logCard = BuildLogCard(_logBoxPbo, L.T("Run Log"), L.T("Clear log"));
+        var logCard = BuildLogCard(_logBoxPbo, L.T("Run Log"), withActions: false);
         logCard.Padding = new Padding(14, 10, 14, 12);
 
         page.Controls.Add(left, 0, 0);
@@ -1648,9 +1652,10 @@ internal sealed partial class MainForm : Form, IMessageFilter
     /// <summary>
     /// Checks GitHub Releases and starts downloading a new version in the background. A startup check stays silent until
     /// the update is downloaded and ready to install, and on no update or failure; a manual check prompts at once and
-    /// reports every outcome.
+    /// reports every outcome. A forced update found by a silent check installs by itself; <paramref name="forcedOnly"/>
+    /// ignores any other update.
     /// </summary>
-    private async Task RunUpdateFlowAsync(bool manual)
+    private async Task RunUpdateFlowAsync(bool manual, bool forcedOnly = false)
     {
         if (_updateBusy) return;
         if (UpdateBlocked(manual)) return;
@@ -1694,8 +1699,16 @@ internal sealed partial class MainForm : Form, IMessageFilter
                 return;
             }
 
-            Log.Write(L.F("New version {0} available (current v{1})", info.Tag, Updater.CurrentVersion));
+            if (_knownNewVersion != info.Version)
+                Log.Write(L.F("New version {0} available (current v{1})", info.Tag, Updater.CurrentVersion));
             _knownNewVersion = info.Version;
+
+            if (!manual && info.Forced)
+            {
+                _ = ForceUpdateAsync(info);
+                return;
+            }
+            if (forcedOnly) return;
 
             // Keep a skipped version visible on the update button without downloading or prompting at startup.
             if (!manual && Updater.IsSkipped(info.Version)) return;
@@ -1823,22 +1836,8 @@ internal sealed partial class MainForm : Form, IMessageFilter
             // A test, measurement or memory write started during the download keeps the installed version.
             if (UpdateBlocked(notify: true)) return;
 
-            try
-            {
-                SetStatus(L.F("Installing update {0}...", info.Tag), Theme.Warn);
-                await Task.Run(() => Updater.InstallAndRestart(newRoot));
-            }
-            catch (Exception e)
-            {
-                SetStatus(L.T("Update failed"), Theme.Danger);
-                Log.Write(L.F("Failed to install the update: {0}", e.Message), "WARN");
-                ThemedDialog.Show(Form.ActiveForm ?? this, L.F("Cannot install the update: {0}\n\nThe installed version is unchanged.", e.Message), L.T("Update"));
-                return;
-            }
-
-            Log.Write(L.F("Update {0} installed, restarting", info.Tag));
-            _skipExitConfirm = true;
-            Close();
+            if (await InstallAndCloseAsync(info, newRoot) is { } error)
+                ThemedDialog.Show(Form.ActiveForm ?? this, L.F("Cannot install the update: {0}\n\nThe installed version is unchanged.", error), L.T("Update"));
         }
         finally
         {
@@ -1846,6 +1845,106 @@ internal sealed partial class MainForm : Form, IMessageFilter
             RefreshUpdateTip();
         }
     }
+
+    /// <summary>Installs the extracted update, starts the new version and closes this one. Returns the error message when
+    /// the installation failed.</summary>
+    private async Task<string?> InstallAndCloseAsync(UpdateInfo info, string newRoot)
+    {
+        bool inTray = !Visible;
+        SetStatus(L.F("Installing update {0}...", info.Tag), Theme.Warn);
+        _installingUpdate = true;
+        EnableWindow(Handle, false);   // no test or write may start while files are replaced
+        try
+        {
+            await Task.Run(() => Updater.InstallAndRestart(newRoot, inTray));
+        }
+        catch (Exception e)
+        {
+            SetStatus(L.T("Update failed"), Theme.Danger);
+            Log.Write(L.F("Failed to install the update: {0}", e.Message), "WARN");
+            return e.Message;
+        }
+        finally
+        {
+            _installingUpdate = false;
+            EnableWindow(Handle, true);
+        }
+
+        Log.Write(L.F("Update {0} installed, restarting", info.Tag));
+        _skipExitConfirm = true;
+        Close();
+        return null;
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool EnableWindow(IntPtr hwnd, bool enable);
+
+    /// <summary>Looks for a forced update every two hours, so a program left running receives it too.</summary>
+    private void InitForcedUpdateTimer()
+    {
+        _forcedUpdateTimer.Tick += (_, _) =>
+        {
+            if (AppSettings.Current.AutoCheckUpdate) _ = RunUpdateFlowAsync(manual: false, forcedOnly: true);
+        };
+        _forcedUpdateTimer.Start();
+        FormClosed += (_, _) => _forcedUpdateTimer.Dispose();
+    }
+
+    /// <summary>Downloads a forced update, waits until the program has been idle for 15 s, then installs it and restarts
+    /// without asking. A failed download is tried again at the next check.</summary>
+    private async Task ForceUpdateAsync(UpdateInfo info)
+    {
+        if (_forcedVersion != null) return;
+        _forcedVersion = info.Version;
+        try
+        {
+            await PrepareUpdate(info);
+            Log.Write(L.F("Required update {0} is ready and installs when no task is running", info.Tag));
+            string newRoot;
+            do
+            {
+                for (int idle = 0; idle < 3; idle = ForcedUpdateBlocked() ? 0 : idle + 1)
+                {
+                    await Task.Delay(5000);
+                    if (IsDisposed) return;
+                }
+                // The wait can take hours: verify the archive and extract it again rather than trust the files in %TEMP%.
+                _prepareTask = null;
+                newRoot = await PrepareUpdate(info);
+                if (IsDisposed) return;
+            }
+            while (ForcedUpdateBlocked());
+
+            _updateBusy = true;
+            try
+            {
+                Updater.MarkForced(info.Version);
+                await InstallAndCloseAsync(info, newRoot);
+            }
+            finally
+            {
+                _updateBusy = false;
+                RefreshUpdateTip();
+            }
+        }
+        catch (UpdateDownloadException) { }   // logged by PrepareUpdateAsync
+        catch (Exception e)
+        {
+            Log.Write(L.F("Failed to install the update: {0}", e.Message), "WARN");
+        }
+        finally
+        {
+            _forcedVersion = null;
+        }
+    }
+
+    /// <summary>True while a forced restart would cut off a task, a hardware write or an open dialog, or drop the recovery
+    /// state of an interrupted test, which a normal exit clears.</summary>
+    private bool ForcedUpdateBlocked() =>
+        _updateBusy || UpdateBlocked(notify: false)
+        || _coApplying || _csApplying || _pboApplying || _bootApplying || _limitGuardBusy || !_bootSequenceDone
+        || Workspace.WasInterrupted()
+        || Application.OpenForms.Cast<Form>().Any(f => f.Modal);
 
     /// <summary>True while a stress test, a single-core measurement or a BIOS memory write must not be cut short by the
     /// exit an update needs.</summary>
@@ -2078,8 +2177,8 @@ internal sealed partial class MainForm : Form, IMessageFilter
     }
 
     /// <summary>Builds a log card for either page; separate textboxes mirror the same log
-    /// because one control cannot belong to two parents.</summary>
-    private Control BuildLogCard(TextBox box, string titleText, string clearText)
+    /// because one control cannot belong to two parents. <paramref name="withActions"/> adds the export and clear buttons.</summary>
+    private Control BuildLogCard(TextBox box, string titleText, bool withActions)
     {
         var card = NewCard();
         card.Margin = new Padding(0);
@@ -2088,13 +2187,14 @@ internal sealed partial class MainForm : Form, IMessageFilter
         var header = new TableLayoutPanel
         {
             Dock = DockStyle.Top,
-            Height = 32,
-            ColumnCount = 2,
+            Height = withActions ? 38 : 32,
+            ColumnCount = 3,
             RowCount = 1,
             BackColor = Theme.Surface,
             Margin = new Padding(0, 0, 0, 6),
         };
         header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        header.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         header.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         header.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
@@ -2106,13 +2206,29 @@ internal sealed partial class MainForm : Form, IMessageFilter
             BackColor = Theme.Surface,
             Font = new Font(Theme.FontFamily, 10F, FontStyle.Bold),
             TextAlign = ContentAlignment.MiddleLeft,
+            Padding = new Padding(0, 0, 0, withActions ? 4 : 0), // Centers the title on the buttons.
         }, 0, 0);
 
-        // Clearing the display does not remove the session log on disk.
-        var clearBtn = HeaderActionBtn(clearText, 50, primary: false, ClearLog);
-        clearBtn.Margin = new Padding(6, 3, 0, 0);
-        _tips.SetToolTip(clearBtn, L.T("Clears the displayed log; the log file on disk is unaffected"));
-        header.Controls.Add(clearBtn, 1, 0);
+        if (withActions)
+        {
+            var exportBtn = LogActionBtn(L.T("Export full log"), PillIcon.Export, ExportLog);
+            exportBtn.Normal = Theme.TelemetrySoft;
+            exportBtn.Hover = Color.FromArgb(0x1C, 0x38, 0x52);
+            exportBtn.Outline = Color.FromArgb(0x24, 0x4B, 0x6E);
+            exportBtn.ForeColor = Theme.Telemetry;
+            _tips.SetToolTip(exportBtn, L.T("Exports the full log since the program started"));
+            header.Controls.Add(exportBtn, 1, 0);
+
+            // Clearing the display does not remove the session log on disk.
+            var clearBtn = LogActionBtn(L.T("Clear log"), PillIcon.Trash, ClearLog);
+            clearBtn.Normal = Theme.SurfaceAlt;
+            clearBtn.Hover = Theme.AccentSoft;
+            clearBtn.Outline = Theme.SpinBorder;
+            clearBtn.ForeColor = Theme.TextMid;
+            clearBtn.HoverText = Theme.Danger;
+            _tips.SetToolTip(clearBtn, L.T("Clears the displayed log; the log file on disk is unaffected"));
+            header.Controls.Add(clearBtn, 2, 0);
+        }
 
         box.Multiline = true;
         box.ReadOnly = true;
@@ -2143,22 +2259,20 @@ internal sealed partial class MainForm : Form, IMessageFilter
         return card;
     }
 
-    private static PillButton HeaderActionBtn(string text, int width, bool primary, Action onClick)
+    private static PillButton LogActionBtn(string text, PillIcon icon, Action onClick)
     {
         var b = new PillButton
         {
             Text = text,
-            Size = new Size(width, 26),
-            Radius = 6,
-            Font = new Font(Theme.FontFamily, 8.5F, primary ? FontStyle.Bold : FontStyle.Regular),
+            Icon = icon,
+            Height = 30,
+            Radius = 8,
+            Font = new Font(Theme.FontFamily, 9F),
             BackColor = Theme.Surface,
-            Normal = primary ? Theme.Accent : Theme.SurfaceAlt,
-            Hover = primary ? Theme.AccentHover : Theme.SurfaceHover,
-            ForeColor = primary ? Theme.AccentText : Theme.TextHi,
-            Margin = new Padding(0, 0, 4, 0),
+            Margin = new Padding(8, 2, 0, 0),
         };
-        // width is a minimum; the button grows with the translated text.
-        b.Width = Math.Max(width, TextRenderer.MeasureText(text, b.Font).Width + 20);
+        // The button grows with the translated text.
+        b.Width = Math.Max(96, TextRenderer.MeasureText(text, b.Font).Width + 44);
         b.Click += (_, _) => onClick();
         return b;
     }
@@ -3846,7 +3960,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
         _scbBtn.Margin = new Padding(0, 0, 8, 0);
         _alignBtn.Margin = new Padding(0);
         _tips.SetToolTip(_scbBtn, L.T("Runs a single-core load on each core and measures its frequency / effective frequency / voltage at the current CO"));
-        _tips.SetToolTip(_alignBtn, L.T("Sets every core's CO to the start value (0 by default, adjustable when a raised BCLK is detected) and measures each core's frequency and voltage; per CCD, the CPPC-top core with the lowest voltage at the same frequency is the reference, and CO is lowered step by step to align voltages\nThen lowers CO per CCD to find the single-core frequency plateau, re-measures all cores and fine-tunes cores that run low; cores with computation errors are backed off and no longer lowered"));
+        _tips.SetToolTip(_alignBtn, L.T("Sets every core's CO to the start value and measures each core's frequency and voltage; per CCD, the CPPC-top core with the lowest voltage at the same frequency is the reference, and CO is lowered step by step to align voltages\nThen lowers CO per CCD to find the single-core frequency plateau, re-measures all cores and fine-tunes cores that run low; cores with computation errors are backed off and no longer lowered"));
         _scbBtn.Click += (_, _) => StartMeasure(L.T("Single Core Boost"), (win, ct) => SingleCoreBoost.Run(_monitorView, win, ct));
         _alignBtn.Click += (_, _) => OnAlignClick();
     }
@@ -4019,6 +4133,27 @@ internal sealed partial class MainForm : Form, IMessageFilter
         _resultsPanel.LogBox.Clear();
     }
 
+    /// <summary>Saves this session's full log, including entries cleared from the display.</summary>
+    private void ExportLog()
+    {
+        using var dlg = new SaveFileDialog
+        {
+            Title = L.T("Export full log"),
+            Filter = "Text Files (*.txt)|*.txt",
+            FileName = $"RyzenPboStudio_Log_{DateTime.Now:yyyyMMdd_HHmmss}.txt",
+        };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+        try
+        {
+            Log.Export(dlg.FileName, _logBox.Text);
+            Log.Write(L.F("Run log exported: {0}", Path.GetFileName(dlg.FileName)));
+        }
+        catch (Exception e)
+        {
+            ThemedDialog.Show(this, L.F("Cannot export the log: {0}", e.Message), L.T("Export full log"));
+        }
+    }
+
     /// <summary>Dispatches an action to the UI thread when the window is available.</summary>
     private void Ui(Action action)
     {
@@ -4034,6 +4169,11 @@ internal sealed partial class MainForm : Form, IMessageFilter
 
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
+        if (_installingUpdate && e.CloseReason == CloseReason.UserClosing)
+        {
+            e.Cancel = true;
+            return;
+        }
         if (HideToTrayOnClose(e)) return;
 
         // Only user-initiated close is a normal exit; preserve recovery state on shutdown or termination.

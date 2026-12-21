@@ -9,9 +9,9 @@ namespace ZenStates.Core
     {
         private readonly Cpu.CodeName _codeName = Cpu.CodeName.Unsupported;
         private readonly RyzenSmu smu;
-        private readonly PTDef tableDef;
-        public readonly long DramBaseAddress;
-        public readonly int TableSize;
+        private PTDef tableDef;
+        public long DramBaseAddress { get; private set; }
+        public int TableSize { get; private set; }
         private const int NUM_ELEMENTS_TO_COMPARE = 20;
         private const int MAX_REFRESH_RETRIES = 5;
 
@@ -388,21 +388,34 @@ namespace ZenStates.Core
             this.smu = smuInstance ?? throw new ArgumentNullException(nameof(smuInstance));
             _instance = this;
 
-            DramBaseAddress = smu.DramBaseAddress;
+            ApplyLocation();
+            this.Refresh();
+        }
 
-            tableDef = GetPowerTableDef(smu.PmTableVersion) ?? new PTDef();
-            if (tableDef.tableSize <= 0)
+        /// <summary>Resolves the table version and address again and refreshes the table.</summary>
+        public SMU.Status Relocate()
+        {
+            smu.LocatePmTable();
+            ApplyLocation();
+            Table = null;
+            return Refresh();
+        }
+
+        private void ApplyLocation()
+        {
+            PTDef def = GetPowerTableDef(smu.PmTableVersion) ?? new PTDef();
+            if (def.tableSize <= 0)
                 throw new ApplicationException("Invalid table size.");
 
-            TableSize = tableDef.tableSize;
+            DramBaseAddress = smu.DramBaseAddress;
+            tableDef = def;
+            TableSize = def.tableSize;
             // TODO: Move definitions to RyzenSMU.
             // Temporary update the table size in RyzenSMU as it only has very few defined table sizes
             if (TableSize > smu.PmTableSize)
             {
                 smu.PmTableSize = (uint)TableSize;
             }
-
-            this.Refresh();
         }
 
         private float GetDiscreteValue(float[] pt, int byteIndex)

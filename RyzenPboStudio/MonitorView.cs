@@ -23,7 +23,8 @@ internal sealed class MonitorView : UserControl
     // PM Table segment positions vary by CPU and are probed by RyzenSmu.ProbePtLayout.
     // The per-core voltage segment is shown as Core VID.
     private RyzenSmu.PtLayout? ptLayout;
-    private const int PtGiveUpMs = 3000; // Consecutive failing windows before reporting a PM Table problem.
+    private const int PtGiveUpMs = 3000; // Consecutive failing windows before acting on a PM Table problem.
+    private const int PtMaxRelocates = 2; // Times the PM Table is located again before the problem is reported.
 
     private Thread? worker;
     private volatile bool running;
@@ -209,6 +210,8 @@ internal sealed class MonitorView : UserControl
         string gpu = SystemInfo.GetGpuName();
         string driver = gpu == "—" ? "" : SystemInfo.GetGpuDriverVersion(gpu);
         _gpuLine = $"{gpu}{(driver.Length > 0 ? $" ({driver})" : "")}";
+        string igpu = SystemInfo.GetIntegratedGpuName();
+        if (igpu.Length > 0 && !SystemInfo.IsIntegratedRadeon(gpu)) _gpuLine += "\n" + igpu;
         _osLine = SystemInfo.GetOsVersion();
 
         // Fuse topology (same as ZenStates-Core / SMUDebugTool); the core count excludes fused-off and BIOS-disabled cores.
@@ -430,7 +433,7 @@ internal sealed class MonitorView : UserControl
         ulong tscBase = 0;
         double tscMHz = 0;
 
-        int ptFails = 0, noVoltWins = 0;
+        int ptFails = 0, noVoltWins = 0, ptRelocates = 0;
         bool ptReported = false; // Report once per session.
         int htfIdx = RyzenSmu.HtfCapIdx(cpu.smu.TableVersion);
 
@@ -508,15 +511,24 @@ internal sealed class MonitorView : UserControl
             // An unreadable PM Table points to the driver; a readable one without the segment to an unsupported layout.
             ptFails = ptSnap == null ? ptFails + 1 : 0;
             noVoltWins = ptSnap != null && ptLayout is not { PerCoreVoltIdx: >= 0 } ? noVoltWins + 1 : 0;
-            if (ptFails >= giveUp && !ptReported)
+            if (ptFails == 0 && noVoltWins == 0) ptRelocates = 0;
+            if ((ptFails >= giveUp || noVoltWins >= giveUp) && !ptReported)
             {
-                ptReported = true;
-                ReportPawnIoFault();
-            }
-            if (noVoltWins >= giveUp && !ptReported)
-            {
-                ptReported = true;
-                Log.Write(L.T("No Core VID data found; this CPU's PM table layout may not be supported"), "WARN");
+                if (ptRelocates < PtMaxRelocates)
+                {
+                    ptRelocates++;
+                    ptFails = noVoltWins = 0;
+                    RyzenSmu.RelocatePowerTable();
+                    ptLayout = null;
+                    htfIdx = RyzenSmu.HtfCapIdx(cpu.smu.TableVersion);
+                }
+                else
+                {
+                    ptReported = true;
+                    if (ptFails >= giveUp) ReportPawnIoFault();
+                    else Log.Write(L.T("No Core VID data found; this CPU's PM table layout may not be supported"), "WARN");
+                    RyzenSmu.LogPowerTableInfo();
+                }
             }
 
             // Capture the matching counters at the end of the window.

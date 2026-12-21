@@ -274,6 +274,15 @@ namespace ZenStates.Core
             return new BaseDictionary { Dict = null, LastOffset = -1 };
         }
 
+        private bool IsProcCsDs(int offset)
+        {
+            byte[] table = this.Table.RawAodTable;
+            if (offset + 4 > table.Length)
+                return false;
+            int value = BitConverter.ToInt32(table, offset);
+            return value == 30 || value == 40 || value == 60 || value == 120;
+        }
+
         private Dictionary<string, int> GetAodDataDictionary(Cpu.CodeName codeName, uint patchLevel)
         {
             if (Table.AcpiTable.Value.Header.OEMTableID == TableSignature.LENOVO_AOD)
@@ -372,12 +381,15 @@ namespace ZenStates.Core
                                 dict["ProcOdtPullDown"] = lastOffset + 136;
                                 dict["DramDataDrvStren"] = lastOffset + 140;
                                 dict["DramDqDsPullUp"] = lastOffset + 140;
-                                dict["DramDqDsPullDown"] = lastOffset + 140;
-                                dict["ProcCsDs"] = lastOffset + 144;
-                                dict["ProcCkDs"] = lastOffset + 148;
-                                dict["ProcDataDrvStren"] = lastOffset + 152;
-                                dict["ProcDqDsPullUp"] = lastOffset + 152;
-                                dict["ProcDqDsPullDown"] = lastOffset + 156;
+                                // A value that is no ProcCsDs code means the DramDqDs pull-down has its own field here,
+                                // as in BIOSes with the RMP fields.
+                                int cs = lastOffset + (IsProcCsDs(lastOffset + 144) ? 144 : 148);
+                                dict["DramDqDsPullDown"] = cs - 4;
+                                dict["ProcCsDs"] = cs;
+                                dict["ProcCkDs"] = cs + 4;
+                                dict["ProcDataDrvStren"] = cs + 8;
+                                dict["ProcDqDsPullUp"] = cs + 8;
+                                dict["ProcDqDsPullDown"] = cs + 12;
                             }
 
                             return dict;
