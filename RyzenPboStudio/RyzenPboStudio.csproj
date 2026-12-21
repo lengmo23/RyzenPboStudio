@@ -11,7 +11,7 @@
     <AssemblyName>AMD Ryzen PBO Studio</AssemblyName>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
-    <ApplicationIcon>..\ICON.ico</ApplicationIcon>
+    <ApplicationIcon>..\assets\ICON.ico</ApplicationIcon>
     <Version>4.0.4</Version>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <!-- Assembly metadata shown in the executable's Details properties. -->
@@ -49,10 +49,10 @@
     <EmbeddedResource Include="$(ToolBundlePath)"
                       LogicalName="RyzenPboStudio.Resources.tool-bundle.zip" />
     <!-- Embed the icon for runtime window and taskbar use. -->
-    <EmbeddedResource Include="..\ICON.ico" LogicalName="RyzenPboStudio.ICON.ico" />
+    <EmbeddedResource Include="..\assets\ICON.ico" LogicalName="RyzenPboStudio.ICON.ico" />
     <!-- Payment QR codes for the sponsor dialog (JPEG data despite the .png name). -->
-    <EmbeddedResource Include="..\Alipay.png" LogicalName="RyzenPboStudio.Alipay.png" />
-    <EmbeddedResource Include="..\Wechat.png" LogicalName="RyzenPboStudio.Wechat.png" />
+    <EmbeddedResource Include="..\assets\Alipay.png" LogicalName="RyzenPboStudio.Alipay.png" />
+    <EmbeddedResource Include="..\assets\Wechat.png" LogicalName="RyzenPboStudio.Wechat.png" />
     <!-- Translations, one lang\<culture>.ini per language; English is built in. -->
     <None Update="lang\*.ini" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <!-- Local changelog read by Check for Updates. -->
