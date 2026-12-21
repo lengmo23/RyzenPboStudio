@@ -25,89 +25,84 @@ AMD Ryzen PBO Studio 将 PBO 调参、实时监控和稳定性测试集中在一
 
 打开 [GitHub Releases](https://github.com/lengmo23/RyzenPboStudio/releases/latest)，在 **Assets** 中按文件名后缀选择。首次安装的两个压缩包都包含 y-cruncher 和 PawnIO 安装程序。
 
-| 你的电脑 | 选择这个包 |
-| --- | --- |
-| 不确定是否安装过 .NET 8，或希望解压后直接运行 | **`-net8contained.zip`**，内置运行时 |
-| 已安装 [.NET 8 桌面运行时（x64）](https://dotnet.microsoft.com/download/dotnet/8.0) | **`-lite.zip`**，体积更小 |
+| 你的电脑                                                                           | 选择这个包                                   |
+| ---------------------------------------------------------------------------------- | -------------------------------------------- |
+| 不确定是否安装过 .NET 8，或希望解压后直接运行                                      | **`-net8contained.zip`**，内置运行时 |
+| 已安装 [.NET 8 桌面运行时（x64）](https://dotnet.microsoft.com/download/dotnet/8.0) | **`-lite.zip`**，体积更小            |
 
 `update` 和 `net8patch` 供程序自动更新使用。
 
 > [!WARNING]
 > 调整 PBO 或内存参数可能导致运算错误、蓝屏、重启或数据丢失。内存训练失败还可能导致无法开机。测试前请保存工作，写入 BIOS 前请核对目标值，并确认自己了解主板的恢复方法。
 
-1. **完整解压**到可写目录，保留 `tools` 和 `lang` 等子目录。以管理员身份运行 `AMD Ryzen PBO Studio.exe`。
+1. **完整解压**，以管理员身份运行 `AMD Ryzen PBO Studio.exe`。
 2. 如果程序提示缺少 [PawnIO](https://pawnio.eu)，同意后即可安装随附的驱动。进入「PBO 调参」，确认各核心的频率、CO 和功耗读数正常。
-3. 首次测试建议先保留当前参数。在「稳定性测试」选择「手动模式」和「全部核心」，选好测试项目，点击「开始测试」。
+3. 首次测试前建议先记录当前 CPU 的 CO / CS、FMax 等参数。切换到「稳定性测试」，可点击「电压对齐」生成逐核 CO 初始值；调好 CO / CS 参数后，选择「手动模式」和「全部核心」，选好测试项目，点击「开始测试」。
 4. 在「运行日志」查看每轮结果。全部通过后，可在 `profiles\final_offsets.txt` 查看最终 CO。一次通过只代表这组参数通过了本次所选负载，建议再用日常应用验证后开启「开机自动应用 PBO」。
 
 ## ✨ 功能一览
 
 ### 逐核调参和监控
 
-- **PBO 调参**　逐核编辑 CO，调整 PPT、TDC、EDC 和支持机型的 FMax。Ryzen 9000 还可用 Curve Shaper（CS）分别设置 5 个频率档、3 个温度档下的偏移。
-- **单核测量**　依次测量各核心的频率、有效频率、VID 和 Core VID，保留原参数。
-- **电压对齐**　以每个 CCD 内的参考核心为基准，按同频电压差生成一组 CO，填入编辑器。结果不会自动保存，仍需压测验证。
+- **PBO 调参**　调节各核心 CO，调整 PPT、TDC、EDC 和支持机型的 FMax。Ryzen 9000 还可用 Curve Shaper（CS）分别设置 5 个频率档、3 个温度档下的偏移。
+- **单核测量**　依次测量各核心的频率、有效频率和 Core VID。
+- **电压对齐**　**【本软件核心功能】**以每个 CCD 内的参考核心为基准，按同频电压差生成一组 CO 并填入编辑器。结果不会自动保存，电压对齐后务必通过压力测试验证 CO 稳定性。
 - **HTFmax 测试与逐核限频**　查看温度升高时频率上限如何变化，也可以单独限制各核心的最高频率。
 
-<details>
-<summary>查看 HTFmax 测试与逐核限频界面</summary>
-
-![温度与频率上限曲线](../docs/images/htfmax-test.png)
-![逐核限频设置](../docs/images/per-core-limit.png)
-
-</details>
+<table>
+<tr>
+<td width="50%" valign="top"><img src="../docs/images/htfmax-test.png" width="390" alt="温度与频率上限曲线"><br><b>HTFmax 测试</b>：记录温度升高时的频率上限曲线，支持仅记录与导出 CSV。</td>
+<td width="50%" valign="top"><img src="../docs/images/per-core-limit.png" width="390" alt="逐核限频设置"><br><b>逐核限频</b>：按 CCD 校准或微调各核心的 CPPC MaxPerf 上限，支持开机自启限频。</td>
+</tr>
+</table>
 
 ### 按核心或 CCD 执行压力测试
 
-可测试全部核心，也可以自选核心、指定单个 CCD，或逐个 CCD 测试。第一次压测建议选择 **顺序测试**，直接使用默认设置。
+可测试全部核心，也可以自选核心、指定单个 CCD，或逐个 CCD 测试。建议选择**顺序测试**。
 
-| 测试方式 | 如何运行 | 默认时长 |
-| --- | --- | --- |
-| **单项测试** | 自由勾选一个或多个测试项目，按需设置轮数和每轮时长。 | 每个项目每轮 2 分钟 |
-| **顺序测试（新手推荐）** | 先跑完 VT3 的 20 轮，再跑 BKT 10 轮，最后跑 SVT 10 轮。 | 每轮 2 分钟，共约 80 分钟 |
-| **组合测试** | 每轮依次运行 VT3 → BKT → SVT，三个项目都跑完算一轮，共 10 轮。 | 每项 2 分钟，每轮约 6 分钟，共约 60 分钟 |
+| 测试方式                       | 如何运行                                                         | 默认时长                                 |
+| ------------------------------ | ---------------------------------------------------------------- | ---------------------------------------- |
+| **单项测试**             | 自由勾选一个或多个测试项目，按需设置轮数和每轮时长。             | 每个项目每轮 2 分钟                      |
+| **顺序测试（新手推荐）** | 先跑完 VT3 的 20 轮，再跑 BKT 10 轮，最后跑 SVT 10 轮。          | 每轮 2 分钟，共约 80 分钟                |
+| **组合测试**             | 每轮依次运行 VT3 → BKT → SVT，三个项目都跑完算一轮，共 10 轮。 | 每项 2 分钟，每轮约 6 分钟，共约 60 分钟 |
 
-以上总时长按一个测试范围估算，不含项目切换和报错重测。选择逐个 CCD 测试时，每个 CCD 都会执行一遍完整流程。
+以上总时长按单个测试范围估算，实际耗时可能因报错复测而增加。选择逐个 CCD 测试时，每个 CCD 都会执行一遍完整流程。
 
-#### 压测报错后，哪些核心会变？
+#### 报错处理与 CO 自动回退
 
-比如你给所有核心设了 `-20` 的 Curve Optimizer（CO），跑到第 8 轮时，y-cruncher 报错。程序会把报错的逻辑线程对应到物理核心。假设只有核心 3 出错，自动模式会按默认步长把它从 `-20` 调到 `-18`，其余核心保持 `-20`，然后重跑整轮。
+y-cruncher 报错时，程序会将出错的逻辑线程映射至对应的物理核心。自动模式下，程序仅按设定步长回退受影响物理核心的 CO，其余核心保持不变，并重新执行当前轮次。
 
-| 测试结果 | 手动模式 | 自动模式 |
-| --- | --- | --- |
-| 能定位到出错核心 | 提示并停止，保留原参数 | 只回退出错核心，同一物理核心只调整一次 |
-| y-cruncher 崩溃，无法定位核心 | 提示并停止，保留原参数 | 回退本次测试范围内的核心，范围外保持不变 |
+| 异常情况                      | 手动模式               | 自动模式                                           |
+| ----------------------------- | ---------------------- | -------------------------------------------------- |
+| 定位到出错核心                | 报错并停止，不修改参数 | 仅回退受影响的物理核心（同核去重，单轮只回退一次） |
+| y-cruncher 崩溃且无法定位核心 | 报错并停止，不修改参数 | 仅回退当前测试范围内的核心，范围外保持不变         |
 
-**只想验证现有配置，选手动模式。** 希望程序在报错后调整 CO 并复测，选自动模式。回退步长可选 `+1` 到 `+5`，默认为 `+2`。CO 上限为 `+30`，无法继续回退时测试会停止。
-
-![稳定性测试的项目、核心范围与 CO 调整选项](../docs/images/stability-test.png)
+手动模式适用于验证既有参数的稳定性；自动模式用于自动收敛各核心 CO。回退步长支持 `+1` 至 `+5`（默认 `+2`），CO 上限为 `+30`，达到上限或无可回退核心时测试自动停止。
 
 ### 查看日志与中断续跑
 
 「运行日志」会列出报错线程、对应的物理核心和每次 CO 回退记录。完整日志保存在 `logs\`，配置和测试进度保存在 `profiles\`。
 
-**如果整机死机或断电**，重新登录 Windows 后可从中断阶段续跑。恢复时默认对所有已启用的 CO 槽位回退一档，若已在空闲状态下手动接管 CO，续跑会保留手动值。
+**若测试中发生整机死机或断电，重启登录 Windows 后程序会自动拉起并续跑中断阶段**。恢复时默认对所有已启用的 CO 槽位回退一档；若已手动调整并接管 CO，续跑将直接沿用当前手动值。
 
-<details>
-<summary>查看运行日志</summary>
-
-![运行日志及测试记录](../docs/images/logging.png)
-
-</details>
+<table>
+<tr>
+<td width="50%" valign="top"><img src="../docs/images/stability-test.png" width="390" alt="稳定性测试的项目、核心范围与 CO 调整选项"><br><b>稳定性测试</b>：选择单项、顺序或组合测试与核心范围，并可运行单核测量与电压对齐。</td>
+<td width="50%" valign="top"><img src="../docs/images/logging.png" width="390" alt="运行日志及测试记录"><br><b>运行日志</b>：记录每轮压测状态、报错逻辑核对应的物理核心及每次自动 CO 回退。</td>
+</tr>
+</table>
 
 ### DDR5 内存超频
 
 按插槽查看 SPD、颗粒信息、JEDEC 时序和 EXPO / XMP 档位。可以从 EXPO 填入目标值，也可以导入本程序或 Cat-girl memoryOC 的配置，核对频率、时序、电压后再导出保存。
 
-![内存超频页面中的当前值与目标值](../docs/images/memory-oc.png)
-
-**写入 BIOS** 需要主板提供相应的 `AMD_ACPI` 接口，并在「设置」中开启「专家模式」。写入后需重启并完成内存训练，再核对实际生效值。只查看 SPD 或编辑目标时无需开启专家模式。
+**写入 BIOS** 按钮默认锁定，需在「设置」中开启「专家模式」解锁（要求主板支持 `AMD_ACPI` 接口）。写入后需重启并完成内存训练，再核对实际生效值。仅查看 SPD 或编辑目标参数时无需开启专家模式。
 
 #### PMIC 高电压开启条件
 
 在 `DRAM VDD` 上方点击「ACPI 内存高压」，可查看当前状态和解锁条件。满足以下**任意一项**即可解锁 ACPI 高压请求。
 
-1. **EXPO 高电压标识**已置位（`SPD[0x347] bit 0 = 1`）。
+1. **EXPO 高电压标识**（`SPD[0x347] bit 0 = 1`）。
 2. **内存 PMIC** 在 AGESA APCB 白名单内。
 3. **BIOS 电压步进**已设置为 `10 mV`。进入 `AMD Overclocking → Onboard Voltage Control → VDDIO Voltage Control`，将 `VDD Stepping Control` 和 `VDDQ Stepping Control` **两项都设为 `10 mV`**。
 
@@ -116,24 +111,26 @@ AMD Ryzen PBO Studio 将 PBO 调参、实时监控和稳定性测试集中在一
 >
 > 软件对这两项电压的写入上限为台式机 `1.65 V`、笔记本 `1.50 V`。这些上限不代表推荐电压。若 ACPI 写入失败，请参阅[使用指南中的 ACPI 内存高压说明](https://lengmo23.github.io/RyzenPboStudio/#acpi-dram-high-voltage)。
 
-<details>
-<summary>查看 SPD 详情和 ACPI 内存高压条件</summary>
-
-![按插槽查看 DDR5 SPD 详情](../docs/images/spd-details.png)
-![ACPI 内存高压解锁条件](../docs/images/acpi-hv.png)
-
-</details>
+<table>
+<tr>
+<td width="33%" valign="top"><img src="../docs/images/memory-oc.png" width="260" alt="内存超频页面中的当前值与目标值"><br><b>内存超频</b>：对比当前值与目标值，编辑频率、时序、电压和信号参数并写入 BIOS。</td>
+<td width="33%" valign="top"><img src="../docs/images/spd-details.png" width="260" alt="按插槽查看 DDR5 SPD 详情"><br><b>SPD 详情</b>：按插槽查看颗粒、PMIC 供电与传感器、JEDEC 基础时序和 EXPO / XMP 档位。</td>
+<td width="33%" valign="top"><img src="../docs/images/acpi-hv.png" width="260" alt="ACPI 内存高压解锁条件"><br><b>ACPI 内存高压</b>：检测当前电压上限与三项解锁条件的命中状态。</td>
+</tr>
+</table>
 
 ## 兼容性
 
-需要 **Windows 10 / 11 x64**、管理员权限和可用的 PawnIO 驱动。具体功能取决于处理器型号、主板和 BIOS，以程序实际检测结果为准。
+需要 **Windows 10 / 11 x64** 和管理员权限。具体可用功能取决于处理器型号、主板与 BIOS，以程序实际检测结果为准。
 
-| 功能 | Ryzen 5000 · Zen 3 | Ryzen 7000 · Zen 4 | Ryzen 9000 · Zen 5 |
-| --- | :---: | :---: | :---: |
-| 逐核 CO、PPT / TDC / EDC | 支持 | 支持 | 支持 |
-| 修改 FMax | — | 支持 | 支持 |
-| Curve Shaper | — | — | 支持 |
-| CPPC 核心排名 | 需在 BIOS 开启 CPPC | 支持 | 支持 |
+主流 Ryzen 5000 / 7000 / 9000 系列处理器的 PM Table 已完成适配。若部分移动平台、新型号或新版本 AGESA 出现功耗、电压或频率读数异常或缺失，可附 `logs\` 日志与 CPU、主板、BIOS 信息通过 [GitHub Issues](https://github.com/lengmo23/RyzenPboStudio/issues) 或 QQ 群反馈适配。
+
+| 功能                     | Ryzen 5000 · Zen 3 | Ryzen 7000 · Zen 4 | Ryzen 9000 · Zen 5 |
+| ------------------------ | :-----------------: | :-----------------: | :-----------------: |
+| 逐核 CO、PPT / TDC / EDC |        支持        |        支持        |        支持        |
+| 修改 FMax                |         —         |        支持        |        支持        |
+| Curve Shaper             |         —         |         —         |        支持        |
+| CPPC 核心排名            | 需在 BIOS 开启 CPPC |        支持        |        支持        |
 
 <a id="qq-group"></a>
 
@@ -168,13 +165,13 @@ dotnet publish .\RyzenPboStudio\RyzenPboStudio.csproj -c Release -r win-x64 `
 
 ### 第三方组件
 
-| 项目 | 用途 |
-| --- | --- |
-| [ZenStates-Core](https://github.com/irusanov/ZenStates-Core) | Ryzen SMU 访问与参数读写 |
-| [SMUDebugTool](https://github.com/irusanov/SMUDebugTool) | SMU 命令和 PM Table 布局参考 |
-| [ryzen-smu-cli](https://github.com/rawhide-kobayashi/ryzen-smu-cli) | 提供 `inpoutx64.dll` |
-| [y-cruncher](https://www.numberworld.org/y-cruncher/) | 压力测试引擎，版权归 Alexander J. Yee 所有 |
-| [PawnIO](https://pawnio.eu) | 硬件访问所需的内核驱动 |
+| 项目                                                               | 用途                                       |
+| ------------------------------------------------------------------ | ------------------------------------------ |
+| [ZenStates-Core](https://github.com/irusanov/ZenStates-Core)        | Ryzen SMU 访问与参数读写                   |
+| [SMUDebugTool](https://github.com/irusanov/SMUDebugTool)            | SMU 命令和 PM Table 布局参考               |
+| [ryzen-smu-cli](https://github.com/rawhide-kobayashi/ryzen-smu-cli) | 提供 `inpoutx64.dll`                     |
+| [y-cruncher](https://www.numberworld.org/y-cruncher/)               | 压力测试引擎，版权归 Alexander J. Yee 所有 |
+| [PawnIO](https://pawnio.eu)                                         | 硬件访问所需的内核驱动                     |
 
 ## ⭐ Star 趋势
 
@@ -182,8 +179,8 @@ dotnet publish .\RyzenPboStudio\RyzenPboStudio.csproj -c Release -r win-x64 `
 
 <a href="https://www.star-history.com/#lengmo23/RyzenPboStudio&Date">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=lengmo23/RyzenPboStudio&amp;type=Date&amp;theme=dark">
-    <img src="https://api.star-history.com/svg?repos=lengmo23/RyzenPboStudio&amp;type=Date" alt="AMD Ryzen PBO Studio 的 GitHub Star 增长趋势" width="100%">
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=lengmo23/RyzenPboStudio&type=Date&theme=dark">
+    <img src="https://api.star-history.com/svg?repos=lengmo23/RyzenPboStudio&type=Date" alt="AMD Ryzen PBO Studio 的 GitHub Star 增长趋势" width="100%">
   </picture>
 </a>
 

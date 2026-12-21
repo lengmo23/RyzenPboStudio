@@ -35,9 +35,9 @@ La aplicación usa `update` y `net8patch` para las actualizaciones automáticas.
 > [!WARNING]
 > Modificar PBO o la memoria puede causar errores de cálculo, pantallazos azules, reinicios o pérdida de datos. Si falla el entrenamiento de memoria, el equipo podría no arrancar. Guarda tu trabajo y comprueba los valores y el procedimiento de recuperación de la placa antes de escribir en la BIOS.
 
-1. **Extrae todo** en una carpeta con permisos de escritura, incluidas `tools` y `lang`. Ejecuta `AMD Ryzen PBO Studio.exe` como administrador.
+1. **Extrae todo el archivo** y ejecuta `AMD Ryzen PBO Studio.exe` como administrador.
 2. Si se solicita, acepta instalar el controlador [PawnIO](https://pawnio.eu) incluido. En los ajustes de PBO, comprueba frecuencias por núcleo, CO y consumo.
-3. Conserva los valores actuales. En la prueba de estabilidad, elige el modo manual y todos los núcleos, selecciona las pruebas e inicia el proceso.
+3. Antes de la primera prueba, anota tus valores actuales de CO / CS y FMax. Cambia a **Prueba de estabilidad**, usa **Alineación de voltaje** si deseas generar valores iniciales de CO por núcleo, ajusta CO / CS, selecciona el modo manual y todos los núcleos, elige las pruebas e inicia el proceso.
 4. Consulta cada ronda en el registro. Al superar todas las pruebas encontrarás los valores finales de CO en `profiles\final_offsets.txt`. El resultado solo cubre las cargas elegidas. Prueba también tus aplicaciones habituales antes de aplicar PBO automáticamente al inicio.
 
 ## ✨ Funciones
@@ -45,21 +45,20 @@ La aplicación usa `update` y `net8patch` para las actualizaciones automáticas.
 ### Ajuste y monitorización por núcleo
 
 - **PBO** — Ajusta CO por núcleo, PPT, TDC, EDC y FMax si está disponible. En Ryzen 9000, Curve Shaper (CS) admite cinco bandas de frecuencia y tres intervalos de temperatura.
-- **Medición individual** — Consulta frecuencia, frecuencia efectiva, VID y Core VID de cada núcleo sin modificar parámetros.
-- **Alineación de voltaje** — La aplicación compara el voltaje a igual frecuencia con un núcleo de referencia por CCD y propone valores de CO en el editor. Valídalos bajo carga y guárdalos manualmente.
+- **Medición individual** — Consulta frecuencia, frecuencia efectiva y Core VID de cada núcleo.
+- **Alineación de voltaje** — **Función principal.** Compara el voltaje a igual frecuencia con un núcleo de referencia por CCD y rellena valores sugeridos de CO en el editor. No se guarda automáticamente; valida siempre la estabilidad del CO mediante pruebas de estrés tras alinear el voltaje.
 - **Prueba HTFmax y límites por núcleo** — Observa cómo varía el límite de frecuencia con la temperatura y fija máximos individuales.
 
-<details>
-<summary>Prueba HTFmax y límites por núcleo</summary>
-
-![HTFmax](../docs/images/htfmax-test.png)
-![Prueba HTFmax y límites por núcleo](../docs/images/per-core-limit.png)
-
-</details>
+<table>
+<tr>
+<td width="50%" valign="top"><img src="../docs/images/htfmax-test.png" width="390" alt="Curva de prueba HTFmax"><br><b>Prueba HTFmax</b>: Registra el techo de frecuencia al subir la temperatura, con modo solo registro y exportación CSV.</td>
+<td width="50%" valign="top"><img src="../docs/images/per-core-limit.png" width="390" alt="Límites de frecuencia por núcleo"><br><b>Límites por núcleo</b>: Calibra o ajusta CPPC MaxPerf por núcleo y CCD, con aplicación opcional al inicio.</td>
+</tr>
+</table>
 
 ### Pruebas de estrés por núcleo o CCD
 
-Prueba todos los núcleos, una selección, un CCD o cada CCD por separado. Para empezar, recomendamos la **prueba secuencial** con los valores predeterminados.
+Prueba todos los núcleos, una selección, un CCD o cada CCD por separado. Se recomienda el modo **Secuencial**.
 
 | Modo | Ejecución | Duración predeterminada |
 | --- | --- | --- |
@@ -67,47 +66,43 @@ Prueba todos los núcleos, una selección, un CCD o cada CCD por separado. Para 
 | **Secuencial (para principiantes)** | Completa 20 rondas de VT3, luego 10 de BKT y 10 de SVT. | 2 min por ronda, unos 80 min en total |
 | **Combinada** | Ejecuta VT3 → BKT → SVT en cada una de las 10 rondas. | 2 min por prueba, unos 6 min por ronda y 60 min en total |
 
-Los tiempos corresponden a una selección y excluyen transiciones y reintentos. Al probar los CCD por separado, se repite todo el proceso en cada uno.
+Los tiempos corresponden a una sola selección; la duración real puede aumentar si los errores provocan reintentos. Al probar los CCD por separado, se repite todo el proceso en cada uno.
 
-#### ¿Qué núcleos cambian si falla una prueba?
+#### Manejo de errores y ajuste automático de CO
 
-Supongamos que todos los núcleos tienen un valor de Curve Optimizer (CO) de `-20`. En la ronda 8, y-cruncher detecta un error. La aplicación identifica el núcleo físico del hilo afectado. Si solo falla el núcleo 3, el modo automático lo ajusta a `-18` con el paso predeterminado, mantiene los demás en `-20` y repite la ronda completa.
+Cuando y-cruncher informa un error, la aplicación asigna el hilo lógico afectado a su núcleo físico correspondiente. En modo automático, solo se retrocede el CO de los núcleos físicos afectados según el paso configurado, el resto permanece sin cambios y se vuelve a ejecutar la ronda actual.
 
-| Resultado | Manual | Automático |
+| Caso de fallo | Modo manual | Modo automático |
 | --- | --- | --- |
-| Se identifican los núcleos afectados | Avisa y se detiene sin cambiar nada | Ajusta el CO una vez por núcleo físico afectado |
-| y-cruncher se cierra sin identificar el núcleo | Avisa y se detiene sin cambiar nada | Ajusta el CO solo en los núcleos de la prueba actual |
+| Núcleo con error identificado | Avisa y se detiene sin cambiar parámetros | Retrocede solo los núcleos físicos afectados (sin duplicados, una vez por núcleo y ronda) |
+| Cierre inesperado de y-cruncher sin identificar núcleo | Avisa y se detiene sin cambiar parámetros | Retrocede solo los núcleos dentro del alcance actual; los externos no cambian |
 
-**Usa el modo manual para validar la configuración actual.** El automático ajusta el CO y repite la prueba. El paso va de `+1` a `+5` (por defecto `+2`). La prueba termina si no queda margen hasta el límite de `+30`.
-
-![¿Qué núcleos cambian si falla una prueba?](../docs/images/stability-test.png)
+El modo manual sirve para validar configuraciones existentes; el modo automático converge el CO por núcleo de forma automática. El paso admite de `+1` a `+5` (por defecto `+2`), con un límite superior de `+30`; si no queda margen de ajuste, la prueba se detiene automáticamente.
 
 ### Registro y reanudación
 
 El registro muestra hilos con errores, núcleos físicos correspondientes y ajustes de CO. Los registros se guardan en `logs\` y la configuración y el progreso en `profiles\`.
 
-**Tras un bloqueo o corte de corriente**, vuelve a iniciar sesión en Windows para reanudar la etapa interrumpida. La recuperación corrige un paso todas las entradas de CO activas. Si tomaste el control manual durante la inactividad, conserva tus valores.
+**Si se produce un bloqueo del sistema o un corte de corriente durante la prueba, la aplicación se relanza automáticamente al volver a iniciar sesión en Windows y reanuda la etapa interrumpida.** De forma predeterminada, retrocede un paso todas las ranuras de CO activas; si tomaste el control manualmente, conserva tus valores manuales.
 
-<details>
-<summary>Registro y reanudación</summary>
-
-![Registro y reanudación](../docs/images/logging.png)
-
-</details>
+<table>
+<tr>
+<td width="50%" valign="top"><img src="../docs/images/stability-test.png" width="390" alt="Modos de prueba de estabilidad, alcance y opciones de CO"><br><b>Prueba de estabilidad</b>: Configura pruebas individuales, secuenciales o combinadas, alcance por núcleo, medición individual y alineación de voltaje.</td>
+<td width="50%" valign="top"><img src="../docs/images/logging.png" width="390" alt="Registro de ejecución e historial"><br><b>Registro</b>: Muestra cada ronda, los hilos con error mapeados a núcleos físicos y cada ajuste automático de CO.</td>
+</tr>
+</table>
 
 ### Overclocking de memoria DDR5
 
 Consulta SPD, chips, tiempos JEDEC y perfiles EXPO / XMP por ranura. Carga objetivos desde EXPO o importa perfiles de esta aplicación o de Cat-girl memoryOC. Revisa frecuencia, tiempos y voltajes antes de exportar.
 
-![Overclocking de memoria DDR5](../docs/images/memory-oc.png)
-
-**Escribir en la BIOS** requiere una placa compatible con `AMD_ACPI` y activar el modo experto en Ajustes. Reinicia, espera al entrenamiento de memoria y comprueba los valores. Consultar SPD y editar objetivos no requiere el modo experto.
+El botón **Escribir en la BIOS** está bloqueado de forma predeterminada y requiere activar el modo experto en Ajustes (además de soporte `AMD_ACPI` en la placa). Reinicia, espera al entrenamiento de memoria y comprueba los valores. Consultar SPD y editar objetivos no requiere el modo experto.
 
 #### Requisitos de alto voltaje del PMIC
 
 Pulsa el estado de alto voltaje ACPI sobre `DRAM VDD`. Basta con **una** de estas condiciones para solicitar voltajes elevados por ACPI.
 
-1. El indicador de alto voltaje EXPO está activo (`SPD[0x347] bit 0 = 1`).
+1. Indicador de alto voltaje EXPO (`SPD[0x347] bit 0 = 1`).
 2. El PMIC figura en la lista de dispositivos admitidos por AGESA APCB.
 3. En la BIOS, abre `AMD Overclocking → Onboard Voltage Control → VDDIO Voltage Control` y ajusta **ambas opciones**, `VDD Stepping Control` y `VDDQ Stepping Control`, a `10 mV`.
 
@@ -116,17 +111,19 @@ Pulsa el estado de alto voltaje ACPI sobre `DRAM VDD`. Basta con **una** de esta
 >
 > Los límites de escritura de `1.65 V` en equipos de escritorio y `1.50 V` en portátiles no son recomendaciones. Si falla la escritura, consulta la [guía de alto voltaje ACPI](https://lengmo23.github.io/RyzenPboStudio/en/#acpi-dram-high-voltage).
 
-<details>
-<summary>SPD · Requisitos de alto voltaje del PMIC</summary>
-
-![DDR5 SPD](../docs/images/spd-details.png)
-![Requisitos de alto voltaje del PMIC](../docs/images/acpi-hv.png)
-
-</details>
+<table>
+<tr>
+<td width="33%" valign="top"><img src="../docs/images/memory-oc.png" width="260" alt="Overclocking DDR5 valores actuales y objetivo"><br><b>OC de memoria</b>: Compara valores actuales y objetivo de frecuencia, tiempos, voltajes y señalización antes de escribir en la BIOS.</td>
+<td width="33%" valign="top"><img src="../docs/images/spd-details.png" width="260" alt="Detalles SPD DDR5 por ranura"><br><b>Detalles SPD</b>: Consulta chips, sensores PMIC, tiempos JEDEC y perfiles EXPO / XMP por ranura.</td>
+<td width="33%" valign="top"><img src="../docs/images/acpi-hv.png" width="260" alt="Requisitos de alto voltaje ACPI"><br><b>Alto voltaje ACPI</b>: Comprueba el límite activo de voltaje y el estado de las tres condiciones de desbloqueo.</td>
+</tr>
+</table>
 
 ## Compatibilidad
 
-Se necesitan **Windows 10 / 11 x64**, permisos de administrador y un controlador PawnIO operativo. La aplicación detecta las funciones disponibles según la CPU, la placa y la BIOS.
+Se necesitan **Windows 10 / 11 x64** y permisos de administrador. Las funciones disponibles dependen de la CPU, la placa base y la BIOS, según la detección en tiempo de ejecución.
+
+Las tablas PM Table de la mayoría de los procesadores Ryzen 5000 / 7000 / 9000 están soportadas. Si en ciertas plataformas móviles, modelos nuevos o versiones recientes de AGESA faltan o son incorrectas las lecturas de consumo, voltaje o frecuencia, comparte los registros de `logs\` junto con tu CPU, placa base y versión de BIOS en [GitHub Issues](https://github.com/lengmo23/RyzenPboStudio/issues) o en el grupo de QQ para su adaptación.
 
 | Función | Ryzen 5000 · Zen 3 | Ryzen 7000 · Zen 4 | Ryzen 9000 · Zen 5 |
 | --- | :---: | :---: | :---: |
