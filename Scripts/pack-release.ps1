@@ -90,7 +90,7 @@ function New-Package {
 
     # Use repository documentation instead of the dependency's build output.
     Copy-Item -LiteralPath (Join-Path $repoRoot 'README.md') -Destination (Join-Path $stage 'README.md') -Force
-    Copy-Item -LiteralPath (Join-Path $repoRoot 'README_zh_cn.md') -Destination (Join-Path $stage 'README_zh_cn.md') -Force
+    Copy-Item -LiteralPath (Join-Path $repoRoot 'readme\README_zh_cn.md') -Destination (Join-Path $stage 'README_zh_cn.md') -Force
     Copy-Item -LiteralPath (Join-Path $repoRoot 'THIRD-PARTY-NOTICES.txt') -Destination (Join-Path $stage 'THIRD-PARTY-NOTICES.txt') -Force
 
     # Updater.CheckAsync selects assets by "update", then "lite" / "full" (older releases), or "net8contained".

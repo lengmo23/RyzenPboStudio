@@ -1,0 +1,192 @@
+<div align="center">
+
+# AMD Ryzen PBO Studio
+
+**AMD Ryzen 5000・7000・9000 シリーズ向けの Windows 用調整・安定性テストツール**
+
+[![最新バージョン](https://img.shields.io/github/v/release/lengmo23/RyzenPboStudio?label=%E6%9C%80%E6%96%B0%E3%83%90%E3%83%BC%E3%82%B8%E3%83%A7%E3%83%B3&color=2f80ed)](https://github.com/lengmo23/RyzenPboStudio/releases/latest)
+[![ダウンロード](https://img.shields.io/github/downloads/lengmo23/RyzenPboStudio/total?label=%E3%83%80%E3%82%A6%E3%83%B3%E3%83%AD%E3%83%BC%E3%83%89&color=2ea44f)](https://github.com/lengmo23/RyzenPboStudio/releases)
+![Windows 10 / 11 x64](https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-0078D4)
+[![ライセンス](https://img.shields.io/badge/%E3%83%A9%E3%82%A4%E3%82%BB%E3%83%B3%E3%82%B9-GPL--3.0-A42E2B)](../LICENSE)
+
+[English](../README.md) · [简体中文](README_zh_cn.md) · [繁體中文](README_zh_tw.md) · **日本語** · [한국어](README_ko.md) · [Deutsch](README_de.md) · [Español](README_es.md) · [Français](README_fr.md) · [Português (Brasil)](README_pt_br.md) · [Русский](README_ru.md)
+
+[最新版をダウンロード](https://github.com/lengmo23/RyzenPboStudio/releases/latest) · [使い方](https://lengmo23.github.io/RyzenPboStudio/en/)
+
+</div>
+
+AMD Ryzen PBO Studio では、コアごとに Curve Optimizer（CO）を調整し、周波数や温度、消費電力をリアルタイムで確認しながら、y-cruncher で安定性を検証できます。エラーが出たスレッドから物理コアを特定し、CO の調整と再テストを自動化できます。
+
+DDR5 の SPD 情報や EXPO / XMP プロファイルの確認に加え、対応マザーボードではメモリの周波数、タイミング、電圧を調整できます。
+
+![PBO 調整とリアルタイム監視](../docs/images/pbo-tuning.png)
+
+## 📦 ダウンロードと初回起動
+
+[GitHub Releases](https://github.com/lengmo23/RyzenPboStudio/releases/latest) の **Assets** でファイル名の末尾を確認してください。どちらにも y-cruncher と PawnIO インストーラーが付属します。
+
+| 環境 | パッケージ |
+| --- | --- |
+| .NET 8 の有無が不明、または展開後すぐに使いたい | **`-net8contained.zip`** ランタイム同梱 |
+| [.NET 8 Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/8.0) を導入済み | **`-lite.zip`** 軽量版 |
+
+`update` と `net8patch` は自動更新用です。
+
+> [!WARNING]
+> PBO やメモリ設定の変更は、計算エラー、ブルースクリーン、再起動、データ損失の原因になります。メモリトレーニングに失敗すると起動できない場合があります。作業を保存し、BIOS への書き込み前に設定値とマザーボードの復旧手順を確認してください。
+
+1. `tools` と `lang` を含め、書き込み可能なフォルダーに**すべて展開**します。`AMD Ryzen PBO Studio.exe` を管理者として実行します。
+2. 案内が表示されたら付属の [PawnIO](https://pawnio.eu) ドライバーをインストールします。「PBO 調整」で各コアの周波数、CO、消費電力を確認します。
+3. 初回は設定を変えずに「安定性テスト」で手動モードと全コアを選び、テスト項目を選択して開始します。
+4. 実行ログで各周の結果を確認します。すべて合格すると最終 CO が `profiles\final_offsets.txt` に保存されます。結果は選択した負荷に限られます。起動時の PBO 自動適用を有効にする前に、普段使うアプリでも確認してください。
+
+## ✨ 主な機能
+
+### コア別の調整と監視
+
+- **PBO 調整** — コア別 CO、PPT、TDC、EDC、対応機種では FMax を調整できます。Ryzen 9000 の Curve Shaper（CS）では周波数 5 段階と温度 3 段階の組み合わせごとにオフセットを指定できます。
+- **シングルコア測定** — 設定を変えずに各コアの周波数、実効周波数、VID、Core VID を順番に測定します。
+- **電圧調整** — CCD ごとに基準コアと同じ周波数での電圧差を比較し、CO の候補をエディターに入力します。自動保存されないため、負荷テストで検証してから保存してください。
+- **HTFmax テストとコア別周波数制限** — 温度上昇に伴う周波数上限の変化を確認し、コアごとに上限を設定できます。
+
+<details>
+<summary>HTFmax テストとコア別周波数制限</summary>
+
+![HTFmax](../docs/images/htfmax-test.png)
+![HTFmax テストとコア別周波数制限](../docs/images/per-core-limit.png)
+
+</details>
+
+### コア別・CCD 別の負荷テスト
+
+全コア、任意のコア、単一の CCD、または CCD ごとの順次実行を選べます。初回は既定の**順次テスト**がおすすめです。
+
+| 方式 | 実行内容 | 既定の所要時間 |
+| --- | --- | --- |
+| **単項目テスト** | 1 つ以上の項目を選び、周回数と時間を設定します。 | 1 周につき各項目 2 分 |
+| **順次テスト（初心者向け）** | VT3 を 20 周、続いて BKT を 10 周、SVT を 10 周実行します。 | 1 周 2 分、合計約 80 分 |
+| **組み合わせテスト** | VT3 → BKT → SVT を 1 周として 10 周実行します。 | 各項目 2 分、1 周約 6 分、合計約 60 分 |
+
+所要時間はテスト対象 1 組分で、切り替えや再試行を含みません。CCD ごとの実行では各 CCD で全工程を繰り返します。
+
+#### 負荷テストでエラーが出ると、どのコアが変わる？
+
+すべてのコアの Curve Optimizer（CO）を `-20` に設定し、8 周目に y-cruncher がエラーを報告したとします。アプリはエラーが発生した論理スレッドから物理コアを特定します。コア 3 だけが該当する場合、自動モードでは既定のステップでコア 3 を `-18` に戻し、ほかは `-20` のまま、その周を最初からやり直します。
+
+| 結果 | 手動モード | 自動モード |
+| --- | --- | --- |
+| 該当コアを特定できた | 通知して停止し、設定を維持 | 該当する物理コアごとに 1 回だけ CO を戻す |
+| y-cruncher が異常終了し、コアを特定できない | 通知して停止し、設定を維持 | 今回のテスト対象のコアだけ CO を戻す |
+
+**現在の設定を検証する場合は手動モードを選びます。** 自動モードでは CO を調整して再テストします。ステップは `+1`～`+5`（既定値 `+2`）です。上限の `+30` までに調整の余地がなくなると停止します。
+
+![負荷テストでエラーが出ると、どのコアが変わる？](../docs/images/stability-test.png)
+
+### 実行ログと中断後の再開
+
+実行ログにはエラーが出たスレッド、対応する物理コア、CO の調整履歴が表示されます。ログは `logs\`、設定と進捗は `profiles\` に保存されます。
+
+**システムのフリーズや停電の後**は Windows に再度サインインすると、中断した段階から再開できます。通常は有効な全 CO スロットを 1 段階戻します。待機中に手動で制御を引き継いだ場合は手動値を維持します。
+
+<details>
+<summary>実行ログと中断後の再開</summary>
+
+![実行ログと中断後の再開](../docs/images/logging.png)
+
+</details>
+
+### DDR5 メモリのオーバークロック
+
+スロット別に SPD、メモリチップ、JEDEC タイミング、EXPO / XMP プロファイルを確認できます。EXPO の値を反映するか、本アプリまたは Cat-girl memoryOC の設定を読み込み、周波数、タイミング、電圧を確認してからエクスポートします。
+
+![DDR5 メモリのオーバークロック](../docs/images/memory-oc.png)
+
+**BIOS への書き込み**にはマザーボードの `AMD_ACPI` 対応と設定画面でのエキスパートモードの有効化が必要です。再起動後、メモリトレーニングが完了したら実際の値を確認してください。SPD の閲覧や目標値の編集には通常モードで対応できます。
+
+#### PMIC の高電圧を有効にする条件
+
+`DRAM VDD` の上にある ACPI メモリ高電圧の表示をクリックすると状態を確認できます。次の**いずれか 1 つ**で ACPI の高電圧要求が可能になります。
+
+1. EXPO 高電圧フラグが有効（`SPD[0x347] bit 0 = 1`）。
+2. メモリの PMIC が AGESA APCB の許可リストに登録済み。
+3. BIOS の `AMD Overclocking → Onboard Voltage Control → VDDIO Voltage Control` で `VDD Stepping Control` と `VDDQ Stepping Control` の**両方**を `10 mV` に設定。
+
+> [!IMPORTANT]
+> **ロック解除後も設定電圧が反映されるとは限りません。** 方法 3 ではマザーボードメーカーの許可リスト外の PMIC が要求を拒否する場合があります。再起動後にマザーボードの `DRAM VDD` と `DRAM VDDQ` の読み取り値を目標値と照合してください。
+>
+> 書き込み上限はデスクトップで `1.65 V`、ノート PC で `1.50 V` です。推奨値ではありません。失敗時は [ACPI 高電圧ガイド](https://lengmo23.github.io/RyzenPboStudio/en/#acpi-dram-high-voltage) をご覧ください。
+
+<details>
+<summary>SPD · PMIC の高電圧を有効にする条件</summary>
+
+![DDR5 SPD](../docs/images/spd-details.png)
+![PMIC の高電圧を有効にする条件](../docs/images/acpi-hv.png)
+
+</details>
+
+## 対応環境
+
+**Windows 10 / 11 x64**、管理者権限、動作する PawnIO ドライバーが必要です。利用できる機能は CPU、マザーボード、BIOS に応じてアプリが判定します。
+
+| 機能 | Ryzen 5000 · Zen 3 | Ryzen 7000 · Zen 4 | Ryzen 9000 · Zen 5 |
+| --- | :---: | :---: | :---: |
+| コア別 CO, PPT / TDC / EDC | 対応 | 対応 | 対応 |
+| FMax 変更 | — | 対応 | 対応 |
+| Curve Shaper | — | — | 対応 |
+| CPPC コア順位 | BIOS で CPPC を有効化 | 対応 | 対応 |
+
+<a id="qq-group"></a>
+
+## 💬 交流とフィードバック
+
+[![GitHub Issues](https://img.shields.io/badge/GitHub-Issues-181717?logo=github&logoColor=white)](https://github.com/lengmo23/RyzenPboStudio/issues) [![QQ 1132124359](<https://img.shields.io/badge/QQ-1132124359-12B7F5?logo=qq&logoColor=white>)](https://qm.qq.com/q/H6Pdg4hcS6)
+
+不具合報告や機能要望は [GitHub Issues](https://github.com/lengmo23/RyzenPboStudio/issues) へ。質問や設定例、テスト結果の共有には [QQ **1132124359**](https://qm.qq.com/q/H6Pdg4hcS6) に参加するか、QQ でグループ番号を検索してください。
+
+アプリのバージョン、CPU、マザーボード、BIOS バージョン、再現手順を添え、画像やログの個人情報は伏せてください。
+
+## 🔧 ソースからビルド
+
+<details>
+<summary>.NET 8 SDK · PowerShell</summary>
+
+リポジトリのルートで PowerShell から実行します。
+
+```powershell
+dotnet publish .\RyzenPboStudio\RyzenPboStudio.csproj -c Release -r win-x64 `
+  --self-contained false -p:DebugType=None -p:DebugSymbols=false `
+  -o .\publish
+```
+
+出力先は `publish\` で、実行には .NET 8 Desktop Runtime が必要です。ルートにある `y-cruncher v0.8.7.9547b\`, `PawnIO_setup.exe`, `dram-presets\` をコピーし、存在しない項目はスキップします。ツール一式はリリース版に含まれます。
+
+</details>
+
+## 🙏 作者と謝辞
+
+開発は [@lengmo23](https://github.com/lengmo23) ([冷漠OC](https://v.douyin.com/6VGnQBTxwIQ/))、メモリのオーバークロック機能は [@纯爱出演小猪](https://v.douyin.com/yMpmAidKqdY/) (Cat-girl-memoryOC) との共同開発です。
+
+### サードパーティ製コンポーネント
+
+| プロジェクト | 用途 |
+| --- | --- |
+| [ZenStates-Core](https://github.com/irusanov/ZenStates-Core) | Ryzen SMU アクセスとパラメーターの読み書き |
+| [SMUDebugTool](https://github.com/irusanov/SMUDebugTool) | SMU コマンドと PM Table 構成の参考資料 |
+| [ryzen-smu-cli](https://github.com/rawhide-kobayashi/ryzen-smu-cli) | `inpoutx64.dll` の提供 |
+| [y-cruncher](https://www.numberworld.org/y-cruncher/) | 負荷テストエンジン © Alexander J. Yee |
+| [PawnIO](https://pawnio.eu) | ハードウェアアクセス用カーネルドライバー |
+
+## ⭐ スター数の推移
+
+調整時間の短縮に役立ったら、ほかの Ryzen ユーザーが見つけやすいよう [GitHub](https://github.com/lengmo23/RyzenPboStudio) でスターを付けてください。
+
+<a href="https://www.star-history.com/#lengmo23/RyzenPboStudio&Date">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=lengmo23/RyzenPboStudio&amp;type=Date&amp;theme=dark">
+    <img src="https://api.star-history.com/svg?repos=lengmo23/RyzenPboStudio&amp;type=Date" alt="AMD Ryzen PBO Studio · スター数の推移" width="100%">
+  </picture>
+</a>
+
+## 📄 ライセンス
+
+Copyright © 2026 [@lengmo23](https://github.com/lengmo23). [GPL-3.0](../LICENSE) の下で無保証で配布しています。各コンポーネントには個別のライセンスが適用されます。[サードパーティに関する表記](../THIRD-PARTY-NOTICES.txt) をご覧ください。
