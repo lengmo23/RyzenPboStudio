@@ -21,16 +21,15 @@ Du kannst auch DDR5-SPD-Daten und EXPO-/XMP-Profile einsehen und auf kompatiblen
 
 ![PBO-Tuning und Live-Überwachung](../docs/images/pbo-tuning.png)
 
-## 📦 Download und erster Start
+## 📦 Download
 
-Wähle bei [GitHub Releases](https://github.com/lengmo23/RyzenPboStudio/releases/latest) unter **Assets** das Paket anhand der Dateiendung. Beide enthalten y-cruncher und das PawnIO-Installationsprogramm.
+Öffne [GitHub Releases](https://github.com/lengmo23/RyzenPboStudio/releases/latest), klappe **Assets** auf und wähle die Datei anhand der Endung:
 
-| System | Paket |
-| --- | --- |
-| .NET 8 unklar oder direkt nach dem Entpacken starten | **`-net8contained.zip`** mit Laufzeitumgebung |
-| [.NET 8 Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/8.0) installiert | **`-lite.zip`** kleinerer Download |
-
-`update` und `net8patch` dienen der automatischen Aktualisierung.
+| Dateiendung | Wann wählen | Inhalt |
+| --- | --- | --- |
+| **`-net8contained.zip`** (für Einsteiger) | .NET 8 unklar oder direkt nach dem Entpacken starten | App + .NET 8 Runtime + y-cruncher + PawnIO-Installer |
+| **`-lite.zip`** | [.NET 8 Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/8.0) bereits installiert, kleinerer Download | App + y-cruncher + PawnIO-Installer (ohne Runtime) |
+| **`-update.zip` / `-net8patch-*.zip`** | **Für automatische App-Updates** | Nur App-Updatedateien (ohne y-cruncher und Tools) |
 
 > [!WARNING]
 > PBO- und Speicheränderungen können Rechenfehler, Bluescreens, Neustarts oder Datenverlust verursachen. Scheitert das Speichertraining, startet der PC womöglich nicht. Speichere deine Arbeit und prüfe vor BIOS-Schreibvorgängen Zielwerte und Wiederherstellungsverfahren des Mainboards.
@@ -60,11 +59,11 @@ Wähle bei [GitHub Releases](https://github.com/lengmo23/RyzenPboStudio/releases
 
 Teste alle oder ausgewählte Kerne, ein CCD oder alle CCDs nacheinander. Empfohlen wird der Modus **Sequenziell**.
 
-| Modus | Ablauf | Standarddauer |
+| Modus | Ablauf & Anpassung | Standardplan & Richtwert |
 | --- | --- | --- |
-| **Einzeltest** | Wähle einen oder mehrere Tests und bestimme Rundenzahl und Dauer. | 2 Min. je Test und Runde |
-| **Sequenziell (für Einsteiger)** | Erst 20 Runden VT3, dann 10 BKT und 10 SVT. | 2 Min. je Runde, insgesamt ca. 80 Min. |
-| **Kombiniert** | In jeder der 10 Runden laufen VT3 → BKT → SVT. | 2 Min. je Test, ca. 6 Min. je Runde und 60 Min. insgesamt |
+| **Einzeltest** | Wähle 1 Eintrag aus den 8 y-cruncher-Stresstests (`BKT`, `BBP`, `SFTv4`, `SNT`, `SVT`, `FFTv4`, `N63`, `VT3`) oder `YC018` (speicherintensiver Pi-5b/10b-Benchmark, stets alle Kerne); Rundenzahl und Dauer frei einstellbar. | `VT3` × 10 Runden, 2 Min./Runde (~20 Min.); `YC018` hardwareabhängig |
+| **Sequenziell (für Einsteiger)** | Schließt alle Runden jedes Tests nacheinander ab; Testliste, Rundenzahl und Dauer sind anpassbar. | `VT3` 20 Runden → `BKT` 10 → `SVT` 10, 2 Min./Runde (~80 Min.) |
+| **Kombiniert** | Führt je Runde alle gewählten Tests nacheinander aus; Testauswahl, Gesamtrunden und Dauer pro Test sind anpassbar. | `VT3 → BKT → SVT` (je 2 Min.) × 10 Runden (~6 Min./Runde, ~60 Min. gesamt) |
 
 Die Zeiten gelten für eine Testauswahl; bei Fehlern und Wiederholungen verlängert sich die Gesamtdauer. Bei einzeln getesteten CCDs läuft das gesamte Programm pro CCD.
 

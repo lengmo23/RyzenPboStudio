@@ -21,16 +21,15 @@ You can also inspect DDR5 SPD data and EXPO / XMP profiles, and tune memory freq
 
 ![PBO tuning and live monitoring](docs/images/pbo-tuning.png)
 
-## 📦 Download and first run
+## 📦 Download
 
-Open [GitHub Releases](https://github.com/lengmo23/RyzenPboStudio/releases/latest) and choose a file under **Assets** by its suffix. Both packages include y-cruncher and the PawnIO installer.
+Open [GitHub Releases](https://github.com/lengmo23/RyzenPboStudio/releases/latest), expand **Assets** at the bottom, and choose a file by its suffix:
 
-| Your system | Package |
-| --- | --- |
-| Unsure whether .NET 8 is installed, or prefer a standalone package | **`-net8contained.zip`** includes the runtime |
-| [.NET 8 Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/8.0) installed | **`-lite.zip`** smaller download |
-
-The app uses `update` and `net8patch` for automatic updates.
+| Suffix | When to choose | Contents |
+| --- | --- | --- |
+| **`-net8contained.zip`** (recommended for beginners) | Unsure whether .NET 8 is installed, or prefer extract-and-run | App + .NET 8 runtime + y-cruncher + PawnIO installer |
+| **`-lite.zip`** | [.NET 8 Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/8.0) already installed, smaller download | App + y-cruncher + PawnIO installer (no runtime) |
+| **`-update.zip` / `-net8patch-*.zip`** | **For automatic updates** | App update files only (no y-cruncher or tools) |
 
 > [!WARNING]
 > Changing PBO or memory settings can cause calculation errors, blue screens, restarts or data loss. Failed memory training can prevent booting. Save your work before testing. Before writing to BIOS, check the target values and review your motherboard’s recovery procedure.
@@ -60,11 +59,11 @@ The app uses `update` and `net8patch` for automatic updates.
 
 Test all cores, a custom selection, one CCD or each CCD in turn. **Sequential** mode is recommended.
 
-| Mode | How it runs | Default duration |
+| Mode | How it runs & customization | Default plan & estimated time |
 | --- | --- | --- |
-| **Single test** | Select one or more tests and set the round count and duration. | 2 minutes per test per round |
-| **Sequential (recommended for beginners)** | Finish 20 rounds of VT3, then 10 of BKT and 10 of SVT. | 2 minutes per round, about 80 minutes total |
-| **Combined** | Run VT3 → BKT → SVT in each of 10 rounds. | 2 minutes per test, about 6 minutes per round and 60 minutes total |
+| **Single test** | Pick 1 item from the 8 y-cruncher stress tests (`BKT`, `BBP`, `SFTv4`, `SNT`, `SVT`, `FFTv4`, `N63`, `VT3`) or `YC018` (memory-heavy Pi 5b / 10b benchmark, always all-core), with custom rounds and duration. | `VT3` × 10 rounds, 2 min/round (~20 min); `YC018` duration depends on hardware |
+| **Sequential (recommended for beginners)** | Finishes all rounds of each test in order; test list, rounds and duration per test are customizable. | `VT3` 20 rounds → `BKT` 10 rounds → `SVT` 10 rounds, 2 min/round (~80 min) |
+| **Combined** | Runs all selected tests in sequence per round; test selection, total rounds and per-test duration are customizable. | `VT3 → BKT → SVT` (2 min each) × 10 rounds (~6 min/round, ~60 min total) |
 
 Estimates cover a single test scope; actual runtime may increase if errors trigger retries. Testing CCDs in turn repeats the full sequence for each CCD.
 

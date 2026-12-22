@@ -21,16 +21,15 @@ Vous pouvez aussi consulter les données SPD et les profils EXPO / XMP de la DDR
 
 ![Réglages PBO et suivi en temps réel](../docs/images/pbo-tuning.png)
 
-## 📦 Téléchargement et premier lancement
+## 📦 Téléchargement
 
-Dans **Assets** sur [GitHub Releases](https://github.com/lengmo23/RyzenPboStudio/releases/latest), choisissez le fichier selon son suffixe. Les deux archives contiennent y-cruncher et le programme d’installation de PawnIO.
+Ouvrez [GitHub Releases](https://github.com/lengmo23/RyzenPboStudio/releases/latest), développez **Assets** et choisissez le fichier selon son suffixe :
 
-| Votre PC | Archive |
-| --- | --- |
-| Installation de .NET 8 incertaine ou démarrage direct après extraction | **`-net8contained.zip`** environnement d’exécution inclus |
-| [.NET 8 Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/8.0) déjà installé | **`-lite.zip`** plus légère |
-
-`update` et `net8patch` servent aux mises à jour automatiques.
+| Suffixe | Quand le choisir | Contenu |
+| --- | --- | --- |
+| **`-net8contained.zip`** (recommandé) | Installation de .NET 8 incertaine ou lancement direct après extraction | Application + runtime .NET 8 + y-cruncher + installeur PawnIO |
+| **`-lite.zip`** | [.NET 8 Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/8.0) déjà installé, archive plus légère | Application + y-cruncher + installeur PawnIO (sans runtime) |
+| **`-update.zip` / `-net8patch-*.zip`** | **Pour les mises à jour automatiques** | Fichiers de mise à jour uniquement (sans y-cruncher ni outils) |
 
 > [!WARNING]
 > Modifier le PBO ou la mémoire peut entraîner des erreurs de calcul, des écrans bleus, des redémarrages ou des pertes de données. Un échec de l’entraînement mémoire peut bloquer le démarrage. Enregistrez votre travail. Avant d’écrire dans le BIOS, vérifiez les cibles et la procédure de récupération de la carte mère.
@@ -60,11 +59,11 @@ Dans **Assets** sur [GitHub Releases](https://github.com/lengmo23/RyzenPboStudio
 
 Testez tous les cœurs, une sélection, un CCD ou chaque CCD à tour de rôle. Le mode **Séquentiel** est recommandé.
 
-| Mode | Déroulement | Durée par défaut |
+| Mode | Déroulement et personnalisation | Plan par défaut et durée estimée |
 | --- | --- | --- |
-| **Individuel** | Cochez un ou plusieurs tests et réglez le nombre et la durée des tours. | 2 min par test et par tour |
-| **Séquentiel (conseillé pour débuter)** | Terminez 20 tours de VT3, puis 10 de BKT et 10 de SVT. | 2 min par tour, environ 80 min au total |
-| **Combiné** | Chaque tour enchaîne VT3 → BKT → SVT, sur 10 tours. | 2 min par test, environ 6 min par tour et 60 min au total |
+| **Individuel** | Choisissez 1 test parmi les 8 tests de charge y-cruncher (`BKT`, `BBP`, `SFTv4`, `SNT`, `SVT`, `FFTv4`, `N63`, `VT3`) ou `YC018` (benchmark Pi 5b / 10b intensif en mémoire, toujours tous cœurs), avec tours et durée réglables. | `VT3` × 10 tours, 2 min/tour (~20 min) ; `YC018` dépend du matériel |
+| **Séquentiel (conseillé pour débuter)** | Termine tous les tours de chaque test dans l’ordre ; liste, tours et durée sont personnalisables. | `VT3` 20 tours → `BKT` 10 → `SVT` 10, 2 min/tour (~80 min) |
+| **Combiné** | Enchaîne les tests sélectionnés à chaque tour ; sélection, nombre de tours et durée sont personnalisables. | `VT3 → BKT → SVT` (2 min chacun) × 10 tours (~6 min/tour, ~60 min au total) |
 
 Estimations pour une seule sélection ; la durée réelle peut augmenter en cas d’erreurs et de reprises. En mode CCD par CCD, la séquence complète se répète sur chaque CCD.
 

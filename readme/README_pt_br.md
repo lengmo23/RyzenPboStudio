@@ -21,16 +21,15 @@ Também é possível consultar dados SPD e perfis EXPO / XMP da memória DDR5 e 
 
 ![Ajustes do PBO e monitoramento em tempo real](../docs/images/pbo-tuning.png)
 
-## 📦 Download e primeira execução
+## 📦 Download
 
-Em [GitHub Releases](https://github.com/lengmo23/RyzenPboStudio/releases/latest), abra **Assets** e escolha o arquivo pelo sufixo. Ambos incluem o y-cruncher e o instalador do PawnIO.
+Abra [GitHub Releases](https://github.com/lengmo23/RyzenPboStudio/releases/latest), expanda **Assets** e escolha o arquivo pelo sufixo:
 
-| Seu computador | Pacote |
-| --- | --- |
-| Não sabe se tem o .NET 8 ou prefere executar após extrair | **`-net8contained.zip`** inclui o ambiente de execução |
-| [.NET 8 Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/8.0) já instalado | **`-lite.zip`** download menor |
-
-O aplicativo usa `update` e `net8patch` nas atualizações automáticas.
+| Sufixo | Quando escolher | Conteúdo |
+| --- | --- | --- |
+| **`-net8contained.zip`** (recomendado) | Não sabe se tem .NET 8 ou prefere extrair e executar | Aplicativo + runtime .NET 8 + y-cruncher + instalador PawnIO |
+| **`-lite.zip`** | [.NET 8 Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/8.0) já instalado, download menor | Aplicativo + y-cruncher + instalador PawnIO (sem runtime) |
+| **`-update.zip` / `-net8patch-*.zip`** | **Para atualizações automáticas** | Apenas arquivos de atualização (sem y-cruncher nem ferramentas) |
 
 > [!WARNING]
 > Alterar o PBO ou a memória pode causar erros de cálculo, telas azuis, reinicializações ou perda de dados. Uma falha no treinamento da memória pode impedir a inicialização. Salve seu trabalho e confira os valores e o procedimento de recuperação da placa-mãe antes de gravar na BIOS.
@@ -60,11 +59,11 @@ O aplicativo usa `update` e `net8patch` nas atualizações automáticas.
 
 Teste todos os núcleos, uma seleção, um CCD ou cada CCD em sequência. Recomenda-se o modo **Sequencial**.
 
-| Modo | Execução | Duração padrão |
+| Modo | Execução e personalização | Plano padrão e tempo estimado |
 | --- | --- | --- |
-| **Individual** | Escolha um ou mais testes e defina o número e a duração das rodadas. | 2 min por teste em cada rodada |
-| **Sequencial (recomendado para iniciantes)** | Complete 20 rodadas de VT3, depois 10 de BKT e 10 de SVT. | 2 min por rodada, cerca de 80 min no total |
-| **Combinado** | Execute VT3 → BKT → SVT em cada uma das 10 rodadas. | 2 min por teste, cerca de 6 min por rodada e 60 min no total |
+| **Individual** | Escolha 1 item entre os 8 testes de estresse do y-cruncher (`BKT`, `BBP`, `SFTv4`, `SNT`, `SVT`, `FFTv4`, `N63`, `VT3`) ou `YC018` (benchmark Pi 5b / 10b focado em memória, sempre todos os núcleos), com rodadas e duração personalizáveis. | `VT3` × 10 rodadas, 2 min/rodada (~20 min); `YC018` varia conforme o hardware |
+| **Sequencial (recomendado para iniciantes)** | Conclui todas as rodadas de cada teste em ordem; lista, rodadas e duração são personalizáveis. | `VT3` 20 rodadas → `BKT` 10 → `SVT` 10, 2 min/rodada (~80 min) |
+| **Combinado** | Executa os testes selecionados em sequência a cada rodada; testes, rodadas e duração são personalizáveis. | `VT3 → BKT → SVT` (2 min cada) × 10 rodadas (~6 min/rodada, ~60 min no total) |
 
 Estimativas para uma única seleção; o tempo real pode aumentar caso erros exijam novas tentativas. Ao testar os CCDs separadamente, cada um executa a sequência completa.
 
