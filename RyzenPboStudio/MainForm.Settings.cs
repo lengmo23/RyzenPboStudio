@@ -172,6 +172,32 @@ internal sealed partial class MainForm
         tips.SetToolTip(hideAtStartup, L.T("When started at sign-in, runs in the tray"));
         Row(general, L.T("Hide the window at startup"), hideAtStartup);
 
+        // Same order as AiLevel.
+        var ai = new ComboBox
+        {
+            DropDownStyle = ComboBoxStyle.DropDownList,
+            FlatStyle = FlatStyle.Flat,
+            BackColor = Theme.SurfaceAlt,
+            ForeColor = Theme.TextHi,
+            Width = 160,
+            Margin = new Padding(0, 6, 0, 6),
+            Enabled = _editorsReady,   // The server and the PBO ceiling need the startup reads.
+        };
+        DarkCombo.Apply(ai, rounded: true);
+        ai.Items.AddRange(Enum.GetValues<AiLevel>().Select(v => (object)AiLevelName(v)).ToArray());
+        ai.SelectedIndex = (int)_aiLevel;
+        ai.SelectedIndexChanged += async (_, _) =>
+        {
+            if (ai.SelectedIndex == (int)_aiLevel) return;
+            ai.Enabled = false;
+            bool changed = await ChangeAiLevelAsync(dialog, (AiLevel)ai.SelectedIndex);
+            if (dialog.IsDisposed) return;
+            ai.Enabled = true;
+            if (!changed) ai.SelectedIndex = (int)_aiLevel;
+        };
+        tips.SetToolTip(ai, L.T("Lets AI on this PC read data, run tests or write CO / PBO / CS through the MCP server"));
+        Row(general, L.T("AI control"), ai);
+
         // Updates
         var updates = Section(L.T("Updates"));
         Row(updates, L.T("Check for updates at startup"), Toggle(settings.AutoCheckUpdate, on =>

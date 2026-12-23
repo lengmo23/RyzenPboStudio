@@ -382,6 +382,9 @@ internal static class Journal
     /// <summary>Manual CO applied during a test still receives crash backoff.</summary>
     public const string ManualInTest = "manual-in-test";
 
+    /// <summary>CO applied by AI while idle; it takes no ownership, so crash recovery backs off.</summary>
+    public const string AiApply = "ai-apply";
+
     public static void Record(IReadOnlyList<int> offsets, string mode, string? phase, string reason)
     {
         try
@@ -478,6 +481,7 @@ internal static class PboJournal
     public static string FilePath => Path.Combine(Workspace.ProfilesDir, "applied_pbo.ndjson");
 
     public const string ManualApply = "manual-apply";
+    public const string AiApply = "ai-apply"; // Restored after a crash but not at boot.
     public const string TestStart = "test-start";
 
     public static void Record(PboSnapshot snap, string reason)
@@ -508,6 +512,7 @@ internal static class CsJournal
     public static string FilePath => Path.Combine(Workspace.ProfilesDir, "applied_cs.ndjson");
 
     public const string ManualApply = PboJournal.ManualApply;
+    public const string AiApply = PboJournal.AiApply;
     public const string TestStart = PboJournal.TestStart;
 
     public static void Record(CsSnapshot snap, string reason)

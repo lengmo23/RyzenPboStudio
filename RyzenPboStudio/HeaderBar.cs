@@ -24,6 +24,8 @@ internal sealed class HeaderBar : Control
     private Color _statusColor = Theme.Success;
     private string _clockText = DateTime.Now.ToString("yyyy/MM/dd HH:mm");
     private string? _notePrefix, _noteLink, _noteUrl;
+    private string? _badge;
+    private Color _badgeColor;
 
     private Font? _titleFont;
     private Font? _statusFont;
@@ -70,6 +72,15 @@ internal sealed class HeaderBar : Control
         _statusText = text;
         _statusColor = color;
         if (_hoverStatus) SetTip(_statusText);
+        Invalidate();
+    }
+
+    /// <summary>Shows a colored note left of the clock; null hides it.</summary>
+    public void SetBadge(string? text, Color color)
+    {
+        if (_badge == text && _badgeColor == color) return;
+        _badge = text;
+        _badgeColor = color;
         Invalidate();
     }
 
@@ -160,13 +171,22 @@ internal sealed class HeaderBar : Control
         var clockRect = new Rectangle(Math.Max(0, clockRight - clockSize.Width), 0, clockSize.Width, Height);
         TextRenderer.DrawText(g, _clockText, _clockFont, clockRect, Theme.TextLo, flags);
 
+        int rightEdge = clockRect.Left;
+        if (_badge != null)
+        {
+            int badgeW = TextRenderer.MeasureText(g, _badge, _clockFont, Size.Empty, flags).Width;
+            var badgeRect = new Rectangle(rightEdge - (int)Math.Round(16 * s) - badgeW, 0, badgeW, Height);
+            TextRenderer.DrawText(g, _badge, _clockFont, badgeRect, _badgeColor, flags);
+            rightEdge = badgeRect.Left;
+        }
+
         // Left side: current page title + global status capsule
         var titleSize = TextRenderer.MeasureText(g, _pageTitle, _titleFont, Size.Empty, flags);
         var titleRect = new Rectangle(padX, 0, titleSize.Width, Height);
         TextRenderer.DrawText(g, _pageTitle, _titleFont, titleRect, Theme.TextHi, flags);
 
         int pillLeft = titleRect.Right + (int)Math.Round(14 * s);
-        int maxPillRight = clockRect.Left - (int)Math.Round(12 * s);
+        int maxPillRight = rightEdge - (int)Math.Round(12 * s);
         int availW = maxPillRight - pillLeft;
         if (availW > (int)Math.Round(48 * s))
         {
@@ -209,7 +229,7 @@ internal sealed class HeaderBar : Control
         if (!string.IsNullOrEmpty(_noteLink))
         {
             int noteLeft = (_statusRect.IsEmpty ? pillLeft : _statusRect.Right) + (int)Math.Round(14 * s);
-            int maxNoteRight = clockRect.Left - (int)Math.Round(16 * s);
+            int maxNoteRight = rightEdge - (int)Math.Round(16 * s);
             int noteAvail = maxNoteRight - noteLeft;
             var linkSize = TextRenderer.MeasureText(g, _noteLink, _statusFont, Size.Empty, flags);
             string prefixText = string.IsNullOrEmpty(_notePrefix) ? "" : _notePrefix + " ";

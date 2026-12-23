@@ -499,14 +499,14 @@ internal static partial class YCruncher
     }
 
     /// <summary>Refreshes offsets from CPU before backoff to include manual changes during the test.
-    /// Rejects an all-zero readback against nonzero cached offsets, unless all zeros were applied manually,
+    /// Rejects an all-zero readback against nonzero cached offsets, unless all zeros were applied on purpose,
     /// and leaves fused-off slots alone.</summary>
     public static void RefreshBaselineFromCpu(List<int> current, bool log = true)
     {
         var live = RyzenSmu.ReadOffsets(current.Count);
         if (live.Count != current.Count) return;
-        // Reject an anomalous all-zero readback unless the last CO write was a manual all-zero apply.
-        if (live.All(v => v == 0) && current.Any(v => v != 0) && !LastWriteWasManualZero()) return;
+        // Reject an anomalous all-zero readback unless the last CO write was a manual or AI all-zero apply.
+        if (live.All(v => v == 0) && current.Any(v => v != 0) && !LastWriteWasAppliedZero()) return;
 
         bool changed = false;
         for (int i = 0; i < current.Count; i++)
@@ -518,8 +518,8 @@ internal static partial class YCruncher
             Log.WriteCo(L.T("Current CPU CO:"), current, level: "WARN");
     }
 
-    private static bool LastWriteWasManualZero() =>
-        Journal.ReadLastEntry() is { Reason: Journal.ManualInTest or Journal.ManualTakeover } last
+    private static bool LastWriteWasAppliedZero() =>
+        Journal.ReadLastEntry() is { Reason: Journal.ManualInTest or Journal.ManualTakeover or Journal.AiApply } last
         && last.Offsets.All(v => v == 0);
 
     private static void TryKill(Process proc)

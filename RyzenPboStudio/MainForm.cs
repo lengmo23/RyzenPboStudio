@@ -124,6 +124,8 @@ internal sealed partial class MainForm : Form, IMessageFilter
         Load += (_, _) => FitToScreen();
 
         Log.OnLine += line => _logQueue.Enqueue(line);
+        Log.OnLine += _aiLog.Add;
+        FormClosed += (_, _) => _aiServer?.Dispose();
         _logTimer.Tick += OnLogTimer;
         _logTimer.Start();
 
@@ -157,6 +159,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
         {
             await InitCoEditorAsync();
             if (IsDisposed) return;
+            SyncAiServer();
             await OnAutostartShownAsync();
             if (IsDisposed) return;
             if (_startHidden) ShowBootReport();
@@ -1327,7 +1330,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
         Ui(() =>
         {
             SetStatus(L.F("Manual mode: physical cores [{0}] failed, CO not adjusted", cores), Theme.Danger);
-            if (AppSettings.Current.ExpertMode) return;
+            if (AppSettings.Current.ExpertMode || AiTestRunning) return;
             ThemedDialog.Show(this,
                 L.F("An error was detected and the test stopped.\n\nFailing physical cores: {0}\n\n" +
                     "Manual mode is on, so CO was not changed. Adjust CO on the PBO Tuning page, then start the test again.", cores),
@@ -1975,7 +1978,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
     /// <summary>True while a forced restart would cut off a task, a hardware write or an open dialog, or drop the recovery
     /// state of an interrupted test, which a normal exit clears.</summary>
     private bool ForcedUpdateBlocked() =>
-        _updateBusy || UpdateBlocked(notify: false)
+        _updateBusy || _aiClients > 0 || UpdateBlocked(notify: false)
         || _coApplying || _csApplying || _pboApplying || _bootApplying || _limitGuardBusy || !_bootSequenceDone
         || Workspace.WasInterrupted()
         || Application.OpenForms.Cast<Form>().Any(f => f.Modal);
@@ -3442,7 +3445,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
 
         if (sender == _startBtn) AutoStart.ResetResumeCount();   // manual start resets the auto-resume streak
         bool restarted = _testReport?.Snapshot().Outcome == TestOutcome.Restarted;
-        BeginTest(duration, singleRounds, _multi.Clone(),
+        BeginTest(duration, singleRounds, (_aiPlan ?? _multi).Clone(),
                   Workspace.WasInterrupted() ? "resume" : restarted && sender != _startBtn ? _testReport!.Source : "user");
     }
 
@@ -3452,6 +3455,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
         var report = new TestReport(source);
         if (_testReport?.Snapshot() is { Outcome: TestOutcome.Restarted, SupersededBy: null }) _testReport.SetSupersededBy(report.Id);
         _testReport = report;
+        RememberReport(report);
         YCruncher.Report = report;
         _testActive = true;
 
@@ -3915,7 +3919,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
         // An incomplete run must not produce final results unless the user stopped it.
         if (!allPassed && !_stopRequested)
         {
-            if (YCruncher.LaunchFailed)
+            if (YCruncher.LaunchFailed && !AiTestRunning)
                 Ui(() =>
                 {
                     using var dlg = new CardDialog(L.T("y-cruncher failed to start"), icon: TitleGlyph.Error);
@@ -4006,12 +4010,15 @@ internal sealed partial class MainForm : Form, IMessageFilter
         {
             _restartRequested = false;
             StartTest(null, EventArgs.Empty);
+            if (!_testActive) EndAiTest();
             return;
         }
+        EndAiTest();
         SetStatus(L.T("Ready"), Theme.Success);
         OnTestFinishedForAutostart();
 
-        if (AppSettings.Current.ExpertMode && !_stopRequested)
+        // An AI test has nobody to close a dialog, which would block the next request.
+        if ((AppSettings.Current.ExpertMode || AiTestRunning) && !_stopRequested)
         {
             bool ok = _testCompletedNormally;
             Log.Write(ok ? L.T("Test complete!") : L.T("Test Not Completed"), ok ? "INFO" : "WARN");
@@ -4063,11 +4070,14 @@ internal sealed partial class MainForm : Form, IMessageFilter
         _alignBtn.Click += (_, _) => OnAlignClick();
     }
 
-    private void StartSingleCoreBoost(string source)
+    private bool StartSingleCoreBoost(string source)
     {
         var report = new MeasureReport(source);
-        if (StartMeasure(L.T("Single Core Boost"), (win, ct) => SingleCoreBoost.Run(_monitorView, win, report.AddRow, ct), report.Finish))
-            _measureReport = report;
+        if (!StartMeasure(L.T("Single Core Boost"), (win, ct) => SingleCoreBoost.Run(_monitorView, win, report.AddRow, ct), report.Finish))
+            return false;
+        _measureReport = report;
+        RememberReport(report);
+        return true;
     }
 
     private void OnAlignClick()

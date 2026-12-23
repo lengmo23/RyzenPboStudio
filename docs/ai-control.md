@@ -1,0 +1,98 @@
+# AI 控制接口（协议版本 1）
+
+本机程序（例如 MCP Server）可以通过命名管道读取 AMD Ryzen PBO Studio 的数据、运行测试或写入 CO / PBO / CS。接口默认关闭，由用户在“设置 → AI 控制”中开启。
+
+## 连接
+
+- 管道名：`\\.\pipe\RyzenPboStudio.Control`，只接受本机当前用户和管理员的连接，客户端不需要管理员权限。最多同时连接 4 个客户端。
+- 每条消息是一行 UTF-8 JSON，以 `\n` 结尾。请求最长 64 KiB。同一连接上的请求按顺序处理。
+- 找不到管道，说明软件未运行、仍在启动，或“AI 控制”已关闭。
+
+```json
+{"id":1,"method":"hello","params":{"protocol":1,"client":"my-client"}}
+{"id":1,"ok":true,"result":{"protocol":1,"app_version":"V4.0.5","level":"read"}}
+{"id":2,"method":"apply_co","params":{"cores":[{"core":0,"co":-15}]}}
+{"id":2,"ok":false,"error":{"code":"not_allowed","message":"..."}}
+```
+
+第一条请求必须是 `hello`，10 秒内发出。协议版本不一致时返回 `protocol_mismatch` 并断开。新增方法或字段不改版本号，客户端应忽略不认识的结果字段。请求中不认识的参数会报错。
+
+## 授权级别
+
+| `level` | 设置中的名称 | 可用方法 |
+| --- | --- | --- |
+| `off` | 关闭 | 无，管道不开放 |
+| `read` | 只读 | `get_*` |
+| `test` | 允许测试 | 加上 `start_test`、`stop_test`、`start_measure` |
+| `write` | 允许写入 | 加上 `apply_co`、`apply_pbo`、`apply_cs` |
+
+级别变更立即生效。“允许写入”只在本次运行有效，软件重启后降为 `read`。
+
+## 只读方法
+
+| 方法 | 参数 | 结果 |
+| --- | --- | --- |
+| `get_status` | 无 | 版本、级别、CPU 与核心、正在运行的任务 `running`、`last_id`、中断的测试 `interrupted_test`、最近一次 CO 写入 `last_co_write`、回退步进 `co_backoff_step`。`blocked_by` 说明当前为何不能开始测试或写入，`null` 表示可以 |
+| `get_monitor` | 无 | 软件最近一次采样，不额外访问硬件。窗口隐藏时停止采样，`stale` 为 `true` 表示数据已过时 |
+| `get_tuning` | 无 | 从 CPU 读取的 CO / PBO / CS 和各项限制 `limits`。`null` 表示读不到，不等于 0 |
+| `get_log` | `after`、`limit`（默认 100，最多 500） | 运行日志。下次把 `next_after` 作为 `after` 传入即可只取新内容 |
+| `get_test_result` | `id`（省略则取最新） | 一次测试或测量的进度与结果，保留本次启动后的最近 10 份 |
+
+`core` 是软件界面中的物理核心编号，从 0 开始。被屏蔽的核心 `enabled` 为 `false`。
+
+## 测试方法
+
+`start_test` 立即返回 `id`，进度用 `get_test_result` 查询。
+
+| 参数 | 说明 |
+| --- | --- |
+| `mode` | 必填。单项 `BKT`、`BBP`、`SFTv4`、`SNT`、`SVT`、`FFTv4`、`N63`、`VT3`，或 `YC018`、`SEQ`（顺序）、`COMBO`（组合） |
+| `seconds` / `rounds` | 每轮秒数 1–3600，轮数 1–1000。省略则用软件默认值。`SEQ` 在 `steps` 中分别设置 |
+| `scope` | `all`（默认）、`ccd`（配合 `ccd`）、`each_ccd`、`custom`（配合 `cores`） |
+| `auto_adjust` | 默认 `true`：报错时软件按现有步进回退 CO 并重测。`false`：报错即停止，不改 CO |
+| `steps` | `SEQ` 的 2–6 步 `{test, rounds, seconds}`，省略则用软件中保存的方案 |
+| `tests` | `COMBO` 的测试列表，至少 2 项，省略则用软件中保存的方案 |
+
+`outcome` 的取值：
+
+| 值 | 含义 |
+| --- | --- |
+| `running` | 进行中 |
+| `passed` | 全部通过。`events` 不为空表示中途报过错并已回退，以结果中的 `co` 为准 |
+| `stopped` | 被停止 |
+| `restarted` | 用户在测试中改了参数并选择重测，后续见 `superseded_by` |
+| `core_error` | `auto_adjust` 为 `false` 时报错或崩溃 |
+| `co_limit` | 报错核心的 CO 已到上限，原因多半不是 CO |
+| `write_failed` / `launch_failed` / `error` | CO 写入失败 / y-cruncher 无法启动 / 其他错误，详见日志 |
+
+`start_measure` 运行单核测量，返回 `id`。`stop_test` 停止由 AI 启动的测试或测量，用户启动的任务返回 `not_owner`。连接断开不会停止测试。
+
+## 写入方法
+
+| 方法 | 参数 | 限制 |
+| --- | --- | --- |
+| `apply_co` | `cores: [{core, co}]`，未列出的核心不变 | 单次每核最多降低 5。Zen 3 为 -30 至 +30，其他为 -50 至 +30 |
+| `apply_pbo` | `fmax`、`ppt`、`edc`、`tdc`、`scalar`，至少一项 | 不高于用户授权写入时的数值。`fmax` 为 25 MHz 的倍数 |
+| `apply_cs` | `cells: [{band, temp, value}]`，未列出的不变 | 单次每格最多降低 5，范围 -50 至 +30。`band`：`min` `low` `med` `high` `max`，`temp`：`low` `med` `high` |
+
+- `written` 为 `false` 表示与当前值相同，没有写入。`verified` 为 `false` 表示写入或回读失败，应重新读取 `get_tuning`。
+- AI 写入的数值不会用于开机应用。测试中死机或重启后，续跑仍会自动回退 CO。
+- 测试或测量期间、有中断的测试未处理、或软件中有弹窗时，写入会被拒绝。
+
+## 错误码
+
+| 错误码 | 含义 |
+| --- | --- |
+| `invalid_request` / `invalid_params` | 请求或参数格式错误 |
+| `unknown_method` | 没有这个方法 |
+| `hello_required` / `protocol_mismatch` | 未握手 / 协议版本不一致，随后断开 |
+| `not_allowed` | 授权级别不够 |
+| `busy` | 正在测试、测量、写入，或有弹窗等待用户 |
+| `interrupted_test` | 有中断的测试，需用户处理 |
+| `out_of_range` / `step_too_large` / `above_ceiling` | 超出范围 / 单次降幅过大 / 高于授权时的数值 |
+| `unsupported` / `read_failed` / `no_data` | CPU 不支持 / 读不到当前值 / 暂无监控数据 |
+| `not_found` / `not_running` / `not_owner` | 没有该结果 / 没有运行中的任务 / 任务不是 AI 启动的 |
+| `y_cruncher_missing` | 缺少 y-cruncher |
+| `internal_error` | 其他错误，详见软件日志 |
+
+离线测试在 `Tests\AiControl`，用 `dotnet run` 运行，不访问硬件。

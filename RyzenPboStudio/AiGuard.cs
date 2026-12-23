@@ -1,0 +1,162 @@
+namespace RyzenPboStudio;
+
+/// <summary>A checked start_test request in the program's own terms.</summary>
+internal sealed record AiTestPlan(string Mode, int Seconds, int Rounds, string Scope, int Ccd, List<int> Cores, bool AutoAdjust,
+                                  List<(string Test, int Rounds, int Seconds)>? Steps, List<string>? ComboTests, int? ComboRounds, int? ComboSeconds);
+
+/// <summary>Limits on what an AI client may write or run. The SMU layer does not check ranges, so every AI value passes here.</summary>
+internal static class AiGuard
+{
+    /// <summary>Largest CO or CS decrease per value in one write.</summary>
+    public const int MaxDecrease = 5;
+    public const int CsMin = -50, CsMax = 30;
+    public const int PptMin = 30, CurrentMin = 10, ScalarMax = 10, FmaxStep = 25;
+    public const int MaxSeconds = 3600, MaxRounds = 1000;
+
+    public static readonly string[] Bands = { "min", "low", "med", "high", "max" };
+    public static readonly string[] Temps = { "low", "med", "high" };
+
+    private static AiException Bad(string message) => new("invalid_params", message);
+    private static AiException OutOfRange(string message) => new("out_of_range", message);
+
+    /// <summary>Full CO list to write: the requested cores changed, all others kept. Fused-off cores stay 0.</summary>
+    public static List<int> PlanCo(CoParams p, IReadOnlyList<int?> current, IReadOnlyList<bool> disabled, int coMin, int coMax)
+    {
+        if (p.Cores is not { Count: > 0 } cores) throw Bad("cores must list at least one {core, co}.");
+        // Every core is written, so an unreadable one cannot be kept.
+        var unread = Enumerable.Range(0, current.Count).Where(i => !disabled[i] && current[i] == null).ToList();
+        if (unread.Count > 0)
+            throw new AiException("read_failed", $"Current CO of core {string.Join(", ", unread)} cannot be read; nothing was written.");
+
+        var target = current.Select(v => v ?? 0).ToList();
+        var seen = new HashSet<int>();
+        foreach (var c in cores)
+        {
+            if (c is not { Core: { } core, Co: { } co }) throw Bad("Each entry needs core and co.");
+            if (core < 0 || core >= current.Count) throw Bad($"Core {core} does not exist; cores are 0 to {current.Count - 1}.");
+            if (disabled[core]) throw Bad($"Core {core} is disabled on this CPU.");
+            if (!seen.Add(core)) throw Bad($"Core {core} is listed twice.");
+            if (co < coMin || co > coMax) throw OutOfRange($"Core {core}: CO {co} is outside {coMin} to {coMax}.");
+            int now = target[core];
+            if (co < now - MaxDecrease)
+                throw new AiException("step_too_large", $"Core {core}: CO {now} -> {co} lowers it by more than {MaxDecrease} in one write.");
+            target[core] = co;
+        }
+        return target;
+    }
+
+    /// <summary>The values that differ from the CPU's; null marks one that is not written.</summary>
+    public static PboValues PlanPbo(PboValues p, PboValues current, PboValues ceiling, int fmaxMin)
+    {
+        if (p is { Fmax: null, Ppt: null, Edc: null, Tdc: null, Scalar: null }) throw Bad("Give at least one of fmax, ppt, edc, tdc, scalar.");
+        if (p.Fmax is { } f && f % FmaxStep != 0) throw OutOfRange($"fmax must be a multiple of {FmaxStep} MHz.");
+
+        static int? Check(string name, int? want, int? now, int? max, int min)
+        {
+            if (want is not { } w) return null;
+            if (now is not { } n) throw new AiException("unsupported", $"{name} cannot be read or written on this CPU.");
+            if (max is not { } m) throw new AiException("above_ceiling", $"{name} had no readable value when writes were allowed, so it has no ceiling.");
+            if (w < min) throw OutOfRange($"{name} {w} is below the minimum {min}.");
+            if (w > m) throw new AiException("above_ceiling", $"{name} {w} is above {m}, the value when the user allowed writes. Only the user can raise it.");
+            return w == n ? null : w;
+        }
+        return new PboValues(
+            Check("fmax", p.Fmax, current.Fmax, ceiling.Fmax, fmaxMin),
+            Check("ppt", p.Ppt, current.Ppt, ceiling.Ppt, PptMin),
+            Check("edc", p.Edc, current.Edc, ceiling.Edc, CurrentMin),
+            Check("tdc", p.Tdc, current.Tdc, ceiling.Tdc, CurrentMin),
+            Check("scalar", p.Scalar, current.Scalar, ceiling.Scalar is { } s ? Math.Min(s, ScalarMax) : null, 1));
+    }
+
+    /// <summary>Full Curve Shaper grid to write: the requested cells changed, all others kept.</summary>
+    public static int[,] PlanCs(CsParams p, int[,] current)
+    {
+        if (p.Cells is not { Count: > 0 } cells) throw Bad("cells must list at least one {band, temp, value}.");
+        var target = (int[,])current.Clone();
+        var seen = new HashSet<(int, int)>();
+        foreach (var c in cells)
+        {
+            int band = Array.IndexOf(Bands, c?.Band), temp = Array.IndexOf(Temps, c?.Temp);
+            if (band < 0) throw Bad($"band must be one of {string.Join(", ", Bands)}.");
+            if (temp < 0) throw Bad($"temp must be one of {string.Join(", ", Temps)}.");
+            if (c!.Value is not { } value) throw Bad("Each cell needs a value.");
+            string name = $"{c.Band}/{c.Temp}";
+            if (!seen.Add((band, temp))) throw Bad($"{name} is listed twice.");
+            if (value is < CsMin or > CsMax) throw OutOfRange($"{name}: {value} is outside {CsMin} to {CsMax}.");
+            int now = target[band, temp];
+            if (value < now - MaxDecrease)
+                throw new AiException("step_too_large", $"{name}: {now} -> {value} lowers it by more than {MaxDecrease} in one write.");
+            target[band, temp] = value;
+        }
+        return target;
+    }
+
+    /// <summary>Checks a test request. SEQ without steps and COMBO without tests use the plan saved in the program.</summary>
+    public static AiTestPlan PlanTest(TestParams p, IReadOnlyList<string> tests, string benchMode, IReadOnlyList<bool> disabled, int ccdCount,
+                                      int defaultSeconds, int defaultRounds)
+    {
+        string Known(string? name) => tests.FirstOrDefault(t => string.Equals(t, name, StringComparison.OrdinalIgnoreCase))
+                                      ?? throw Bad($"Unknown test \"{name}\"; use one of {string.Join(", ", tests)}.");
+        static int Count(string name, int? value, int fallback, int max)
+        {
+            int v = value ?? fallback;
+            return v >= 1 && v <= max ? v : throw OutOfRange($"{name} must be 1 to {max}.");
+        }
+        int Seconds(int? v) => Count("seconds", v, defaultSeconds, MaxSeconds);
+        int Rounds(int? v) => Count("rounds", v, defaultRounds, MaxRounds);
+
+        if (string.IsNullOrWhiteSpace(p.Mode)) throw Bad($"mode is required: one of {string.Join(", ", tests)}, {benchMode}, SEQ, COMBO.");
+        bool Is(string mode) => string.Equals(p.Mode, mode, StringComparison.OrdinalIgnoreCase);
+        string test = Is("SEQ") ? "SEQ" : Is("COMBO") ? "COMBO" : Is(benchMode) ? benchMode : Known(p.Mode);
+        if (test != "SEQ" && p.Steps != null) throw Bad("steps only applies to mode SEQ.");
+        if (test != "COMBO" && p.Tests != null) throw Bad("tests only applies to mode COMBO.");
+
+        List<(string, int, int)>? steps = null;
+        if (test == "SEQ")
+        {
+            if (p.Seconds != null || p.Rounds != null) throw Bad("Mode SEQ takes seconds and rounds per step.");
+            steps = p.Steps?.Select(s => (Known(s?.Test), Rounds(s!.Rounds), Seconds(s.Seconds))).ToList();
+            if (steps is { Count: < 2 or > 6 }) throw Bad("steps must have 2 to 6 entries.");
+            if (steps != null && steps.Select(s => s.Item1).Distinct().Count() != steps.Count) throw Bad("steps must not repeat a test.");
+        }
+        List<string>? combo = null;
+        if (test == "COMBO")
+        {
+            combo = p.Tests?.Select(Known).ToList();
+            if (combo is { Count: < 2 }) throw Bad("tests must have at least 2 entries.");
+            if (combo != null && combo.Distinct().Count() != combo.Count) throw Bad("tests must not repeat a test.");
+        }
+
+        string scope = p.Scope?.ToLowerInvariant() ?? "all";
+        if (scope != "ccd" && p.Ccd != null) throw Bad("ccd only applies to scope ccd.");
+        if (scope != "custom" && p.Cores != null) throw Bad("cores only applies to scope custom.");
+        if (test == benchMode && scope != "all") throw Bad($"{benchMode} always runs on all cores.");
+        switch (scope)
+        {
+            case "all":
+                break;
+            case "ccd" or "each_ccd" when ccdCount < 2:
+                throw Bad("This CPU has one CCD; use scope all.");
+            case "ccd":
+                if (p.Ccd is not { } ccd || ccd < 0 || ccd >= ccdCount) throw Bad($"ccd must be 0 to {ccdCount - 1}.");
+                break;
+            case "each_ccd":
+                break;
+            case "custom":
+                if (p.Cores is not { Count: > 0 } cores) throw Bad("scope custom needs cores.");
+                if (cores.Distinct().Count() != cores.Count) throw Bad("cores must not repeat a core.");
+                foreach (int c in cores)
+                    if (c < 0 || c >= disabled.Count || disabled[c]) throw Bad($"Core {c} does not exist or is disabled.");
+                break;
+            default:
+                throw Bad("scope must be all, ccd, each_ccd or custom.");
+        }
+
+        // COMBO keeps the saved counts unless given; a new test list starts from the defaults.
+        int? comboRounds = test != "COMBO" || combo == null && p.Rounds == null ? null : Rounds(p.Rounds);
+        int? comboSeconds = test != "COMBO" || combo == null && p.Seconds == null ? null : Seconds(p.Seconds);
+        return new AiTestPlan(test, Seconds(p.Seconds), Rounds(p.Rounds),
+                              scope switch { "ccd" => "CCD", "each_ccd" => "EACH", "custom" => "CUSTOM", _ => "ALL" },
+                              p.Ccd ?? 0, p.Cores?.Order().ToList() ?? new(), p.AutoAdjust ?? true, steps, combo, comboRounds, comboSeconds);
+    }
+}

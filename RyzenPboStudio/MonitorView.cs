@@ -6,6 +6,14 @@ using ZenStates.Core;
 
 namespace RyzenPboStudio;
 
+internal sealed record MonitorCore(int Core, int Ccd, double? FreqMhz, double? EffFreqMhz, double? CoreVid, double LoadPercent);
+
+/// <summary>One poll round of the monitor; null marks a value that could not be read.</summary>
+internal sealed record MonitorSnapshot(
+    DateTime Time, List<MonitorCore> Cores, List<double?> CcdTempC, double? TctlC, double? TempLimitC,
+    double? PptW, double? PptLimitW, double? TdcA, double? TdcLimitA, double? EdcA, double? EdcLimitA,
+    double? Vid, double? Tel, double? FmaxMhz, double? FreqLimitMhz, bool HtfLimited, double? BclkMhz, double? FclkMhz, double? UclkMhz);
+
 /// <summary>Polls the shared CPU only while visible.
 /// Serializes CPU access under RyzenSmu.IoLock to avoid SMU mailbox contention.</summary>
 internal sealed class MonitorView : UserControl
@@ -32,6 +40,10 @@ internal sealed class MonitorView : UserControl
 
     /// <summary>CPPC MaximumPerformancePercent per slot; all zero when CPPC cannot rank cores.</summary>
     public uint[] CppcPerf { get; private set; } = Array.Empty<uint>();
+
+    /// <summary>Readings of the last poll round; polling stops while the window is hidden. Safe to read from any thread.</summary>
+    public MonitorSnapshot? Latest => _latest;
+    private volatile MonitorSnapshot? _latest;
 
     /// <summary>Latest resolved CPU-domain BCLK (MHz); 0 when unknown.</summary>
     public double CoreBclk => bclk;
@@ -746,6 +758,13 @@ internal sealed class MonitorView : UserControl
 
             var fFreq = busyFreq; var fEff = effFreq; var fVolt = maxVolt; var fCo = co; var fOcc = occ; var fTemp = ccdTemp;
             var curBclk = bclk; var curBclkPll = bclkPll;
+            static double? R(double v, int digits) => double.IsFinite(v) && v > 0 ? Math.Round(v, digits) : null;
+            _latest = new MonitorSnapshot(DateTime.Now,
+                Enumerable.Range(0, n).Where(i => !slotDisabled[i]).Select(i => new MonitorCore(
+                    i, i / (int)coresPerCcd, R(fFreq[i], 0), R(fEff[i], 0), R(fVolt[i], 3), double.IsFinite(fOcc[i]) ? Math.Round(fOcc[i], 1) : 0)).ToList(),
+                fTemp.Select(t => R(t, 1)).ToList(), R(tctl, 1), R(thmLimit, 0),
+                R(pptCurrent, 1), R(pptLimit, 0), R(tdcCurrent, 1), R(tdcLimit, 0), R(edcCurrent, 1), R(edcLimit, 0),
+                R(peakVid, 3), R(telVolt, 3), R(fmaxCur, 0), R(freqLimit, 0), htfLimit, R(curBclk, 2), R(fclk, 0), R(uclk, 0));
             try
             {
                 if (!IsHandleCreated || IsDisposed) continue;

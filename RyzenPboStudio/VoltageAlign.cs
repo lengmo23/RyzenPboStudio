@@ -54,7 +54,7 @@ internal static class VoltageAlign
     private static string CoLabel(int co) => co > 0 ? $"+{co}" : co.ToString();
 
     /// <summary>Zen3 accepts CO down to -30, Zen4 / Zen5 down to -50.</summary>
-    private static int GenerationCoMin()
+    internal static int GenerationCoMin()
     {
         lock (RyzenSmu.IoLock)
         {
