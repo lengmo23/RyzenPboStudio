@@ -16,6 +16,8 @@ internal static class AiGuard
     public const int CcdLimitMin = 3000, CcdLimitMax = 7000;
     /// <summary>Highest DRAM VDD / VDDQ every DDR5 PMIC applies. Above it the board and PMIC decide, and AI may not choose values of its own.</summary>
     public const int StandardDramMv = 1430;
+    /// <summary>Highest CPU VDDIO AI may fill in on a laptop, 0.1 V above the AM5 default. Desktop presets use 1.40 V and more.</summary>
+    public const int LaptopCpuVddioMv = 1200;
     public const int MaxSeconds = 3600, MaxRounds = 1000;
 
     public static readonly string[] Bands = { "min", "low", "med", "high", "max" };
@@ -136,6 +138,13 @@ internal static class AiGuard
         if (targetMv > StandardDramMv && !unlocked && !confirmed)
             throw new AiException("voltage_unconfirmed", $"DRAM voltage {targetMv / 1000.0:F3} V is above {StandardDramMv / 1000.0:F2} V and the BIOS reports high voltage as limited, " +
                                   "so the memory may get less than the timings need and fail to boot. Ask the user, then repeat with confirm_high_voltage.");
+    }
+
+    public static void CheckLaptopCpuVddio(int targetMv)
+    {
+        if (targetMv > LaptopCpuVddioMv)
+            throw OutOfRange($"Nothing was filled in. CPU VDDIO {targetMv / 1000.0:F3} V is above {LaptopCpuVddioMv / 1000.0:F2} V, the most AI may fill in on a laptop. " +
+                             "Do not use desktop presets here; with a profile, add a lower Set APU VDDIO in values.");
     }
 
     /// <summary>Checks a test request. SEQ without steps and COMBO without tests use the plan saved in the program.</summary>

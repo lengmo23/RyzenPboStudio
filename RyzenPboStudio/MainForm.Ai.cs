@@ -14,6 +14,7 @@ internal sealed partial class MainForm : IAiHost
     private MultiTestSettings? _aiPlan;                 // Plan of the running AI test, also used when it is restarted.
     private Action? _aiRestoreSelection;                // Puts the user's test choices back after an AI test.
     private string? _aiCpuName;
+    private bool? _aiLaptop;
     private readonly Dictionary<int, (Dictionary<int, (int MaxPerf, int Highest)> Before, int Mhz)> _aiLimits = new();   // CCD limits set by AI.
 
     public AiLevel AiLevel => _aiLevel;
@@ -155,6 +156,7 @@ internal sealed partial class MainForm : IAiHost
     private async Task<object> AiStatusAsync()
     {
         _aiCpuName ??= await Task.Run(() => SystemInfo.GetCpuName() ?? "");
+        _aiLaptop ??= await Task.Run(SystemInfo.IsLaptop);
         var disabled = await Task.Run(DisabledSlots);
         var cppc = _monitorView?.CppcPerf ?? [];
         bool interrupted = !_testActive && Workspace.WasInterrupted();
@@ -168,6 +170,7 @@ internal sealed partial class MainForm : IAiHost
             cpu = new
             {
                 name = _aiCpuName,
+                laptop = _aiLaptop,
                 ccds = CoreTopology.CcdCount,
                 cores = disabled.Select((off, i) => new
                 {

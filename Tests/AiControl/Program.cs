@@ -100,6 +100,9 @@ Ok("voltage unlocked", () => AiGuard.CheckDramVoltage(1500, true, false));
 Ok("voltage accepted", () => AiGuard.CheckDramVoltage(1500, false, true));
 Throws("voltage limited", "voltage_unconfirmed", () => AiGuard.CheckDramVoltage(1440, false, false));
 
+Ok("laptop CPU VDDIO", () => AiGuard.CheckLaptopCpuVddio(1200));
+Throws("laptop CPU VDDIO high", "out_of_range", () => AiGuard.CheckLaptopCpuVddio(1210));
+
 // Tests
 string[] known = { "BKT", "BBP", "SFTv4", "SNT", "SVT", "FFTv4", "N63", "VT3" };
 AiTestPlan Test(string json, int ccds = 2) => AiGuard.PlanTest(P<TestParams>(json), known, "YC018", off, ccds, 120, 3);

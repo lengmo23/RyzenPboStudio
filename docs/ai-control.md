@@ -32,7 +32,7 @@
 
 | 方法 | 参数 | 结果 |
 | --- | --- | --- |
-| `get_status` | 无 | 版本、级别、CPU 与核心（`cppc` 越高，系统越优先使用该核心）、正在运行的任务 `running`、`last_id`、中断的测试 `interrupted_test`、最近一次 CO 写入 `last_co_write`、回退步进 `co_backoff_step`。`blocked_by` 说明当前为何不能开始测试或写入，`null` 表示可以 |
+| `get_status` | 无 | 版本、级别、CPU 与核心（`laptop` 表示笔记本，`cppc` 越高，系统越优先使用该核心）、正在运行的任务 `running`、`last_id`、中断的测试 `interrupted_test`、最近一次 CO 写入 `last_co_write`、回退步进 `co_backoff_step`。`blocked_by` 说明当前为何不能开始测试或写入，`null` 表示可以 |
 | `get_monitor` | 无 | 软件最近一次采样，不额外访问硬件。窗口隐藏时停止采样，`stale` 为 `true` 表示数据已过时。`htf_limited` 为 `true` 表示正被 HTFMax 限频，`htf_cap_mhz` 是当前温度下的 HTFMax 上限，`null` 表示读不到 |
 | `get_tuning` | 无 | 从 CPU 读取的 CO / PBO / CS、各 CCD 的频率限制 `ccd_limits`（不支持时为 `null`）和各项可写范围 `limits`。`null` 表示读不到，不等于 0 |
 | `get_log` | `after`、`limit`（默认 100，最多 500） | 运行日志。下次把 `next_after` 作为 `after` 传入即可只取新内容 |
@@ -103,6 +103,7 @@ AI 只能填写内存页的目标值。写入 BIOS 必须由用户在软件中�
 - 每次都从 BIOS 当前设置重新填写，之前的目标值会被替换。
 - 任何一项超出 BIOS 范围时整次拒绝，恢复原来的目标值，不会自动改成最大值。
 - `not_filled` 是这块主板没有提供或不接受的次要设置。`adjusted` 是按 BIOS 步进取整的设置。
+- 笔记本上 CPU VDDIO 最高填 1.20 V，超过时整次拒绝。
 - `needs_cpu_vddio` 为 `true` 时，需先给 CPU VDDIO 设定数值，否则软件不允许写入 BIOS。
 
 ## 错误码
