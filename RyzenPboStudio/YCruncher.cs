@@ -176,6 +176,9 @@ internal static partial class YCruncher
     /// <summary>True when the last stress run stopped because y-cruncher crashed on launch every time.</summary>
     public static bool LaunchFailed { get; private set; }
 
+    /// <summary>Receives progress and errors of the running test.</summary>
+    public static TestReport? Report { get; set; }
+
     /// <summary>
     /// Runs the requested algorithms for the requested iterations.
     /// Automatic errors back off the mapped physical core and restart the round;
@@ -226,6 +229,7 @@ internal static partial class YCruncher
             var failed = new SortedSet<int>();
             int currentIter = 0;
             int returncode = -1;
+            Report?.SetProgress(algoLabel, 0, iterations);
 
             try
             {
@@ -301,6 +305,7 @@ internal static partial class YCruncher
                     if (mIter.Success)
                     {
                         currentIter = int.Parse(mIter.Groups[1].Value);
+                        Report?.SetProgress(algoLabel, currentIter, iterations);
                         if (currentIter >= iterations)
                         {
                             Log.Write(L.F("Reached {0} rounds, stopping the test", iterations));
@@ -369,6 +374,7 @@ internal static partial class YCruncher
                 if (silentExits >= MaxSilentExits)
                 {
                     LaunchFailed = true;
+                    Report?.Fail(TestOutcome.LaunchFailed);
                     Log.Write(L.F("y-cruncher crashed on launch {0} times in a row; test stopped. Check that the Visual C++ runtime is fully installed", MaxSilentExits), "ERROR");
                     return (false, current);
                 }
@@ -403,6 +409,8 @@ internal static partial class YCruncher
         {
             // Manual mode reports an error without changing offsets.
             Log.Write(L.T("Manual mode: failing core detected, CO not changed, test stopped"), "WARN");
+            Report?.AddEvent("core_error", phase, crashedLogical, crashedSlots);
+            Report?.Fail(TestOutcome.CoreError);
             onManualError?.Invoke(crashedSlots);
             return false;
         }
@@ -414,6 +422,8 @@ internal static partial class YCruncher
         if (atMax.Count > 0)
         {
             Log.Write(L.F("CO of failing cores [{0}] is already at the +{1} limit (no room to back off); the cause is most likely not CO, stopping this stage", string.Join(", ", atMax), Config.CoMax), "ERROR");
+            Report?.AddEvent("core_error", phase, crashedLogical, crashedSlots);
+            Report?.Fail(TestOutcome.CoLimit);
             return false;
         }
 
@@ -421,11 +431,13 @@ internal static partial class YCruncher
         foreach (int slot in crashedSlots)
             if (slot >= 0 && slot < current.Count) current[slot] = Math.Min(Config.CoMax, current[slot] + Config.StepOnError);
         Log.WriteCo(L.F("Failing cores CO +{0}:", Config.StepOnError), current, before);
+        Report?.AddEvent("core_error", phase, crashedLogical, crashedSlots, before, current);
 
         // Persist offsets before applying them so crash recovery can recover the write.
         if (!Tuning.Apply(current, mode, phase, "backoff"))
         {
             Log.Write(L.T("Failed to apply CO"), "ERROR");
+            Report?.Fail(TestOutcome.WriteFailed);
             return false;
         }
         return true;
@@ -444,6 +456,8 @@ internal static partial class YCruncher
         {
             // A process crash in manual mode also leaves CO unchanged.
             Log.Write(L.T("Manual mode: y-cruncher crashed (treated as CO instability), CO not changed, test stopped"), "WARN");
+            Report?.AddEvent("crash", phase, [], []);
+            Report?.Fail(TestOutcome.CoreError);
             onManualError?.Invoke(new List<int>());
             return false;
         }
@@ -468,13 +482,17 @@ internal static partial class YCruncher
             Log.Write(scopeCores is { Count: > 0 }
                 ? L.F("y-cruncher crashed, but every core in the test scope is already at the +{0} CO limit (no room to back off); the cause is most likely not CO, stopping this stage", Config.CoMax)
                 : L.F("y-cruncher crashed, but every core is already at the +{0} CO limit (no room to back off); the cause is most likely not CO, stopping this stage", Config.CoMax), "ERROR");
+            Report?.AddEvent("crash", phase, [], []);
+            Report?.Fail(TestOutcome.CoLimit);
             return false;
         }
 
         Log.WriteCo(L.F("y-cruncher crashed, affected cores CO +{0}:", Config.StepOnError), current, before, "WARN");
+        Report?.AddEvent("crash", phase, [], [], before, current);
         if (!Tuning.Apply(current, mode, phase, "yc-crash-backoff"))
         {
             Log.Write(L.T("Failed to apply CO"), "ERROR");
+            Report?.Fail(TestOutcome.WriteFailed);
             return false;
         }
         return true;

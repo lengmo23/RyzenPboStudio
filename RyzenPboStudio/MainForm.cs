@@ -69,7 +69,9 @@ internal sealed partial class MainForm : Form, IMessageFilter
     private volatile bool _restartRequested; // A manual CO or CS change during the test asked to rerun it from the start.
     private volatile string? _restartReason; // What was changed: "CO" or "Curve Shaper".
     private Task? _testTask;
+    private bool _testActive; // From Start until TestFinished has cleaned up; UI thread only.
     private bool _testCompletedNormally;
+    private TestReport? _testReport;
     private string _testMode = "VT3";
     private string _selectedMode = "VT3";
     private int _durationSeconds = Config.DefaultDuration;
@@ -2733,12 +2735,20 @@ internal sealed partial class MainForm : Form, IMessageFilter
         cell.Value = Math.Clamp(v, (int)cell.Minimum, (int)cell.Maximum);
     }
 
+    /// <summary>Reports that the running measurement must finish before tuning values can change.</summary>
+    private bool BlockedByMeasurement()
+    {
+        if (_measureTask is not { IsCompleted: false }) return false;
+        SetStatus(L.T("A measurement is running; apply after it finishes"), Theme.Warn);
+        return true;
+    }
+
     private bool _coApplying;
     private bool _changePromptMuted; // The mid-test change prompt stays muted until the app exits.
 
     private async void OnCoApply()
     {
-        if (_coApplying || _bootApplying || !_editorsReady) return;
+        if (_coApplying || _bootApplying || !_editorsReady || BlockedByMeasurement()) return;
         _coApplying = true;
         try
         {
@@ -2746,11 +2756,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
             // Manual changes during a test do not take ownership; crash recovery still backs off one step.
             bool testRunning = _testTask is { IsCompleted: false };
             string reason = testRunning ? Journal.ManualInTest : Journal.ManualTakeover;
-            SetStatus(L.T("Writing CO..."), Theme.Warn);
-            long started = Environment.TickCount64;
-            // Per-core write and readback can take seconds while the SMU is busy under load.
-            bool ok = await Task.Run(() => Tuning.Apply(vals, "MANUAL", null, reason));
-            double secs = (Environment.TickCount64 - started) / 1000.0;
+            var (ok, secs) = await WriteCoAsync(vals, "MANUAL", reason);
             Log.WriteCo(ok ? L.F("Manual CO apply ({0:F1} s):", secs) : L.F("Manual CO apply failed ({0:F1} s):", secs),
                         vals, level: ok ? "INFO" : "ERROR");
             if (IsDisposed) return;
@@ -2780,6 +2786,15 @@ internal sealed partial class MainForm : Form, IMessageFilter
         {
             _coApplying = false;
         }
+    }
+
+    private async Task<(bool ok, double secs)> WriteCoAsync(List<int> vals, string mode, string reason)
+    {
+        SetStatus(L.T("Writing CO..."), Theme.Warn);
+        long started = Environment.TickCount64;
+        // Per-core write and readback can take seconds while the SMU is busy under load.
+        bool ok = await Task.Run(() => Tuning.Apply(vals, mode, null, reason));
+        return (ok, (Environment.TickCount64 - started) / 1000.0);
     }
 
     /// <summary>After a manual CO or CS change during a test, asks whether to rerun it from the first step and round.</summary>
@@ -2839,12 +2854,36 @@ internal sealed partial class MainForm : Form, IMessageFilter
         Log.Write(L.T("CO profile loaded (not applied; click Apply to confirm)"));
     }
 
+    /// <summary>PBO values to write; null leaves one unchanged.</summary>
+    private sealed record PboWrite(uint? FMax, uint? Ppt, uint? Edc, uint? Tdc, uint? Scalar);
+
+    /// <summary>Result per value, null when it was not written; Cppc is false when MaxPerf could not be put back.</summary>
+    private sealed record PboWriteResult(bool? FMax, bool? Ppt, bool? Edc, bool? Tdc, bool? Scalar, bool Cppc)
+    {
+        public bool Ok => FMax != false && Ppt != false && Edc != false && Tdc != false && Scalar != false && Cppc;
+    }
+
+    /// <summary>Writes off the UI thread: the writes wait for IoLock, which a CO write or the monitor may hold.</summary>
+    private static Task<PboWriteResult> WritePboAsync(PboWrite w, string context) => Task.Run(() =>
+    {
+        // CPPC MaxPerf in effect (board limit, Per-Core Limit); an FMax / PPT write can replace it.
+        var cppcBefore = CppcLimit.Snapshot();
+        static bool? Put(uint? value, Func<uint, bool> set) => value is { } v ? set(v) : null;
+        var r = new PboWriteResult(
+            Put(w.FMax, RyzenSmu.SetFMax),
+            Put(w.Ppt, RyzenSmu.SetPptLimit),
+            Put(w.Edc, RyzenSmu.SetEdcLimit),
+            Put(w.Tdc, RyzenSmu.SetTdcLimit),
+            Put(w.Scalar, RyzenSmu.SetPboScalar), true);
+        return r with { Cppc = cppcBefore == null || CppcLimit.RestoreSnapshot(cppcBefore, context) };
+    });
+
     /// <summary>Applies FMax, PPT, EDC, and TDC limits together.</summary>
     private bool _pboApplying;
 
     private async void OnPboApply()
     {
-        if (_pboApplying || _bootApplying || !_editorsReady) return;
+        if (_pboApplying || _bootApplying || !_editorsReady || BlockedByMeasurement()) return;
         _pboApplying = true;
         try
         {
@@ -2857,36 +2896,23 @@ internal sealed partial class MainForm : Form, IMessageFilter
             bool writeScalar = _scalarWritable && _scalarDirty;
             bool fmaxWritable = _fmaxWritable;
             SetStatus(L.T("Writing PBO limits..."), Theme.Warn);
-            // Off the UI thread: the writes wait for IoLock, which a CO write or the monitor may hold.
-            var (okF, okP, okE, okT, okS, okC) = await Task.Run(() =>
-            {
-                // CPPC MaxPerf in effect (board limit, Per-Core Limit); an FMax / PPT write can replace it.
-                var cppcBefore = CppcLimit.Snapshot();
-                var r = (
-                    // Zen3 has no FMax write message; sending message ID 0 would be unsafe.
-                    !fmaxWritable || RyzenSmu.SetFMax(fmax),
-                    RyzenSmu.SetPptLimit(ppt),
-                    RyzenSmu.SetEdcLimit(edc),
-                    RyzenSmu.SetTdcLimit(tdc),
-                    !writeScalar || RyzenSmu.SetPboScalar(scalar));
-                bool c = cppcBefore == null || CppcLimit.RestoreSnapshot(cppcBefore, L.T("PBO Apply"));
-                return (r.Item1, r.Item2, r.Item3, r.Item4, r.Item5, c);
-            });
-            if (writeScalar && okS) _scalarDirty = false;
-            bool ok = okF && okP && okE && okT && okS && okC;
+            // Zen3 has no FMax write message; sending message ID 0 would be unsafe.
+            var done = await WritePboAsync(new PboWrite(fmaxWritable ? fmax : null, ppt, edc, tdc, writeScalar ? scalar : null), L.T("PBO Apply"));
+            if (done.Scalar == true) _scalarDirty = false;
+            bool ok = done.Ok;
             // Record what was written so crash recovery restores the latest limits, even when changed mid-test.
             var rec = PboJournal.ReadLast() ?? new PboSnapshot();
-            if (fmaxWritable && okF) rec.FMax = fmax;
-            if (okP) rec.Ppt = (int)ppt;
-            if (okE) rec.Edc = (int)edc;
-            if (okT) rec.Tdc = (int)tdc;
+            if (done.FMax == true) rec.FMax = fmax;
+            if (done.Ppt == true) rec.Ppt = (int)ppt;
+            if (done.Edc == true) rec.Edc = (int)edc;
+            if (done.Tdc == true) rec.Tdc = (int)tdc;
             PboJournal.Record(rec, PboJournal.ManualApply);
             string fmaxPart = fmaxWritable ? $"FMax {fmax} MHz / " : L.T("FMax skipped (unsupported) / ");
             string scalarPart = !_scalarWritable ? L.T(" / Scalar skipped (unsupported)")
                               : writeScalar ? $" / Scalar {scalarText}" : L.T(" / Scalar unchanged");
             Log.Write(L.T("Applied PBO limits: ") + $"{fmaxPart}PPT {ppt} W / EDC {edc} A / TDC {tdc} A{scalarPart}" +
                       (ok ? "" : L.T(" (some writes failed, see above)")));
-            if (!okP && !okE && !okT) Log.Write(RyzenSmu.InterfaceLockedHint, "WARN");
+            if (done is { Ppt: false, Edc: false, Tdc: false }) Log.Write(RyzenSmu.InterfaceLockedHint, "WARN");
             if (IsDisposed) return;
             SetStatus(ok ? L.T("PBO limits applied (FMax/PPT/EDC/TDC/Scalar)") : L.T("PBO limits partly failed"),
                       ok ? Theme.Success : Theme.Danger);
@@ -2908,7 +2934,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
 
     private async void OnCsApply()
     {
-        if (_csApplying || _bootApplying || !_editorsReady) return;
+        if (_csApplying || _bootApplying || !_editorsReady || BlockedByMeasurement()) return;
         _csApplying = true;
         try
         {
@@ -3381,7 +3407,12 @@ internal sealed partial class MainForm : Form, IMessageFilter
     private void StartTest(object? sender, EventArgs e)
     {
         // FMax support is still unknown until the startup reads finish.
-        if (!_editorsReady) return;
+        if (!_editorsReady || _testActive) return;
+        if (sender == _startBtn && (_coApplying || _pboApplying || _csApplying))
+        {
+            SetStatus(L.T("Settings are being written; wait for it to finish"), Theme.Warn);
+            return;
+        }
         _startBtn.Enabled = false;
 
         if (!TryReadSettings(out int duration, out int singleRounds))
@@ -3409,10 +3440,25 @@ internal sealed partial class MainForm : Form, IMessageFilter
             return;
         }
 
+        if (sender == _startBtn) AutoStart.ResetResumeCount();   // manual start resets the auto-resume streak
+        bool restarted = _testReport?.Snapshot().Outcome == TestOutcome.Restarted;
+        BeginTest(duration, singleRounds, _multi.Clone(),
+                  Workspace.WasInterrupted() ? "resume" : restarted && sender != _startBtn ? _testReport!.Source : "user");
+    }
+
+    /// <summary>Starts the selected test on its own thread once every check has passed.</summary>
+    private void BeginTest(int duration, int singleRounds, MultiTestSettings plan, string source)
+    {
+        var report = new TestReport(source);
+        if (_testReport?.Snapshot() is { Outcome: TestOutcome.Restarted, SupersededBy: null }) _testReport.SetSupersededBy(report.Id);
+        _testReport = report;
+        YCruncher.Report = report;
+        _testActive = true;
+
         _testMode = SelectedMode();
         _durationSeconds = duration;
         _singleRounds = singleRounds; // SEQ and COMBO use their own plan.
-        _runPlan = _multi.Clone();
+        _runPlan = plan;
         _stopRequested = false;
         _cts = new CancellationTokenSource();
 
@@ -3422,7 +3468,6 @@ internal sealed partial class MainForm : Form, IMessageFilter
         string scopeText = ScopeLabel(_testScope, _scopeCcd);
         SetStatus(L.F("Running · Mode {0} · Scope {1}{2}", _testMode, scopeText, perRound), Theme.Warn);
 
-        if (sender == _startBtn) AutoStart.ResetResumeCount();   // manual start resets the auto-resume streak
         _testTask = Task.Run(RunTestThread);
     }
 
@@ -3604,6 +3649,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
         string? seqResumePhase = null;
         List<int> offsets;
         int testRound = 0;
+        var report = _testReport!;
 
         if (interrupted && (lastApplied != null || prev != null))
         {
@@ -3644,15 +3690,18 @@ internal sealed partial class MainForm : Form, IMessageFilter
                 if (enabled.All(i => offsets[i] >= Config.CoMax))
                 {
                     Log.Write(L.F("Crash recovery: every core is already at the +{0} CO limit (no room to back off); the cause is most likely not CO, stopping the test", Config.CoMax), "ERROR");
+                    report.Fail(TestOutcome.CoLimit);
                     return false;
                 }
                 foreach (int i in enabled) offsets[i] = Math.Min(Config.CoMax, offsets[i] + Config.StepOnError);
                 Log.WriteCo(L.F("Crash recovery, all cores CO +{0}:", Config.StepOnError), offsets, preRecovery, "WARN");
+                report.AddEvent("crash_recovery", _testMode, [], enabled, preRecovery, offsets);
             }
 
             if (!Tuning.Apply(offsets, _testMode, seqResumePhase, "crash-recovery"))
             {
                 Log.Write(L.T("Crash recovery failed to set CO"), "ERROR");
+                report.Fail(TestOutcome.WriteFailed);
                 return false;
             }
             RestoreCsAfterCrash();
@@ -3707,6 +3756,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
         int scopeEnd = eachCcd ? CoreTopology.CcdCount - 1 : 0;
 
         // Rough y-cruncher run time of the remaining plan, without back-off reruns; YC018's time depends on the CPU.
+        int? estimatedSeconds = null;
         if (_testMode != YCruncher.BenchMode)
         {
             int seqStart = Math.Max(0, _runPlan.Sequence.FindIndex(p => p.Test == seqResumePhase));
@@ -3718,7 +3768,10 @@ internal sealed partial class MainForm : Form, IMessageFilter
             };
             long seconds = PassSeconds(true) + PassSeconds(false) * (scopeEnd - scopeStart);
             Log.Write(L.F("Estimated {0} minutes; failing cores add more time", (seconds + 59) / 60));
+            estimatedSeconds = (int)Math.Min(seconds, int.MaxValue);
         }
+        report.SetPlan(_testMode, _testScope == "CCD" ? $"CCD{_scopeCcd}" : _testScope,
+                       _testScope == "CUSTOM" ? new List<int>(_customCores) : null, estimatedSeconds);
 
         bool allPassed = true;
         for (int pass = scopeStart; pass <= scopeEnd; pass++)
@@ -3848,6 +3901,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
 
         // Include CO applied manually during the test, which the stress loop only reads back on backoff.
         YCruncher.RefreshBaselineFromCpu(offsets, log: false);
+        report.SetCo(offsets);
 
         if (_restartRequested)
         {
@@ -3942,6 +3996,10 @@ internal sealed partial class MainForm : Form, IMessageFilter
         SetStatus(L.T("Cleaning up processes..."), Theme.Warn);
         YCruncher.Kill();
 
+        _testActive = false;
+        _testReport!.Finish(_restartRequested ? TestOutcome.Restarted
+                            : _stopRequested ? TestOutcome.Stopped
+                            : _testCompletedNormally ? TestOutcome.Passed : null);
         SetControlsEnabled(true);
         _stopBtn.Enabled = false;
         if (_restartRequested)
@@ -3973,6 +4031,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
     private PillButton _alignBtn = null!;
     private CancellationTokenSource? _measureCts;
     private Task? _measureTask;
+    private MeasureReport? _measureReport;
     private readonly ResultsPanel _resultsPanel = new() { Dock = DockStyle.Fill };
 
     private void InitMeasureButtons()
@@ -4000,8 +4059,15 @@ internal sealed partial class MainForm : Form, IMessageFilter
         _alignBtn.Margin = new Padding(0);
         _tips.SetToolTip(_scbBtn, L.T("Runs a single-core load on each core and measures its frequency / effective frequency / voltage at the current CO"));
         _tips.SetToolTip(_alignBtn, L.T("Sets every core's CO to the start value and measures each core's frequency and voltage; per CCD, the CPPC-top core with the lowest voltage at the same frequency is the reference, and CO is lowered step by step to align voltages\nThen lowers CO per CCD to find the single-core frequency plateau, re-measures all cores and fine-tunes cores that run low; cores with computation errors are backed off and no longer lowered"));
-        _scbBtn.Click += (_, _) => StartMeasure(L.T("Single Core Boost"), (win, ct) => SingleCoreBoost.Run(_monitorView, win, ct));
+        _scbBtn.Click += (_, _) => StartSingleCoreBoost("user");
         _alignBtn.Click += (_, _) => OnAlignClick();
+    }
+
+    private void StartSingleCoreBoost(string source)
+    {
+        var report = new MeasureReport(source);
+        if (StartMeasure(L.T("Single Core Boost"), (win, ct) => SingleCoreBoost.Run(_monitorView, win, report.AddRow, ct), report.Finish))
+            _measureReport = report;
     }
 
     private void OnAlignClick()
@@ -4019,13 +4085,18 @@ internal sealed partial class MainForm : Form, IMessageFilter
 
     /// <summary>Runs a single-core measurement in the background, results shown on the TESTING page. Mutually exclusive
     /// with stress tests; the stop button cancels it. The offset poll timer is paused so it does not wake cores.</summary>
-    private void StartMeasure(string title, Func<ResultsPanel, CancellationToken, bool> work)
+    private bool StartMeasure(string title, Func<ResultsPanel, CancellationToken, bool> work, Action<MeasureOutcome>? finished = null)
     {
-        if (_testTask is { IsCompleted: false } || _measureTask is { IsCompleted: false }) return;
+        if (_testActive || _measureTask is { IsCompleted: false }) return false;
+        if (_coApplying || _pboApplying || _csApplying)
+        {
+            SetStatus(L.T("Settings are being written; wait for it to finish"), Theme.Warn);
+            return false;
+        }
         if (!SingleCoreBoost.IsSupported)
         {
             ThemedDialog.Show(this, L.T("The CPU does not support AVX2 / FMA, so the single-core load cannot run."), title);
-            return;
+            return false;
         }
 
         var cts = new CancellationTokenSource();
@@ -4047,6 +4118,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
                 bool cancelled = cts.IsCancellationRequested;
                 if (cancelled) Log.Write(L.F("{0} cancelled", title), "WARN");
                 win.Finish(cancelled ? L.T("Cancelled") : ok ? L.T("Done") : L.T("Failed, see the run log"), ok && !cancelled);
+                finished?.Invoke(cancelled ? MeasureOutcome.Stopped : ok ? MeasureOutcome.Done : MeasureOutcome.Failed);
                 Ui(() =>
                 {
                     SetControlsEnabled(true);
@@ -4055,8 +4127,8 @@ internal sealed partial class MainForm : Form, IMessageFilter
                 });
             }
         });
+        return true;
     }
-
 
     private void SetStatus(string text, Color color)
     {

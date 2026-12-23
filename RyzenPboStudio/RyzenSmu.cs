@@ -201,25 +201,34 @@ internal static class RyzenSmu
     /// <summary>Reads all physical-core CO offsets; failed reads produce zero.</summary>
     public static List<int> ReadOffsets(int numCores)
     {
-        try
-        {
-            lock (IoLock)
-            {
-                var cpu = GetCpu();
-                var result = new List<int>(numCores);
-                for (int i = 0; i < numCores; i++)
-                {
-                    if (IsSlotDisabledNoLock(cpu, i)) { result.Add(0); continue; }
-                    var (ccd, core) = MapIndex(cpu, i);
-                    result.Add(TryReadMargin(cpu, ccd, core) ?? 0);
-                }
-                return result;
-            }
-        }
+        try { return ReadMargins(numCores).Select(m => m ?? 0).ToList(); }
         catch (Exception e)
         {
             Log.Write(L.F("Failed to read CO: {0}, using 0", e.Message), "WARN");
             return Enumerable.Repeat(0, numCores).ToList();
+        }
+    }
+
+    /// <summary>Reads all physical-core CO offsets; fused-off cores and failed reads are null.</summary>
+    public static List<int?> TryReadOffsets(int numCores)
+    {
+        try { return ReadMargins(numCores); }
+        catch { return Enumerable.Repeat<int?>(null, numCores).ToList(); }
+    }
+
+    private static List<int?> ReadMargins(int numCores)
+    {
+        lock (IoLock)
+        {
+            var cpu = GetCpu();
+            var result = new List<int?>(numCores);
+            for (int i = 0; i < numCores; i++)
+            {
+                if (IsSlotDisabledNoLock(cpu, i)) { result.Add(null); continue; }
+                var (ccd, core) = MapIndex(cpu, i);
+                result.Add(TryReadMargin(cpu, ccd, core));
+            }
+            return result;
         }
     }
 

@@ -450,7 +450,7 @@ internal sealed class SingleCoreBoost : IDisposable
     }
 
     /// <summary>Button flow: measure every usable core once, fill the window and log a summary.</summary>
-    public static bool Run(MonitorView? monitor, ResultsPanel win, CancellationToken ct)
+    public static bool Run(MonitorView? monitor, ResultsPanel win, Action<ScbRow> onRow, CancellationToken ct)
     {
         Log.Write(L.T("Single Core Boost started"));
         using var scb = Open(monitor);
@@ -466,6 +466,7 @@ internal sealed class SingleCoreBoost : IDisposable
                 done++;
                 win.AddRow(scb.Cells(r), RowColor(r));
                 scb.LogRow(r);
+                onRow(r);
             }, ct);
 
         string text = scb.Summary(rows, ct.IsCancellationRequested);

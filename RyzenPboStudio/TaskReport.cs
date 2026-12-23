@@ -1,0 +1,107 @@
+namespace RyzenPboStudio;
+
+/// <summary>How a stress test ended. Values from CoreError on are the failures a test can stop on by itself.</summary>
+internal enum TestOutcome { Running, Passed, Stopped, Restarted, CoreError, CoLimit, WriteFailed, LaunchFailed, Error }
+
+internal sealed record CoChange(int Core, int From, int To);
+
+/// <summary>An error found during a test. Cores are SMU slots; empty when y-cruncher crashed without naming one.</summary>
+internal sealed record TestEvent(DateTime Time, string Kind, string Test, List<int> LogicalCores, List<int> Cores, List<CoChange> CoChanges);
+
+internal sealed record TestReportData(
+    string Id, string Source, TestOutcome Outcome, DateTime StartedAt, DateTime? FinishedAt,
+    string? Mode, string? Scope, List<int>? ScopeCores, int? EstimatedSeconds,
+    string? CurrentTest, int Round, int Rounds, List<TestEvent> Events, List<int>? Co, string? SupersededBy);
+
+/// <summary>Progress and result of one stress test, written by the test thread and read from any thread.</summary>
+internal sealed class TestReport(string source)
+{
+    private readonly object _lock = new();
+    private TestReportData _data = new(ReportId.New("test"), source, TestOutcome.Running, DateTime.Now, null,
+                                       null, null, null, null, null, 0, 0, new(), null, null);
+
+    public string Id => _data.Id;
+    public string Source => _data.Source;
+
+    public TestReportData Snapshot()
+    {
+        lock (_lock) return _data with { Events = new(_data.Events) };
+    }
+
+    private void Set(Func<TestReportData, TestReportData> change)
+    {
+        lock (_lock) _data = change(_data);
+    }
+
+    public void SetPlan(string mode, string scope, List<int>? scopeCores, int? estimatedSeconds) =>
+        Set(d => d with { Mode = mode, Scope = scope, ScopeCores = scopeCores, EstimatedSeconds = estimatedSeconds });
+
+    public void SetProgress(string test, int round, int rounds) =>
+        Set(d => d with { CurrentTest = test, Round = round, Rounds = rounds });
+
+    public void SetCo(IEnumerable<int> co)
+    {
+        var copy = co.ToList();
+        Set(d => d with { Co = copy });
+    }
+
+    public void AddEvent(string kind, string test, IEnumerable<int> logicalCores, IEnumerable<int> cores,
+                         IReadOnlyList<int>? before = null, IReadOnlyList<int>? after = null)
+    {
+        var changes = new List<CoChange>();
+        for (int i = 0; before != null && after != null && i < Math.Min(before.Count, after.Count); i++)
+            if (before[i] != after[i]) changes.Add(new CoChange(i, before[i], after[i]));
+        var entry = new TestEvent(DateTime.Now, kind, test, logicalCores.ToList(), cores.ToList(), changes);
+        lock (_lock) _data.Events.Add(entry);
+    }
+
+    /// <summary>Records why the test is about to stop by itself; the first reason stays.</summary>
+    public void Fail(TestOutcome reason) => Set(d => d.Outcome == TestOutcome.Running ? d with { Outcome = reason } : d);
+
+    /// <summary>Closes the report; null keeps the recorded failure, or Error when none was recorded.</summary>
+    public void Finish(TestOutcome? outcome) => Set(d => d with
+    {
+        Outcome = outcome ?? (d.Outcome == TestOutcome.Running ? TestOutcome.Error : d.Outcome),
+        FinishedAt = DateTime.Now,
+    });
+
+    public void SetSupersededBy(string id) => Set(d => d with { SupersededBy = id });
+}
+
+internal enum MeasureOutcome { Running, Done, Stopped, Failed }
+
+/// <summary>Progress and rows of one Single Core Boost run, written by the measuring thread and read from any thread.</summary>
+internal sealed class MeasureReport(string source)
+{
+    private readonly object _lock = new();
+    private readonly List<ScbRow> _rows = new();
+    private MeasureOutcome _outcome = MeasureOutcome.Running;
+    private DateTime? _finishedAt;
+
+    public string Id { get; } = ReportId.New("measure");
+    public string Source { get; } = source;
+    public DateTime StartedAt { get; } = DateTime.Now;
+
+    public void AddRow(ScbRow row)
+    {
+        lock (_lock) _rows.Add(row);
+    }
+
+    public void Finish(MeasureOutcome outcome)
+    {
+        lock (_lock) (_outcome, _finishedAt) = (outcome, DateTime.Now);
+    }
+
+    public (MeasureOutcome Outcome, DateTime? FinishedAt, List<ScbRow> Rows) Snapshot()
+    {
+        lock (_lock) return (_outcome, _finishedAt, new(_rows));
+    }
+}
+
+internal static class ReportId
+{
+    private static int _count;
+
+    /// <summary>The time keeps an ID from before a restart from naming a later run.</summary>
+    public static string New(string kind) => $"{kind}-{DateTime.Now:yyyyMMdd-HHmmss}-{Interlocked.Increment(ref _count)}";
+}
