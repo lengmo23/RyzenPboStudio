@@ -15,6 +15,7 @@ internal sealed partial class MainForm : IAiHost
     private Action? _aiRestoreSelection;                // Puts the user's test choices back after an AI test.
     private string? _aiCpuName;
     private bool? _aiLaptop;
+    private int? _aiStockFmax;   // 0 when this CPU offers no reading.
     private readonly Dictionary<int, (Dictionary<int, (int MaxPerf, int Highest)> Before, int Mhz)> _aiLimits = new();   // CCD limits set by AI.
 
     public AiLevel AiLevel => _aiLevel;
@@ -157,6 +158,7 @@ internal sealed partial class MainForm : IAiHost
     {
         _aiCpuName ??= await Task.Run(() => SystemInfo.GetCpuName() ?? "");
         _aiLaptop ??= await Task.Run(SystemInfo.IsLaptop);
+        _aiStockFmax ??= await Task.Run(() => RyzenSmu.TryReadBoostBaseline(out int mhz) ? mhz : 0);
         var disabled = await Task.Run(DisabledSlots);
         var cppc = _monitorView?.CppcPerf ?? [];
         bool interrupted = !_testActive && Workspace.WasInterrupted();
@@ -171,6 +173,7 @@ internal sealed partial class MainForm : IAiHost
             {
                 name = _aiCpuName,
                 laptop = _aiLaptop,
+                stock_fmax_mhz = _aiStockFmax > 0 ? _aiStockFmax : null,
                 ccds = CoreTopology.CcdCount,
                 cores = disabled.Select((off, i) => new
                 {
