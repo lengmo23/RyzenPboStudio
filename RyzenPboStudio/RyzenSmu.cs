@@ -824,8 +824,8 @@ internal static class RyzenSmu
         }
     }
 
-    // Granite Ridge SMN fuse storing the stock FMax boost baseline in 25 MHz units at bits [26:19].
-    private const uint GraniteRidgeBoostFuse = 0x0005D584;
+    // Raphael and Granite Ridge SMN fuse storing the stock FMax boost baseline in 25 MHz units at bits [26:19].
+    private const uint BoostFuse = 0x0005D584;
 
     /// <summary>True on Zen 5 desktop (Granite Ridge), where FMax fuse decoding is verified.</summary>
     public static bool IsGraniteRidge()
@@ -834,7 +834,7 @@ internal static class RyzenSmu
         catch { return false; }
     }
 
-    /// <summary>Reads the Granite Ridge stock boost baseline in MHz for converting FMax to BIOS Boost Override.</summary>
+    /// <summary>Reads the stock FMax in MHz on Zen 4 and Zen 5 desktop; an implausible value counts as unreadable.</summary>
     public static bool TryReadBoostBaseline(out int baselineMHz)
     {
         baselineMHz = 0;
@@ -843,12 +843,12 @@ internal static class RyzenSmu
             lock (IoLock)
             {
                 var cpu = GetCpu();
-                if (cpu.info.codeName != Cpu.CodeName.GraniteRidge) return false;
+                if (cpu.info.codeName is not (Cpu.CodeName.Raphael or Cpu.CodeName.GraniteRidge)) return false;
                 uint raw = 0;
-                if (!cpu.ReadDwordEx(GraniteRidgeBoostFuse, ref raw)) return false;
+                if (!cpu.ReadDwordEx(BoostFuse, ref raw)) return false;
                 if (raw is 0 or uint.MaxValue) return false;
                 int mhz = (int)(((raw >> 19) & 0xFF) * 25);
-                if (mhz <= 0) return false;
+                if (mhz is < 4000 or > 6500) return false;
                 baselineMHz = mhz;
                 return true;
             }
