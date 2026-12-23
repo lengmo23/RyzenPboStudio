@@ -1,0 +1,272 @@
+using System.IO.Pipes;
+using System.Security.AccessControl;
+using System.Security.Principal;
+using System.Text;
+using System.Text.Json;
+using RyzenPboStudio;
+
+int passed = 0, failed = 0;
+void Check(string name, bool ok, string? detail = null)
+{
+    if (ok) passed++; else failed++;
+    if (!ok) Console.WriteLine($"FAIL {name}{(detail == null ? "" : ": " + detail)}");
+}
+void Throws(string name, string code, Action action)
+{
+    try { action(); Check(name, false, "no error"); }
+    catch (AiException e) { Check(name, e.Code == code, $"{e.Code}: {e.Message}"); }
+}
+static T P<T>(string json) where T : class => AiProtocol.Parse<T>(JsonDocument.Parse(json).RootElement.Clone());
+
+// CO
+int?[] co = { -10, -20, null, 5 };
+bool[] off = { false, false, true, false };
+List<int> Co(string json, int?[]? now = null, int min = -50) => AiGuard.PlanCo(P<CoParams>(json), now ?? co, off, min, 30);
+Check("co partial", Co("""{"cores":[{"core":0,"co":-15}]}""").SequenceEqual(new[] { -15, -20, 0, 5 }));
+Check("co raise is free", Co("""{"cores":[{"core":1,"co":30}]}""")[1] == 30);
+Throws("co step", "step_too_large", () => Co("""{"cores":[{"core":0,"co":-16}]}"""));
+Throws("co max", "out_of_range", () => Co("""{"cores":[{"core":0,"co":31}]}"""));
+Throws("co zen3 min", "out_of_range", () => Co("""{"cores":[{"core":0,"co":-31}]}""", new int?[] { -30, 0, null, 0 }, -30));
+Throws("co disabled", "invalid_params", () => Co("""{"cores":[{"core":2,"co":0}]}"""));
+Throws("co twice", "invalid_params", () => Co("""{"cores":[{"core":0,"co":-11},{"core":0,"co":-12}]}"""));
+Throws("co no such core", "invalid_params", () => Co("""{"cores":[{"core":4,"co":0}]}"""));
+Throws("co negative core", "invalid_params", () => Co("""{"cores":[{"core":-1,"co":0}]}"""));
+Throws("co missing value", "invalid_params", () => Co("""{"cores":[{"core":0}]}"""));
+Throws("co null entry", "invalid_params", () => Co("""{"cores":[null]}"""));
+Throws("co empty", "invalid_params", () => Co("{}"));
+Throws("co unread", "read_failed", () => Co("""{"cores":[{"core":0,"co":-11}]}""", new int?[] { -10, null, null, 5 }));
+Throws("co misspelled", "invalid_params", () => Co("""{"cores":[{"core":0,"offset":-11}]}"""));
+Throws("co fraction", "invalid_params", () => Co("""{"cores":[{"core":0,"co":-10.5}]}"""));
+
+// PBO
+var now = new PboValues(5700, 200, 225, 160, 1);
+PboValues Pbo(string json, PboValues? cur = null, PboValues? ceil = null) => AiGuard.PlanPbo(P<PboValues>(json), cur ?? now, ceil ?? now, 4300);
+Check("pbo only changes", Pbo("""{"ppt":180,"edc":225}""") == new PboValues(null, 180, null, null, null));
+Check("pbo back up to ceiling", Pbo("""{"ppt":200}""", now with { Ppt = 150 }).Ppt == 200);
+Throws("pbo above ceiling", "above_ceiling", () => Pbo("""{"ppt":201}"""));
+Throws("pbo scalar above ceiling", "above_ceiling", () => Pbo("""{"scalar":2}"""));
+Throws("pbo raised by user after grant", "above_ceiling", () => Pbo("""{"ppt":240}""", now with { Ppt = 250 }));
+Throws("pbo fmax step", "out_of_range", () => Pbo("""{"fmax":5690}"""));
+Throws("pbo fmax below base", "out_of_range", () => Pbo("""{"fmax":4200}"""));
+Throws("pbo ppt low", "out_of_range", () => Pbo("""{"ppt":29}"""));
+Throws("pbo zen3 fmax", "unsupported", () => Pbo("""{"fmax":4500}""", now with { Fmax = null }));
+Throws("pbo no ceiling", "above_ceiling", () => Pbo("""{"ppt":100}""", null, now with { Ppt = null }));
+Throws("pbo empty", "invalid_params", () => Pbo("{}"));
+
+// Curve Shaper
+var grid = new int[5, 3];
+grid[4, 2] = -10;
+int[,] Cs(string json) => AiGuard.PlanCs(P<CsParams>(json), grid);
+var cs = Cs("""{"cells":[{"band":"max","temp":"high","value":-15}]}""");
+Check("cs partial", cs[4, 2] == -15 && cs.Cast<int>().Count(v => v != 0) == 1 && grid[4, 2] == -10);
+Throws("cs step", "step_too_large", () => Cs("""{"cells":[{"band":"min","temp":"low","value":-6}]}"""));
+Throws("cs range", "out_of_range", () => Cs("""{"cells":[{"band":"min","temp":"low","value":31}]}"""));
+Throws("cs band", "invalid_params", () => Cs("""{"cells":[{"band":"top","temp":"low","value":0}]}"""));
+Throws("cs null", "invalid_params", () => Cs("""{"cells":[null]}"""));
+
+// Tests
+string[] known = { "BKT", "BBP", "SFTv4", "SNT", "SVT", "FFTv4", "N63", "VT3" };
+AiTestPlan Test(string json, int ccds = 2) => AiGuard.PlanTest(P<TestParams>(json), known, "YC018", off, ccds, 120, 3);
+var single = Test("""{"mode":"vt3"}""");
+Check("test defaults", single is { Mode: "VT3", Seconds: 120, Rounds: 3, Scope: "ALL", AutoAdjust: true, Steps: null });
+Check("test ccd", Test("""{"mode":"VT3","scope":"ccd","ccd":1}""") is { Scope: "CCD", Ccd: 1 });
+Check("test custom", Test("""{"mode":"VT3","scope":"custom","cores":[3,0]}""").Cores.SequenceEqual(new[] { 0, 3 }));
+Check("test seq", Test("""{"mode":"SEQ","steps":[{"test":"BKT","rounds":2,"seconds":60},{"test":"vt3"}]}""").Steps!.SequenceEqual(new[] { ("BKT", 2, 60), ("VT3", 3, 120) }));
+Check("test saved combo", Test("""{"mode":"COMBO"}""") is { ComboTests: null, ComboRounds: null, ComboSeconds: null });
+Check("test combo", Test("""{"mode":"COMBO","tests":["BKT","N63"],"seconds":90}""") is { ComboRounds: 3, ComboSeconds: 90 });
+foreach (var (name, json) in new[]
+{
+    ("mode missing", "{}"), ("mode unknown", """{"mode":"ABC"}"""), ("steps on single", """{"mode":"VT3","steps":[]}"""),
+    ("one step", """{"mode":"SEQ","steps":[{"test":"BKT"}]}"""), ("step repeats", """{"mode":"SEQ","steps":[{"test":"BKT"},{"test":"BKT"}]}"""),
+    ("null step", """{"mode":"SEQ","steps":[null,null]}"""), ("one combo", """{"mode":"COMBO","tests":["BKT"]}"""),
+    ("ccd range", """{"mode":"VT3","scope":"ccd","ccd":2}"""), ("ccd missing", """{"mode":"VT3","scope":"ccd"}"""),
+    ("cores without custom", """{"mode":"VT3","cores":[0]}"""), ("custom disabled core", """{"mode":"VT3","scope":"custom","cores":[2]}"""),
+    ("scope unknown", """{"mode":"VT3","scope":"half"}"""), ("bench scope", """{"mode":"YC018","scope":"each_ccd"}"""),
+})
+    Throws("test " + name, "invalid_params", () => Test(json));
+Throws("test one ccd", "invalid_params", () => Test("""{"mode":"VT3","scope":"each_ccd"}""", 1));
+Throws("test seconds", "out_of_range", () => Test("""{"mode":"VT3","seconds":3601}"""));
+Throws("test rounds", "out_of_range", () => Test("""{"mode":"VT3","rounds":0}"""));
+
+// Log buffer
+var log = new AiLogBuffer();
+for (int i = 1; i <= AiLogBuffer.Capacity + 10; i++) log.Add("line " + i);
+JsonElement Read(long? after, int? limit) => JsonSerializer.SerializeToElement(log.Read(after, limit), AiProtocol.Json);
+Check("log latest", Read(null, 2).GetProperty("lines")[1].GetProperty("seq").GetInt64() == AiLogBuffer.Capacity + 10);
+Check("log missed", Read(0, 5) is var r && r.GetProperty("missed").GetInt64() == 10 && r.GetProperty("next_after").GetInt64() == 15);
+Check("log nothing new", Read(AiLogBuffer.Capacity + 10, 5) is var e0 && e0.GetProperty("lines").GetArrayLength() == 0 && e0.GetProperty("next_after").GetInt64() == AiLogBuffer.Capacity + 10);
+
+// Reports
+var report = new TestReport("ai");
+report.AddEvent("core_error", "BKT", [3], [1], [0, -20], [0, -18]);
+report.Fail(TestOutcome.CoLimit);
+report.Fail(TestOutcome.WriteFailed);
+report.Finish(null);
+var data = report.Snapshot();
+Check("report keeps first failure", data.Outcome == TestOutcome.CoLimit && data.Events[0].CoChanges.Single() == new CoChange(1, -20, -18));
+Check("report without reason", new TestReport("ai") is var bare && Finish(bare) == TestOutcome.Error);
+static TestOutcome Finish(TestReport t) { t.Finish(null); return t.Snapshot().Outcome; }
+
+// Pipe
+string pipe = "RyzenPboStudio.Test." + Environment.ProcessId;
+var host = new FakeHost();
+// The default rights let only an elevated process open further instances, and this test usually is not elevated.
+var full = new PipeSecurity();
+full.AddAccessRule(new PipeAccessRule(WindowsIdentity.GetCurrent().User!, PipeAccessRights.FullControl, AccessControlType.Allow));
+var server = new AiPipeServer(host, pipe, full);
+server.Start();
+
+const string Hello = """{"id":1,"method":"hello","params":{"protocol":1,"client":"test\u0007"}}""";
+using (var c = await Client.OpenAsync(pipe))
+{
+    var hello = await c.CallAsync(Hello);
+    Check("hello", hello.GetProperty("ok").GetBoolean() && hello.GetProperty("result").GetProperty("level").GetString() == "read" && hello.GetProperty("id").GetInt32() == 1);
+    await Until(() => host.Count == 1);
+    Check("client counted, name cleaned", host.Count == 1 && host.LastClient == "test");
+    Check("read allowed", (await c.CallAsync("""{"id":"a","method":"get_status"}""")).GetProperty("result").GetProperty("method").GetString() == "get_status");
+    Check("test refused", Code(await c.CallAsync("""{"id":2,"method":"start_test","params":{"mode":"VT3"}}""")) == "not_allowed");
+    host.AiLevel = AiLevel.Test;
+    Check("level applies at once", (await c.CallAsync("""{"id":3,"method":"start_test","params":{"mode":"VT3"}}""")).GetProperty("ok").GetBoolean());
+    Check("write refused at test level", Code(await c.CallAsync("""{"id":4,"method":"apply_co","params":{}}""")) == "not_allowed");
+    host.AiLevel = AiLevel.Write;
+    Check("unknown method", Code(await c.CallAsync("""{"id":5,"method":"write_bios"}""")) == "unknown_method");
+    Check("bad json keeps connection", Code(await c.CallAsync("{nope")) == "invalid_request");
+    Check("array request", Code(await c.CallAsync("[]")) == "invalid_request");
+    Check("host error", Code(await c.CallAsync("""{"id":6,"method":"apply_pbo"}""")) == "internal_error");
+    Check("host refusal", Code(await c.CallAsync("""{"id":7,"method":"apply_cs"}""")) == "busy");
+    Check("still usable", (await c.CallAsync("""{"id":8,"method":"get_log"}""")).GetProperty("id").GetInt32() == 8);
+}
+await Until(() => host.Count == 0);
+Check("disconnect counted", host.Count == 0);
+
+using (var c = await Client.OpenAsync(pipe))
+    Check("hello required", Code(await c.CallAsync("""{"id":1,"method":"get_status"}""")) == "hello_required" && await c.ClosedAsync());
+using (var c = await Client.OpenAsync(pipe))
+    Check("protocol mismatch", Code(await c.CallAsync("""{"id":1,"method":"hello","params":{"protocol":2}}""")) == "protocol_mismatch" && await c.ClosedAsync());
+using (var c = await Client.OpenAsync(pipe))
+{
+    await c.CallAsync(Hello);
+    try { await c.SendAsync(new string('x', AiProtocol.MaxRequestBytes + 10)); } catch (IOException) { }
+    Check("oversized request closes", await c.ClosedAsync());
+}
+
+// Every slot is reusable after abrupt disconnects.
+for (int i = 0; i < 12; i++) (await Client.OpenAsync(pipe)).Dispose();
+var many = new List<Client>();
+for (int i = 0; i < 4; i++)
+{
+    many.Add(await Client.OpenAsync(pipe));
+    Check($"client {i}", (await many[i].CallAsync(Hello)).GetProperty("ok").GetBoolean());
+}
+bool fifth;
+try { (await Client.OpenAsync(pipe, 300)).Dispose(); fifth = true; } catch (TimeoutException) { fifth = false; }
+Check("fifth client waits", !fifth);
+
+// A request in flight when the server stops does not cancel the host's work.
+var slow = many[0].CallAsync("""{"id":9,"method":"apply_co"}""");
+await Until(() => host.SlowStarted);
+server.Dispose();
+bool dropped;
+try { await slow; dropped = false; } catch (IOException) { dropped = true; }
+host.Release.SetResult();
+await Until(() => host.SlowFinished);
+Check("stop drops reply, work finishes", dropped && host.SlowFinished);
+foreach (var c in many) c.Dispose();
+await Until(() => host.Count == 0);
+
+// Restart, and a name that is already taken.
+server = new AiPipeServer(host, pipe, full);
+server.Start();
+using (var c = await Client.OpenAsync(pipe)) Check("restart", (await c.CallAsync(Hello)).GetProperty("ok").GetBoolean());
+host.Errors = 0;
+var second = new AiPipeServer(host, pipe, full);
+second.Start();
+await Until(() => host.Errors > 0);
+Check("name taken is reported", host.Errors == 1);
+server.Dispose();
+
+// Default rights: a non-elevated client connects but cannot create an instance of the pipe.
+using (var guarded = new AiPipeServer(host, pipe + ".guarded"))
+{
+    guarded.Start();
+    using var c = await Client.OpenAsync(pipe + ".guarded");
+    Check("default rights: client", (await c.CallAsync(Hello)).GetProperty("ok").GetBoolean());
+    if (!new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator))
+    {
+        bool refused;
+        try { new NamedPipeServerStream(pipe + ".guarded", PipeDirection.InOut, 4).Dispose(); refused = false; }
+        catch (UnauthorizedAccessException) { refused = true; }
+        Check("default rights: no impostor", refused);
+    }
+}
+
+Console.WriteLine($"{passed} passed, {failed} failed");
+return failed == 0 ? 0 : 1;
+
+static string? Code(JsonElement reply) => reply.TryGetProperty("error", out var e) ? e.GetProperty("code").GetString() : null;
+static async Task Until(Func<bool> done)
+{
+    for (int i = 0; i < 300 && !done(); i++) await Task.Delay(10);
+}
+
+/// <summary>Stands in for the row type in SingleCoreBoost.cs, which needs the hardware layer.</summary>
+internal sealed record ScbRow;
+
+internal sealed class FakeHost : IAiHost
+{
+    public volatile bool SlowStarted, SlowFinished;
+    public volatile int Count, Errors;
+    public string LastClient = "";
+    public readonly TaskCompletionSource Release = new();
+    public AiLevel AiLevel { get; set; } = AiLevel.Read;
+    public string AiAppVersion => "V0.0.0";
+
+    public async Task<object> RunAiMethodAsync(string method, JsonElement? args)
+    {
+        if (method == "apply_pbo") throw new InvalidOperationException("boom");
+        if (method == "apply_cs") throw new AiException("busy", "busy");
+        if (method == "apply_co")
+        {
+            SlowStarted = true;
+            await Release.Task;
+            SlowFinished = true;
+        }
+        return new { method };
+    }
+
+    public void OnAiClientsChanged(int count, string client, bool connected) => (Count, LastClient) = (count, client);
+    public void OnAiError(string message) => Errors++;
+}
+
+internal sealed class Client : IDisposable
+{
+    private readonly NamedPipeClientStream _pipe;
+    private readonly StreamReader _reader;
+
+    private Client(NamedPipeClientStream pipe) => (_pipe, _reader) = (pipe, new StreamReader(pipe, new UTF8Encoding(false)));
+
+    public static async Task<Client> OpenAsync(string name, int timeout = 5000)
+    {
+        var pipe = new NamedPipeClientStream(".", name, PipeDirection.InOut, PipeOptions.Asynchronous);
+        try { await pipe.ConnectAsync(timeout); }
+        catch { pipe.Dispose(); throw; }
+        return new Client(pipe);
+    }
+
+    public Task SendAsync(string line) => _pipe.WriteAsync(Encoding.UTF8.GetBytes(line + "\n")).AsTask();
+
+    public async Task<JsonElement> CallAsync(string line)
+    {
+        await SendAsync(line);
+        string reply = await _reader.ReadLineAsync() ?? throw new IOException("closed");
+        return JsonDocument.Parse(reply).RootElement.Clone();
+    }
+
+    public async Task<bool> ClosedAsync()
+    {
+        try { return await _reader.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(3)) == null; }
+        catch (IOException) { return true; }
+    }
+
+    public void Dispose() => _pipe.Dispose();
+}
