@@ -74,7 +74,7 @@
 | 方法 | 参数 | 限制 |
 | --- | --- | --- |
 | `apply_co` | `cores: [{core, co}]`，未列出的核心不变 | 单次每核最多降低 5。Zen 3 为 -30 至 +30，其他为 -50 至 +30 |
-| `apply_pbo` | `fmax`、`ppt`、`edc`、`tdc`、`scalar`，至少一项 | 不高于用户授权写入时的数值。`fmax` 为 25 MHz 的倍数 |
+| `apply_pbo` | `fmax`、`ppt`、`edc`、`tdc`、`scalar`，至少一项 | 不高于 `get_tuning` 的 `pbo_ceiling`。台式机的 PPT / TDC / EDC 上限取授权时的数值与推荐值（单 CCD 162 / 120 / 180，双 CCD 270 / 210 / 255）中较高的一个，`fmax`、`scalar` 和笔记本不高于授权时的数值。返回的 `pbo` 是写入后的实际读数。`fmax` 为 25 MHz 的倍数 |
 | `apply_cs` | `cells: [{band, temp, value}]`，未列出的不变 | 单次每格最多降低 5，范围 -50 至 +30。`band`：`min` `low` `med` `high` `max`，`temp`：`low` `med` `high` |
 | `start_align` | `start_co`：所有核心的起始 CO | -30 至 +30，且不低于 CPU 下限 |
 | `limit_ccd` | `ccd`、`mhz`，`mhz` 为 0 时撤销 AI 设的限制 | 3000–7000 MHz，仅 Zen 4 / Zen 5 且 BIOS 开启 CPPC |
@@ -116,7 +116,7 @@ AI 只能填写内存页的目标值。写入 BIOS 必须由用户在软件中�
 | `not_allowed` | 授权级别不够 |
 | `busy` | 正在测试、测量、写入，或有弹窗等待用户 |
 | `interrupted_test` | 有中断的测试，需用户处理 |
-| `out_of_range` / `step_too_large` / `above_ceiling` | 超出范围 / 单次降幅过大 / 高于授权时的数值 |
+| `out_of_range` / `step_too_large` / `above_ceiling` | 超出范围 / 单次降幅过大 / 高于允许的 PBO 上限 |
 | `unsupported` / `read_failed` / `no_data` | CPU 不支持 / 读不到当前值 / 暂无监控数据 |
 | `not_found` / `not_running` / `not_owner` | 没有该结果 / 没有运行中的任务 / 任务不是 AI 启动的 |
 | `limited_by_user` | 用户已限制该 CCD 的频率，只能由用户修改 |

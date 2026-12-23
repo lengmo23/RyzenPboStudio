@@ -14,6 +14,8 @@ internal static class AiGuard
     /// <summary>Lowest start CO of a voltage alignment, which then lowers CO on its own down to the CPU's minimum.</summary>
     public const int AlignStartMin = -30;
     public const int CcdLimitMin = 3000, CcdLimitMax = 7000;
+    /// <summary>PPT / TDC / EDC AI may raise a desktop CPU to, even when it runs at lower stock limits such as 88 W.</summary>
+    private static readonly (int Ppt, int Tdc, int Edc) OneCcdPbo = (162, 120, 180), TwoCcdPbo = (270, 210, 255);
     /// <summary>Highest DRAM VDD / VDDQ every DDR5 PMIC applies. Above it the board and PMIC decide, and AI may not choose values of its own.</summary>
     public const int StandardDramMv = 1430;
     /// <summary>Highest CPU VDDIO AI may fill in on a laptop, 0.1 V above the AM5 default. Desktop presets use 1.40 V and more.</summary>
@@ -64,7 +66,7 @@ internal static class AiGuard
             if (now is not { } n) throw new AiException("unsupported", $"{name} cannot be read or written on this CPU.");
             if (max is not { } m) throw new AiException("above_ceiling", $"{name} had no readable value when writes were allowed, so it has no ceiling.");
             if (w < min) throw OutOfRange($"{name} {w} is below the minimum {min}.");
-            if (w > m) throw new AiException("above_ceiling", $"{name} {w} is above {m}, the value when the user allowed writes. Only the user can raise it.");
+            if (w > m) throw new AiException("above_ceiling", $"{name} {w} is above {m}, the highest value AI may write. Only the user can set more.");
             return w == n ? null : w;
         }
         return new PboValues(
@@ -73,6 +75,20 @@ internal static class AiGuard
             Check("edc", p.Edc, current.Edc, ceiling.Edc, CurrentMin),
             Check("tdc", p.Tdc, current.Tdc, ceiling.Tdc, CurrentMin),
             Check("scalar", p.Scalar, current.Scalar, ceiling.Scalar is { } s ? Math.Min(s, ScalarMax) : null, 1));
+    }
+
+    /// <summary>Highest PBO values AI may write: the ones in effect at the grant, on desktops at least the recommended power and
+    /// current limits. FMax and Scalar never go above the grant; a value the CPU does not offer stays null.</summary>
+    public static PboValues PboCeiling(PboValues granted, bool laptop, int ccds)
+    {
+        if (laptop) return granted;
+        var rec = ccds > 1 ? TwoCcdPbo : OneCcdPbo;
+        return granted with
+        {
+            Ppt = granted.Ppt is { } ppt ? Math.Max(ppt, rec.Ppt) : null,
+            Tdc = granted.Tdc is { } tdc ? Math.Max(tdc, rec.Tdc) : null,
+            Edc = granted.Edc is { } edc ? Math.Max(edc, rec.Edc) : null,
+        };
     }
 
     /// <summary>Full Curve Shaper grid to write: the requested cells changed, all others kept.</summary>

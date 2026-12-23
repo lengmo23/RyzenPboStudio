@@ -51,6 +51,14 @@ Throws("pbo fmax below base", "out_of_range", () => Pbo("""{"fmax":4200}"""));
 Throws("pbo ppt low", "out_of_range", () => Pbo("""{"ppt":29}"""));
 Throws("pbo zen3 fmax", "unsupported", () => Pbo("""{"fmax":4500}""", now with { Fmax = null }));
 Throws("pbo no ceiling", "above_ceiling", () => Pbo("""{"ppt":100}""", null, now with { Ppt = null }));
+var locked = new PboValues(5450, 88, 150, 75, 1);
+Check("pbo ceiling one ccd", AiGuard.PboCeiling(locked, false, 1) == new PboValues(5450, 162, 180, 120, 1));
+Check("pbo ceiling two ccds", AiGuard.PboCeiling(locked, false, 2) == new PboValues(5450, 270, 255, 210, 1));
+Check("pbo ceiling keeps higher", AiGuard.PboCeiling(now, false, 1) == now);
+Check("pbo ceiling laptop", AiGuard.PboCeiling(locked, true, 2) == locked);
+Check("pbo ceiling unsupported", AiGuard.PboCeiling(locked with { Fmax = null, Ppt = null }, false, 1) is { Fmax: null, Ppt: null });
+Check("pbo raise from 88 W", Pbo("""{"ppt":162,"tdc":120,"edc":180}""", locked, AiGuard.PboCeiling(locked, false, 1)) == new PboValues(null, 162, 180, 120, null));
+Throws("pbo raise too far", "above_ceiling", () => Pbo("""{"ppt":163}""", locked, AiGuard.PboCeiling(locked, false, 1)));
 Throws("pbo empty", "invalid_params", () => Pbo("{}"));
 
 // Curve Shaper

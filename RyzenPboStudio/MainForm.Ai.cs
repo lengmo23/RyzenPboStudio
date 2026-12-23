@@ -6,7 +6,7 @@ namespace RyzenPboStudio;
 internal sealed partial class MainForm : IAiHost
 {
     private volatile AiLevel _aiLevel = AppSettings.Current.SavedAiLevel;
-    private volatile PboValues? _aiPboCeiling;   // PBO values in effect when the user allowed writes.
+    private volatile PboValues? _aiPboCeiling;   // Highest PBO values AI may write, set when the user allows writes.
     private AiPipeServer? _aiServer;
     private int _aiClients;
     private readonly AiLogBuffer _aiLog = new();
@@ -37,13 +37,13 @@ internal sealed partial class MainForm : IAiHost
         PboValues? ceiling = null;
         if (level == AiLevel.Write)
         {
-            ceiling = await Task.Run(ReadPboValues);
+            ceiling = await Task.Run(() => AiGuard.PboCeiling(ReadPboValues(), SystemInfo.IsLaptop(), CoreTopology.CcdCount));
             if (owner.IsDisposed) return false;
             string limits = DescribePbo(ToSnapshot(ceiling)) + (ceiling.Scalar is { } s ? $" / Scalar {s}X" : "");
             if (!ThemedDialog.Ask(owner,
                     L.F("AI can then run tests and Voltage Alignment, write CO, PBO limits and Curve Shaper and limit CCD frequency without asking each time, until the program closes.\n\n" +
                         "• CO and Curve Shaper: lowered by at most {0} per write\n• Voltage Alignment: lowers CO step by step on its own, possibly much further\n" +
-                        "• PBO: not above the current values ({1})\n\nAI can fill in memory targets, but only you can write them to the BIOS.", AiGuard.MaxDecrease, limits),
+                        "• PBO: raised to at most {1}\n\nAI can fill in memory targets, but only you can write them to the BIOS.", AiGuard.MaxDecrease, limits),
                     L.T("Allow AI writes"), L.T("Allow"), L.T("Cancel"),
                     L.T("Unstable values can crash or restart the PC. Save your work first.")))
                 return false;
