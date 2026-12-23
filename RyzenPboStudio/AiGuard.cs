@@ -130,11 +130,12 @@ internal static class AiGuard
             : throw OutOfRange($"mhz must be {CcdLimitMin} to {CcdLimitMax}, or 0 to undo the limit.");
     }
 
-    /// <summary>Checks a memory fill: a profile or a preset, values of its own, or values on top of either.</summary>
+    /// <summary>Checks a memory fill: a profile, a preset or a config file, values of its own, or values on top of one of them.</summary>
     public static void CheckMemory(MemFillParams p)
     {
-        if (p.Profile != null && p.Preset != null) throw Bad("Give profile or preset, not both.");
-        if (p.Profile == null && p.Preset == null && p.Values is not { Count: > 0 }) throw Bad("Give profile, preset or values.");
+        int sources = (p.Profile != null ? 1 : 0) + (p.Preset != null ? 1 : 0) + (p.Config != null ? 1 : 0);
+        if (sources > 1) throw Bad("Give only one of profile, preset and config.");
+        if (sources == 0 && p.Values is not { Count: > 0 }) throw Bad("Give profile, preset, config or values.");
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var v in p.Values ?? new())
         {
@@ -148,9 +149,12 @@ internal static class AiGuard
     public static bool IsDramVoltage(string function) =>
         function.Equals("Set VDDIO", StringComparison.OrdinalIgnoreCase) || function.Equals("Set DIMM VDDQ", StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>Refuses a DRAM voltage the memory may not get, unless the user accepted that.</summary>
-    public static void CheckDramVoltage(int targetMv, bool unlocked, bool confirmed)
+    /// <summary>Refuses a DRAM voltage the memory may not get, or a high one from a config file, unless the user accepted it.</summary>
+    public static void CheckDramVoltage(int targetMv, bool unlocked, bool fromFile, bool confirmed)
     {
+        if (targetMv > StandardDramMv && fromFile && !confirmed)
+            throw new AiException("voltage_unconfirmed", $"DRAM voltage {targetMv / 1000.0:F3} V in the config file is above {StandardDramMv / 1000.0:F2} V. " +
+                                  "Ask the user, then repeat with confirm_high_voltage.");
         if (targetMv > StandardDramMv && !unlocked && !confirmed)
             throw new AiException("voltage_unconfirmed", $"DRAM voltage {targetMv / 1000.0:F3} V is above {StandardDramMv / 1000.0:F2} V and the BIOS reports high voltage as limited, " +
                                   "so the memory may get less than the timings need and fail to boot. Ask the user, then repeat with confirm_high_voltage.");
@@ -162,6 +166,11 @@ internal static class AiGuard
             throw OutOfRange($"Nothing was filled in. CPU VDDIO {targetMv / 1000.0:F3} V is above {LaptopCpuVddioMv / 1000.0:F2} V, the most AI may fill in on a laptop. " +
                              "Do not use desktop presets here; with a profile, add a lower Set APU VDDIO in values.");
     }
+
+    /// <summary>Which parts of a profile request apply.</summary>
+    public static (bool Co, bool Pbo, bool Cs) PlanProfile(ProfileParams p) =>
+        p.Co == true || p.Pbo == true || p.Cs == true ? (p.Co == true, p.Pbo == true, p.Cs == true)
+            : throw Bad("Set at least one of co, pbo and cs to true.");
 
     /// <summary>Checks a test request. SEQ without steps and COMBO without tests use the plan saved in the program.</summary>
     public static AiTestPlan PlanTest(TestParams p, IReadOnlyList<string> tests, string benchMode, IReadOnlyList<bool> disabled, int ccdCount,

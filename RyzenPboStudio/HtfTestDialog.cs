@@ -19,9 +19,99 @@ internal static class HtfTestDialog
     private const int LoadHeavyPct = 100;   // SyntheticLoad: pure brute-force path, the heaviest
     private const float ThmMarginC = 2f, ThmFallbackC = 95f;
 
+    public const int MaxSeconds = MaxLoadMs / 1000;
+
     private enum Phase { Idle, Heating, Watching }
 
     private sealed record Rec(double Sec, HtfSample S);
+
+    /// <summary>One load per logical CPU at 0 %, with the duty windows spread over their period.</summary>
+    private static List<SyntheticLoad> StartLoads()
+    {
+        int logical = Math.Min(Environment.ProcessorCount, 64);
+        var loads = new List<SyntheticLoad>();
+        try
+        {
+            for (int i = 0; i < logical; i++)
+                loads.Add(new SyntheticLoad(1UL << i, LoadHeavyPct, (double)i / logical) { DutyPct = 0 });
+            return loads;
+        }
+        catch
+        {
+            foreach (var l in loads) l.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>Whether a load that has run for <paramref name="elapsed"/> seconds is done: at the temperature limit, on a
+    /// plateau after the ramp, or at the time cap. Full load began at <paramref name="fullAt"/>, -1 before that.</summary>
+    private static bool IsDone(List<Rec> records, HtfSample? last, double now, double elapsed, double fullAt)
+    {
+        float limitC = last is { ThmLimit: > 0 } l ? l.ThmLimit - ThmMarginC : ThmFallbackC;
+        bool hot = last is { } cur && cur.Tctl >= limitC;
+        bool plateau = false;
+        if (fullAt >= 0 && now - fullAt >= PlateauMs / 1000.0 && last is { } c2)
+        {
+            var past = records.LastOrDefault(r => r.Sec <= now - PlateauMs / 1000.0);
+            plateau = past != null && c2.Tctl - past.S.Tctl < 1f;
+        }
+        return hot || plateau || elapsed >= MaxLoadMs / 1000.0;
+    }
+
+    private static int RampDuty(double elapsed) => (int)Math.Min(100, elapsed * 1000 * 100 / RampMs);
+
+    private static void LogSummary(List<Rec> records)
+    {
+        if (records.Count == 0) return;
+        var (onset, minLim, minAt) = HtfChart.Summary(records);
+        Log.Write(onset is { } t
+            ? L.F("HTFmax test: onset ≈ {0} °C, lowest Freq Limit {1} MHz at {2} °C", t, minLim.ToString("F0"), minAt.ToString("F0"))
+            : L.F("HTFmax test: no HTFmax limit seen, highest Tctl {0} °C", records.Max(r => r.S.Tctl).ToString("F1")));
+    }
+
+    /// <summary>Runs the test without its window on the calling thread. When cancelled it returns what was recorded; null
+    /// when the monitor gives no readings, without which the temperature stop cannot work.</summary>
+    public static HtfResult? Run(MonitorView monitor, CancellationToken ct)
+    {
+        var records = new List<Rec>();
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        void OnSample(HtfSample s)
+        {
+            lock (records) records.Add(new Rec(clock.Elapsed.TotalSeconds, s));
+        }
+        double silence = 10 + 3 * AppSettings.Current.MonitorIntervalMs / 1000.0;
+        List<SyntheticLoad> loads = [];
+        List<Rec> got = [];
+        monitor.HtfSampled += OnSample;
+        try
+        {
+            loads = StartLoads();
+            double fullAt = -1;
+            while (!ct.WaitHandle.WaitOne(500))
+            {
+                double now = clock.Elapsed.TotalSeconds;
+                lock (records) got = new(records);
+                if (now - (got.Count > 0 ? got[^1].Sec : 0) > silence)
+                {
+                    Log.Write(L.T("HTFmax test stopped: no monitor readings; keep the program window open"), "ERROR");
+                    return null;
+                }
+                if (IsDone(got, got.Count > 0 ? got[^1].S : null, now, now, fullAt)) break;
+                int duty = RampDuty(now);
+                foreach (var l in loads) l.DutyPct = duty;
+                if (duty == 100 && fullAt < 0) fullAt = now;
+            }
+        }
+        finally
+        {
+            monitor.HtfSampled -= OnSample;
+            foreach (var l in loads) l.Dispose();
+        }
+        if (got.Count == 0) return null;
+        LogSummary(got);
+        return new HtfResult(HtfChart.Summary(got).Onset, Math.Round(got[^1].S.Fmax), Math.Round(got.Max(r => r.S.Tctl), 1),
+            HtfChart.Table(got).Select(p => new HtfPoint(p.T, Math.Round(p.Limit), p.Cap is { } c ? Math.Round(c) : null, p.Onset)).ToList());
+    }
 
     /// <summary>Model number from the brand string, e.g. "9950X" from "AMD Ryzen 9 9950X 16-Core Processor".</summary>
     private static string CpuModel()
@@ -141,7 +231,6 @@ internal static class HtfTestDialog
 
         var phase = Phase.Idle;
         var loads = new List<SyntheticLoad>();
-        int logical = Math.Min(Environment.ProcessorCount, 64);
         var clock = System.Diagnostics.Stopwatch.StartNew();
         double phaseStart = 0, fullAt = -1;
         int duty = 0;
@@ -172,11 +261,7 @@ internal static class HtfTestDialog
         void Finish()
         {
             StopLoad();
-            var (onset, minLim, minAt) = HtfChart.Summary(records);
-            if (records.Count > 0)
-                Log.Write(onset is { } t
-                    ? L.F("HTFmax test: onset ≈ {0} °C, lowest Freq Limit {1} MHz at {2} °C", t, minLim.ToString("F0"), minAt.ToString("F0"))
-                    : L.F("HTFmax test: no HTFmax limit seen, highest Tctl {0} °C", records.Max(r => r.S.Tctl).ToString("F1")));
+            LogSummary(records);
         }
 
         void SetDuty(int pct)
@@ -190,13 +275,11 @@ internal static class HtfTestDialog
         {
             try
             {
-                for (int i = 0; i < logical; i++)
-                    loads.Add(new SyntheticLoad(1UL << i, LoadHeavyPct, (double)i / logical) { DutyPct = 0 });
+                loads.AddRange(StartLoads());
                 return true;
             }
             catch (Exception e)
             {
-                StopLoad();
                 SetPhase(Phase.Idle, e.Message, Theme.Danger);
                 return false;
             }
@@ -229,22 +312,14 @@ internal static class HtfTestDialog
             double now = Now();
             if (phase == Phase.Heating)
             {
-                float limitC = last is { ThmLimit: > 0 } l ? l.ThmLimit - ThmMarginC : ThmFallbackC;
-                bool hot = last is { } cur && cur.Tctl >= limitC;
-                bool plateau = false;
-                if (fullAt >= 0 && now - fullAt >= PlateauMs / 1000.0 && last is { } c2)
-                {
-                    var past = records.LastOrDefault(r => r.Sec <= now - PlateauMs / 1000.0);
-                    plateau = past != null && c2.Tctl - past.S.Tctl < 1f;
-                }
-                if (hot || plateau || now - phaseStart >= MaxLoadMs / 1000.0)
+                if (IsDone(records, last, now, now - phaseStart, fullAt))
                 {
                     Finish();
                     SetPhase(Phase.Idle, L.T("Done"), Theme.Success);
                 }
                 else
                 {
-                    int want = (int)Math.Min(100, (now - phaseStart) * 1000 * 100 / RampMs);
+                    int want = RampDuty(now - phaseStart);
                     if (want != duty) SetDuty(want);
                     if (want == 100 && fullAt < 0) fullAt = now;
                 }

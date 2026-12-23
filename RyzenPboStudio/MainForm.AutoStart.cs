@@ -40,11 +40,15 @@ internal sealed partial class MainForm
                 return;
             }
         }
+        SetBootApply(on);
+    }
 
+    private bool SetBootApply(bool on)
+    {
         if (!AutoStart.SetBootApply(on))
         {
             SetStatus(L.T("Failed to save the startup apply setting"), Theme.Danger);
-            return;
+            return false;
         }
         _bootApplyOn = on;
         _sideRail.BootApplyToggle.Checked = _bootApplyOn;
@@ -53,6 +57,7 @@ internal sealed partial class MainForm
             : L.T("Apply PBO at startup off"));
         SetStatus(on ? L.T("Apply PBO at startup on") : L.T("Apply PBO at startup off"), Theme.Success);
         SyncAutoStartInBackground();
+        return true;
     }
 
     private bool ConfirmBootApplyRisk(IWin32Window owner)
@@ -200,7 +205,7 @@ internal sealed partial class MainForm
                 return;
             }
 
-            var pbo = PboJournal.ReadLast(PboJournal.ManualApply);
+            var pbo = PboJournal.ReadLastSaved();
             // Off the UI thread; tests and manual Apply stay disabled until the boot values are written and read back.
             _bootApplying = true;
             SetControlsEnabled(false);

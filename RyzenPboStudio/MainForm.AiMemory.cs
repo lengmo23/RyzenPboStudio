@@ -23,6 +23,6 @@ internal sealed partial class MainForm
     {
         AiGuard.CheckMemory(p);
         var values = (p.Values ?? new()).Select(v => (v.Function!, v.Value!)).ToList();
-        return MemJson(await MemPage.AiFillAsync(p.Profile, p.Preset, null, values, p.ConfirmHighVoltage == true));
+        return MemJson(await MemPage.AiFillAsync(p.Profile, p.Preset, p.Config, values, p.ConfirmHighVoltage == true));
     }
 }

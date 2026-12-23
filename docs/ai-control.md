@@ -1,42 +1,35 @@
-# AI 控制接口（协议版本 1）
+# MCP 控制接口（协议版本 1）
 
-本机程序（例如 MCP Server）可以通过命名管道读取 AMD Ryzen PBO Studio 的数据、运行测试、写入 CO / PBO / CS，或填写内存目标值。接口默认关闭，由用户在“设置 → AI 控制”中开启。
+本机程序（例如 MCP Server）可以通过命名管道读取 AMD Ryzen PBO Studio 的数据、运行测试、写入 CO / PBO / CS、保存配置，或填写内存目标值。接口默认关闭，由用户在“设置 → MCP 控制”中打开。
 
 ## 连接
 
 - 管道名：`\\.\pipe\RyzenPboStudio.Control`，只接受本机当前用户和管理员的连接，客户端不需要管理员权限。最多同时连接 4 个客户端。
 - 每条消息是一行 UTF-8 JSON，以 `\n` 结尾。请求最长 64 KiB。同一连接上的请求按顺序处理。
-- 找不到管道，说明软件未运行、仍在启动，或“AI 控制”已关闭。
+- 找不到管道，说明软件未运行、仍在启动，或“MCP 控制”已关闭。
 
 ```json
 {"id":1,"method":"hello","params":{"protocol":1,"client":"my-client"}}
-{"id":1,"ok":true,"result":{"protocol":1,"app_version":"V4.0.5","level":"read"}}
+{"id":1,"ok":true,"result":{"protocol":1,"app_version":"V4.0.6"}}
 {"id":2,"method":"apply_co","params":{"cores":[{"core":0,"co":-15}]}}
 {"id":2,"ok":false,"error":{"code":"not_allowed","message":"..."}}
 ```
 
 第一条请求必须是 `hello`，10 秒内发出。协议版本不一致时返回 `protocol_mismatch` 并断开。新增方法或字段不改版本号，客户端应忽略不认识的结果字段。请求中不认识的参数会报错。
 
-## 授权级别
+## 授权
 
-| `level` | 设置中的名称 | 可用方法 |
-| --- | --- | --- |
-| `off` | 关闭 | 无，管道不开放 |
-| `read` | 只读 | `get_*` |
-| `test` | 允许测试 | 加上 `start_test`、`stop_test`、`start_measure` |
-| `write` | 允许写入 | 加上 `apply_co`、`apply_pbo`、`apply_cs`、`start_align`、`limit_ccd`、`fill_memory` |
-
-级别变更立即生效。“允许写入”只在本次运行有效，软件重启后降为 `read`。
+“MCP 控制”只有打开和关闭两种状态。打开时用户确认一次风险，之后全部方法可用。关闭后立即断开所有连接。开关不保存，软件每次启动都是关闭的。
 
 ## 只读方法
 
 | 方法 | 参数 | 结果 |
 | --- | --- | --- |
-| `get_status` | 无 | 版本、级别、CPU 与核心（`laptop` 表示笔记本，`stock_fmax_mhz` 是原厂 FMax，目前只有 Ryzen 7000 / 9000 台式机能读到，其他为 `null`，`cppc` 越高，系统越优先使用该核心）、正在运行的任务 `running`、`last_id`、中断的测试 `interrupted_test`、最近一次 CO 写入 `last_co_write`、回退步进 `co_backoff_step`。`blocked_by` 说明当前为何不能开始测试或写入，`null` 表示可以 |
+| `get_status` | 无 | 版本、CPU 与核心（`laptop` 表示笔记本，`stock_fmax_mhz` 是原厂 FMax，目前只有 Ryzen 7000 / 9000 台式机能读到，其他为 `null`，`cppc` 越高，系统越优先使用该核心）、正在运行的任务 `running`、`last_id`、中断的测试 `interrupted_test`、最近一次 CO 写入 `last_co_write`、回退步进 `co_backoff_step`、两个开机应用开关 `startup`。`blocked_by` 说明当前为何不能开始测试或写入，`null` 表示可以 |
 | `get_monitor` | 无 | 软件最近一次采样，不额外访问硬件。窗口隐藏时停止采样，`stale` 为 `true` 表示数据已过时。`htf_limited` 为 `true` 表示正被 HTFmax 限频，`htf_cap_mhz` 是当前温度下的 HTFmax 上限，`null` 表示读不到。`bclk_mhz` 是核心实际外频（界面上的 BCLK2），`fmax_mhz` 以 100 MHz 外频为基准 |
 | `get_tuning` | 无 | 从 CPU 读取的 CO / PBO / CS、各 CCD 的频率限制 `ccd_limits`（不支持时为 `null`）和各项可写范围 `limits`。`null` 表示读不到，不等于 0 |
 | `get_log` | `after`、`limit`（默认 100，最多 500） | 运行日志。下次把 `next_after` 作为 `after` 传入即可只取新内容 |
-| `get_test_result` | `id`（省略则取最新） | 一次测试、测量或电压对齐的进度与结果，由 `kind` 区分（`test`、`measure`、`align`），保留本次启动后的最近 10 份。压力测试附带统计 `stats`，见下文 |
+| `get_test_result` | `id`（省略则取最新） | 一次测试、测量或电压对齐的进度与结果，由 `kind` 区分（`test`、`measure`、`align`、`htfmax`），保留本次启动后的最近 10 份。压力测试附带统计 `stats`，见下文 |
 | `get_memory` | 无 | 内存条、颗粒、PMIC、EXPO / XMP 档位 `profiles` 和 BIOS 中可调的设置 `settings` |
 | `list_memory_presets` | 无 | `dram` 文件夹中的预设：名称、频率、CL、电压。`needs_high_voltage` 表示 DRAM 电压高于 1.43 V |
 
@@ -67,23 +60,41 @@
 | `co_limit` | 报错核心的 CO 已到上限，原因多半不是 CO |
 | `write_failed` / `launch_failed` / `error` | CO 写入失败 / y-cruncher 无法启动 / 其他错误，详见日志 |
 
-`start_measure` 运行单核测量，返回 `id`。`stop_test` 停止由 AI 启动的测试、测量或电压对齐，用户启动的任务返回 `not_owner`。连接断开不会停止测试。
+- `start_measure` 运行单核测量，返回 `id`。
+- `start_htfmax` 运行 HTFmax 测试，返回 `id` 和最长用时 `max_seconds`。所有线程的负载在 4 分钟内从 0 升到 100%，到温度上限、温度不再上升或满 6 分钟时结束。结果在 `htfmax` 中：`onset_c` 是开始限频的温度（`null` 表示没有出现限频），`points` 是各温度下的频率上限，频率以 100 MHz 外频为基准。软件窗口隐藏时没有采样，测试会失败。
+- `stop_test` 停止正在运行的测试、测量、HTFmax 测试或电压对齐，包括用户启动的。HTFmax 测试窗口中的测试除外。
+- 连接断开不会停止测试。
 
 ## 写入方法
 
 | 方法 | 参数 | 限制 |
 | --- | --- | --- |
 | `apply_co` | `cores: [{core, co}]`，未列出的核心不变 | 单次每核最多降低 5。Zen 3 为 -30 至 +30，其他为 -50 至 +30 |
-| `apply_pbo` | `fmax`、`ppt`、`edc`、`tdc`、`scalar`，至少一项 | 不高于 `get_tuning` 的 `pbo_ceiling`。台式机的 PPT / TDC / EDC 上限取授权时的数值与推荐值（单 CCD 162 / 120 / 180，双 CCD 270 / 210 / 255）中较高的一个，`fmax`、`scalar` 和笔记本不高于授权时的数值。返回的 `pbo` 是写入后的实际读数。`fmax` 为 25 MHz 的倍数 |
+| `apply_pbo` | `fmax`、`ppt`、`edc`、`tdc`、`scalar`，至少一项 | 不高于 `get_tuning` 的 `pbo_ceiling`。台式机的 PPT / TDC / EDC 上限取打开 MCP 控制时的数值与推荐值（单 CCD 162 / 120 / 180，双 CCD 270 / 210 / 255）中较高的一个，`fmax`、`scalar` 和笔记本不高于打开时的数值。返回的 `pbo` 是写入后的实际读数。`fmax` 为 25 MHz 的倍数 |
 | `apply_cs` | `cells: [{band, temp, value}]`，未列出的不变 | 单次每格最多降低 5，范围 -50 至 +30。`band`：`min` `low` `med` `high` `max`，`temp`：`low` `med` `high` |
 | `start_align` | `start_co`：所有核心的起始 CO | -30 至 +30，且不低于 CPU 下限 |
 | `limit_ccd` | `ccd`、`mhz`，`mhz` 为 0 时撤销 AI 设的限制 | 3000–7000 MHz，仅 Zen 4 / Zen 5 且 BIOS 开启 CPPC |
 
 - `start_align` 立即返回 `id` 和最长用时 `max_seconds`。它先把所有核心设为 `start_co`，再自动逐步降低 CO，不受单次最多降 5 的限制，可一直降到 CPU 下限。结束后 `co` 为最终值，`cores` 为各核心最后一次有效测量。被停止时保留当时的 CO。
-- `limit_ccd` 约需十几秒，完成后才返回。限制不保存，也不用于开机应用，电脑重启后失效。用户自己设的限制返回 `limited_by_user`，不会被覆盖。
+- `limit_ccd` 约需十几秒，完成后才返回。限制在电脑重启后失效，除非用 `set_startup` 加入开机应用。软件重启后仍可用 `mhz: 0` 撤销，恢复到 AI 首次限制之前的状态。用户自己设的限制返回 `limited_by_user`，不会被覆盖。
 - `written` 为 `false` 表示与当前值相同，没有写入。`verified` 为 `false` 表示写入或回读失败，应重新读取 `get_tuning`。
-- AI 写入的数值不会用于开机应用。测试中死机或重启后，续跑仍会自动回退 CO。
+- AI 写入的数值要用 `save_profile` 保存后才会用于开机应用。测试中死机或重启后，续跑仍会自动回退 CO。
 - 测试或测量期间、有中断的测试未处理、或软件中有弹窗时，写入会被拒绝。
+
+## 配置与开机应用
+
+| 方法 | 参数 | 说明 |
+| --- | --- | --- |
+| `save_profile` | `co`、`pbo`、`cs`，至少一项为 `true` | 把 CPU 当前运行的值保存为配置，覆盖原来的配置。任何一项读不到时整次拒绝。PBO 包括 FMax / PPT / EDC / TDC，不含 Scalar |
+| `load_profile` | 同上 | 把已保存的值填入界面并返回，不写入 CPU。要生效，再用 `apply_*` 写入 |
+| `set_startup` | `apply_pbo`、`limit_ccds`，至少一项 | “开机应用 PBO”和“开机应用 CCD 限频”开关。前者需先保存 CO。后者保存当前生效的 CCD 限频。返回开机时会写入的值 |
+
+- 开机应用 PBO 会写入已保存的 CO、CS 和最近一次保存或手动应用的 PBO。返回结果中的 `saved` 就是这些值，打开前应核对。
+- 开机应用后 3 分钟内异常重启，下次开机跳过，和用户自己打开时一样。
+
+## 导出
+
+`export` 的 `what` 为 `memory` 时，把内存页的目标值导出到 `dram` 文件夹，之后也会出现在预设列表中。为 `spd` 时，把 SPD 完整报告导出到 `logs` 文件夹。返回文件路径 `path`，不覆盖已有文件。
 
 ## 内存
 
@@ -96,9 +107,10 @@ AI 只能填写内存页的目标值。写入 BIOS 必须由用户在软件中�
 | 参数 | 说明 |
 | --- | --- |
 | `profile` | EXPO / XMP 档位编号，来自 `get_memory` |
-| `preset` | 预设名称，来自 `list_memory_presets`。与 `profile` 二选一 |
-| `values` | `[{function, value}]`，单独使用，或覆盖在档位、预设之上。`function` 来自 `settings`，`value` 用界面显示的写法，例如 `"6000"`、`"1.35"`、`"36"`。DRAM VDD / VDDQ 最高 1.43 V，不能设置终端电阻和驱动强度 |
-| `confirm_high_voltage` | 用户已同意在 `limited` 时使用高于 1.43 V 的预设 |
+| `preset` | 预设名称，来自 `list_memory_presets`。`profile`、`preset`、`config` 只能选一个 |
+| `config` | 内存配置文件的 JSON 内容，支持本软件和 memoryOC 的格式 |
+| `values` | `[{function, value}]`，单独使用，或覆盖在档位、预设、配置文件之上。`function` 来自 `settings`，`value` 用界面显示的写法，例如 `"6000"`、`"1.35"`、`"36"`。DRAM VDD / VDDQ 最高 1.43 V，不能设置终端电阻和驱动强度 |
+| `confirm_high_voltage` | 用户已同意在 `limited` 时使用高于 1.43 V 的预设，或使用高于 1.43 V 的配置文件 |
 
 - 每次都从 BIOS 当前设置重新填写，之前的目标值会被替换。
 - 任何一项超出 BIOS 范围时整次拒绝，恢复原来的目标值，不会自动改成最大值。
@@ -131,14 +143,15 @@ AI 只能填写内存页的目标值。写入 BIOS 必须由用户在软件中�
 | `invalid_request` / `invalid_params` | 请求或参数格式错误 |
 | `unknown_method` | 没有这个方法 |
 | `hello_required` / `protocol_mismatch` | 未握手 / 协议版本不一致，随后断开 |
-| `not_allowed` | 授权级别不够 |
+| `not_allowed` | “MCP 控制”已关闭 |
 | `busy` | 正在测试、测量、写入，或有弹窗等待用户 |
 | `interrupted_test` | 有中断的测试，需用户处理 |
 | `out_of_range` / `step_too_large` / `above_ceiling` | 超出范围 / 单次降幅过大 / 高于允许的 PBO 上限 |
 | `unsupported` / `read_failed` / `no_data` | CPU 不支持 / 读不到当前值 / 暂无监控数据 |
-| `not_found` / `not_running` / `not_owner` | 没有该结果 / 没有运行中的任务 / 任务不是 AI 启动的 |
+| `not_found` / `not_running` | 没有该结果 / 没有运行中的任务 |
+| `not_saved` / `write_failed` | 没有可用于开机应用的配置或限频 / 文件或开关保存失败 |
 | `limited_by_user` | 用户已限制该 CCD 的频率，只能由用户修改 |
-| `voltage_unconfirmed` | DRAM 电压高于 1.43 V 且 BIOS 报告受限，需用户同意 |
+| `voltage_unconfirmed` | DRAM 电压高于 1.43 V，且 BIOS 报告受限或来自配置文件，需用户同意 |
 | `y_cruncher_missing` | 缺少 y-cruncher |
 | `internal_error` | 其他错误，详见软件日志 |
 

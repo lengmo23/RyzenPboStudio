@@ -8,7 +8,7 @@ namespace RyzenPboStudio;
 
 internal interface IAiHost
 {
-    AiLevel AiLevel { get; }
+    bool AiEnabled { get; }
     string AiAppVersion { get; }
 
     /// <summary>Runs one method of <see cref="AiProtocol.Methods"/>; an <see cref="AiException"/> becomes the error reply.</summary>
@@ -18,7 +18,7 @@ internal interface IAiHost
     void OnAiError(string message);
 }
 
-/// <summary>Serves the AI control protocol on a named pipe that only this user's processes on this PC can open.</summary>
+/// <summary>Serves the MCP control protocol on a named pipe that only this user's processes on this PC can open.</summary>
 internal sealed class AiPipeServer : IDisposable
 {
     private const int MaxClients = 4;
@@ -137,7 +137,7 @@ internal sealed class AiPipeServer : IDisposable
                 throw new AiException("protocol_mismatch", $"The program speaks protocol {AiProtocol.Version}, the client {p.Protocol}. Update " +
                                       (p.Protocol < AiProtocol.Version ? "the MCP server." : "AMD Ryzen PBO Studio."));
             string name = new((p.Client ?? "").Where(c => !char.IsControl(c)).Take(64).ToArray());
-            var result = new { protocol = AiProtocol.Version, app_version = _host.AiAppVersion, level = _host.AiLevel };
+            var result = new { protocol = AiProtocol.Version, app_version = _host.AiAppVersion };
             return (new { id, ok = true, result }, name.Length > 0 ? name : "unnamed");
         }
         catch (AiException e)
@@ -153,8 +153,8 @@ internal sealed class AiPipeServer : IDisposable
         {
             var (requestId, method, args) = ParseRequest(line);
             id = requestId;
-            if (!AiProtocol.Methods.TryGetValue(method, out var need)) throw new AiException("unknown_method", $"Unknown method \"{method}\".");
-            RequireLevel(_host.AiLevel, need);
+            if (!AiProtocol.Methods.Contains(method)) throw new AiException("unknown_method", $"Unknown method \"{method}\".");
+            RequireEnabled(_host.AiEnabled);
             // Closing the server drops the reply only; a hardware write that has begun still finishes.
             object result = await _host.RunAiMethodAsync(method, args).WaitAsync(ct);
             return new { id, ok = true, result };
@@ -170,11 +170,9 @@ internal sealed class AiPipeServer : IDisposable
         }
     }
 
-    public static void RequireLevel(AiLevel have, AiLevel need)
+    public static void RequireEnabled(bool enabled)
     {
-        if (have < need)
-            throw new AiException("not_allowed", $"AI control is set to \"{have.ToString().ToLowerInvariant()}\" in the program; this needs " +
-                                  $"\"{need.ToString().ToLowerInvariant()}\". Only the user can change it, in Settings.");
+        if (!enabled) throw new AiException("not_allowed", "MCP control is off in the program. Only the user can turn it on, in Settings.");
     }
 
     private static object Error(JsonElement? id, string code, string message) => new { id, ok = false, error = new { code, message } };

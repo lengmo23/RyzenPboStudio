@@ -35,9 +35,15 @@ internal static class CppcLimit
         [JsonPropertyName("target_mhz")] public int TargetMHz { get; set; }
         /// <summary>Logical CPU → MaxPerf written by the limit.</summary>
         [JsonPropertyName("applied")] public Dictionary<int, int> Applied { get; set; } = new();
+        /// <summary>AI limits only: MaxPerf of the threads that were limited before; the others go back to Highest.</summary>
+        [JsonPropertyName("before"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public Dictionary<int, int>? Before { get; set; }
+        /// <summary>AI limits only: written again at startup like the user's.</summary>
+        [JsonPropertyName("startup"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool Startup { get; set; }
     }
 
     private static string FilePath => Path.Combine(Workspace.ProfilesDir, "cppc_limit.json");
+    /// <summary>Limits set by AI, kept apart so they never replace the user's.</summary>
+    private static string AiFilePath => Path.Combine(Workspace.ProfilesDir, "cppc_limit_ai.json");
 
     /// <summary>Zen4 / Zen5 with CPPC enabled in the BIOS and its MSRs readable.</summary>
     public static bool IsSupported
@@ -140,28 +146,36 @@ internal static class CppcLimit
 
     // ---------- persisted state ----------
 
-    private static List<Entry> LoadEntries()
+    private static List<Entry> LoadEntries(string path)
     {
         try
         {
-            if (File.Exists(FilePath))
-                return JsonSerializer.Deserialize<List<Entry>>(File.ReadAllText(FilePath)) ?? new List<Entry>();
+            if (File.Exists(path))
+                return JsonSerializer.Deserialize<List<Entry>>(File.ReadAllText(path)) ?? new List<Entry>();
         }
         catch { /* The file only names the target MHz; whether a limit is in effect is read from the MSRs. */ }
         return new List<Entry>();
     }
 
-    private static void SaveEntries(List<Entry> list)
+    private static void SaveEntries(string path, List<Entry> list)
     {
         try
         {
-            if (list.Count == 0) { File.Delete(FilePath); return; }
-            DurableIO.WriteAllText(FilePath, JsonSerializer.Serialize(list, new JsonSerializerOptions { WriteIndented = true }));
+            if (list.Count == 0) { File.Delete(path); return; }
+            DurableIO.WriteAllText(path, JsonSerializer.Serialize(list, new JsonSerializerOptions { WriteIndented = true }));
         }
         catch (Exception e)
         {
             Log.Write(L.F("Failed to save the frequency limit state: {0}", e.Message), "WARN");
         }
+    }
+
+    /// <summary>Limits the startup apply writes: the user's, and AI's marked for startup on other CCDs.</summary>
+    private static List<Entry> StartupEntries()
+    {
+        var user = LoadEntries(FilePath);
+        return user.Concat(LoadEntries(AiFilePath).Where(e => e.Startup && user.All(u => u.Ccd != e.Ccd)))
+                   .Where(e => e.Applied.Count > 0).OrderBy(e => e.Ccd).ToList();
     }
 
     /// <summary>A core of the CCD has MaxPerf below its Highest.</summary>
@@ -170,9 +184,13 @@ internal static class CppcLimit
 
     /// <summary>Target MHz saved for the limit in effect on a CCD, or null when the saved MaxPerf values no longer
     /// match the MSRs (restart, or Windows rewrote them). The record is kept for the startup apply.</summary>
-    public static int? ActiveTarget(int ccd)
+    public static int? ActiveTarget(int ccd) => UserTarget(ccd) ?? AiTarget(ccd);
+    public static int? UserTarget(int ccd) => LiveTarget(FilePath, ccd);
+    public static int? AiTarget(int ccd) => LiveTarget(AiFilePath, ccd);
+
+    private static int? LiveTarget(string path, int ccd)
     {
-        var e = LoadEntries().FirstOrDefault(x => x.Ccd == ccd);
+        var e = LoadEntries(path).FirstOrDefault(x => x.Ccd == ccd);
         if (e == null) return null;
         bool live = e.Applied.Count > 0 && e.Applied.All(kv => ReadThread(kv.Key) is { } t && t.MaxPerf == kv.Value);
         return live ? e.TargetMHz : null;
@@ -181,7 +199,7 @@ internal static class CppcLimit
     /// <summary>Saved limits as "CCD0 5000 MHz, CCD1 4800 MHz", or null when none is saved.</summary>
     public static string? SavedSummary()
     {
-        var list = LoadEntries().Where(e => e.Applied.Count > 0).OrderBy(e => e.Ccd).ToList();
+        var list = StartupEntries();
         return list.Count == 0 ? null : string.Join(", ", list.Select(e => $"CCD{e.Ccd} {e.TargetMHz} MHz"));
     }
 
@@ -189,7 +207,7 @@ internal static class CppcLimit
     /// CCD is skipped. False when anything failed (logged).</summary>
     public static bool ApplySaved()
     {
-        var list = LoadEntries().Where(e => e.Applied.Count > 0).OrderBy(e => e.Ccd).ToList();
+        var list = StartupEntries();
         if (list.Count == 0)
         {
             Log.Write(L.T("Startup Per-Core Limit: no saved limit, skipped"), "WARN");
@@ -218,11 +236,61 @@ internal static class CppcLimit
         bool ok = true;
         foreach (int lp in Slots(ccd).SelectMany(LogicalOf))
             ok &= ReadThread(lp) is { } t && WriteThread(lp, t.Highest);
-        var list = LoadEntries();
-        if (list.RemoveAll(x => x.Ccd == ccd) > 0) SaveEntries(list);
+        Drop(FilePath, ccd);
+        Drop(AiFilePath, ccd);
         Log.Write(ok ? L.F("CCD{0} frequency limit removed", ccd) : L.F("CCD{0}: failed to remove the frequency limit", ccd),
                   ok ? "INFO" : "ERROR");
         return ok;
+    }
+
+    private static void Drop(string path, int ccd)
+    {
+        var list = LoadEntries(path);
+        if (list.RemoveAll(x => x.Ccd == ccd) > 0) SaveEntries(path, list);
+    }
+
+    // ---------- limits set by AI ----------
+
+    public static bool HasAiLimit(int ccd) => LoadEntries(AiFilePath).Any(e => e.Ccd == ccd);
+
+    /// <summary>What the CCD returns to when AI's limit is undone: the state AI found, or the current one before its first limit.</summary>
+    public static Dictionary<int, (int MaxPerf, int Highest)>? BeforeAiLimit(int ccd)
+    {
+        var lps = Slots(ccd).SelectMany(LogicalOf).ToHashSet();
+        var now = Snapshot()?.Where(t => lps.Contains(t.Key)).ToDictionary(t => t.Key, t => t.Value);
+        if (now == null || now.Count != lps.Count) return null;
+        if (LoadEntries(AiFilePath).FirstOrDefault(e => e.Ccd == ccd) is not { } own) return now;
+        return now.ToDictionary(t => t.Key, t => (own.Before?.GetValueOrDefault(t.Key, t.Value.Highest) ?? t.Value.Highest, t.Value.Highest));
+    }
+
+    /// <summary>Records the limit now in the MSRs as AI's. One marked for startup stays marked.</summary>
+    public static void SaveAiLimit(int ccd, int mhz, Dictionary<int, (int MaxPerf, int Highest)> before)
+    {
+        var list = LoadEntries(AiFilePath);
+        bool startup = list.Any(x => x.Ccd == ccd && x.Startup);
+        list.RemoveAll(x => x.Ccd == ccd);
+        list.Add(new Entry
+        {
+            Ccd = ccd, TargetMHz = mhz, Startup = startup,
+            Applied = before.Keys.Select(ReadThread).OfType<ThreadPerf>().ToDictionary(t => t.Logical, t => t.MaxPerf),
+            Before = before.Where(t => t.Value.MaxPerf < t.Value.Highest).ToDictionary(t => t.Key, t => t.Value.MaxPerf),
+        });
+        SaveEntries(AiFilePath, list);
+    }
+
+    public static bool UndoAiLimit(int ccd)
+    {
+        bool ok = BeforeAiLimit(ccd) is { } before && RestoreSnapshot(before, L.F("CCD{0} Per-Core Limit", ccd));
+        if (ok) Drop(AiFilePath, ccd);
+        return ok;
+    }
+
+    /// <summary>Includes AI's limits now in effect in the startup apply, or leaves all of them out.</summary>
+    public static void SetAiStartup(bool on)
+    {
+        var list = LoadEntries(AiFilePath);
+        foreach (var e in list) e.Startup = on && AiTarget(e.Ccd) != null;
+        SaveEntries(AiFilePath, list);
     }
 
     /// <summary>MaxPerf and Highest of every enabled CPU thread, keyed by logical CPU; null without CPPC.</summary>
@@ -271,7 +339,7 @@ internal static class CppcLimit
     {
         if (GuardPaused || !IsSupported) return false;
         bool any = false;
-        foreach (var e in LoadEntries())
+        foreach (var e in StartupEntries())
         {
             var changed = e.Applied.Where(kv => ReadThread(kv.Key) is { } t && t.MaxPerf != kv.Value).ToList();
             if (changed.Count == 0 || GuardPaused) continue;
@@ -451,7 +519,8 @@ internal static class CppcLimit
     /// <summary>Records the limit now in the MSRs under mhz, or drops the record when the CCD is not limited.</summary>
     public static void SaveLimit(int ccd, int mhz)
     {
-        var list = LoadEntries();
+        Drop(AiFilePath, ccd);
+        var list = LoadEntries(FilePath);
         list.RemoveAll(x => x.Ccd == ccd);
         if (mhz > 0 && IsLimited(ccd))
         {
@@ -460,7 +529,7 @@ internal static class CppcLimit
                 if (ReadThread(lp) is { } t) e.Applied[lp] = t.MaxPerf;
             list.Add(e);
         }
-        SaveEntries(list);
+        SaveEntries(FilePath, list);
     }
 
     /// <summary>Runs search with processor idle disabled (it measures per-core MaxPerf values through the given

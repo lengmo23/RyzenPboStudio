@@ -103,10 +103,19 @@ Throws("memory missing value", "invalid_params", () => Mem("""{"values":[{"funct
 Throws("memory own voltage", "out_of_range", () => Mem("""{"values":[{"function":"Set VDDIO","value":"1.44"}]}"""));
 Throws("memory own voltage mV", "out_of_range", () => Mem("""{"preset":"a","values":[{"function":"set dimm vddq","value":"1500"}]}"""));
 Throws("memory voltage text", "out_of_range", () => Mem("""{"values":[{"function":"Set VDDIO","value":"high"}]}"""));
-Ok("voltage at standard", () => AiGuard.CheckDramVoltage(1430, false, false));
-Ok("voltage unlocked", () => AiGuard.CheckDramVoltage(1500, true, false));
-Ok("voltage accepted", () => AiGuard.CheckDramVoltage(1500, false, true));
-Throws("voltage limited", "voltage_unconfirmed", () => AiGuard.CheckDramVoltage(1440, false, false));
+Ok("memory config file", () => Mem("""{"config":"{}","values":[{"function":"Set Tcl","value":"30"}]}"""));
+Throws("memory config and preset", "invalid_params", () => Mem("""{"config":"{}","preset":"a"}"""));
+Ok("voltage at standard", () => AiGuard.CheckDramVoltage(1430, false, true, false));
+Ok("voltage unlocked", () => AiGuard.CheckDramVoltage(1500, true, false, false));
+Ok("voltage accepted", () => AiGuard.CheckDramVoltage(1500, false, false, true));
+Throws("voltage limited", "voltage_unconfirmed", () => AiGuard.CheckDramVoltage(1440, false, false, false));
+Throws("voltage from file", "voltage_unconfirmed", () => AiGuard.CheckDramVoltage(1440, true, true, false));
+Ok("voltage from file accepted", () => AiGuard.CheckDramVoltage(1440, true, true, true));
+
+// Profiles
+Check("profile parts", AiGuard.PlanProfile(P<ProfileParams>("""{"co":true,"cs":false}""")) == (true, false, false));
+Throws("profile nothing chosen", "invalid_params", () => AiGuard.PlanProfile(P<ProfileParams>("""{"co":false}""")));
+Throws("startup misspelled", "invalid_params", () => P<StartupParams>("""{"apply_co":true}"""));
 
 Ok("laptop CPU VDDIO", () => AiGuard.CheckLaptopCpuVddio(1200));
 Throws("laptop CPU VDDIO high", "out_of_range", () => AiGuard.CheckLaptopCpuVddio(1210));
@@ -208,17 +217,16 @@ const string Hello = """{"id":1,"method":"hello","params":{"protocol":1,"client"
 using (var c = await Client.OpenAsync(pipe))
 {
     var hello = await c.CallAsync(Hello);
-    Check("hello", hello.GetProperty("ok").GetBoolean() && hello.GetProperty("result").GetProperty("level").GetString() == "read" && hello.GetProperty("id").GetInt32() == 1);
+    Check("hello", hello.GetProperty("ok").GetBoolean() && hello.GetProperty("id").GetInt32() == 1);
     await Until(() => host.Count == 1);
     Check("client counted, name cleaned", host.Count == 1 && host.LastClient == "test");
     Check("read allowed", (await c.CallAsync("""{"id":"a","method":"get_status"}""")).GetProperty("result").GetProperty("method").GetString() == "get_status");
-    Check("test refused", Code(await c.CallAsync("""{"id":2,"method":"start_test","params":{"mode":"VT3"}}""")) == "not_allowed");
-    host.AiLevel = AiLevel.Test;
-    Check("level applies at once", (await c.CallAsync("""{"id":3,"method":"start_test","params":{"mode":"VT3"}}""")).GetProperty("ok").GetBoolean());
-    Check("alignment refused at test level", Code(await c.CallAsync("""{"id":4,"method":"start_align","params":{"start_co":0}}""")) == "not_allowed");
-    Check("memory fill refused at test level", Code(await c.CallAsync("""{"id":4,"method":"fill_memory","params":{"profile":1}}""")) == "not_allowed");
-    Check("write refused at test level", Code(await c.CallAsync("""{"id":4,"method":"apply_co","params":{}}""")) == "not_allowed");
-    host.AiLevel = AiLevel.Write;
+    host.AiEnabled = false;
+    Check("read refused when off", Code(await c.CallAsync("""{"id":2,"method":"get_status"}""")) == "not_allowed");
+    Check("write refused when off", Code(await c.CallAsync("""{"id":3,"method":"set_startup","params":{"apply_pbo":true}}""")) == "not_allowed");
+    host.AiEnabled = true;
+    foreach (string method in new[] { "start_test", "start_htfmax", "limit_ccd", "save_profile", "load_profile", "set_startup", "export", "fill_memory" })
+        Check(method + " reaches the program", (await c.CallAsync($$"""{"id":4,"method":"{{method}}"}""")).GetProperty("result").GetProperty("method").GetString() == method);
     Check("unknown method", Code(await c.CallAsync("""{"id":5,"method":"write_bios"}""")) == "unknown_method");
     Check("bad json keeps connection", Code(await c.CallAsync("{nope")) == "invalid_request");
     Check("array request", Code(await c.CallAsync("[]")) == "invalid_request");
@@ -308,7 +316,7 @@ internal sealed class FakeHost : IAiHost
     public volatile int Count, Errors;
     public string LastClient = "";
     public readonly TaskCompletionSource Release = new();
-    public AiLevel AiLevel { get; set; } = AiLevel.Read;
+    public bool AiEnabled { get; set; } = true;
     public string AiAppVersion => "V0.0.0";
 
     public async Task<object> RunAiMethodAsync(string method, JsonElement? args)

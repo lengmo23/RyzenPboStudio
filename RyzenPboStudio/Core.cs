@@ -482,6 +482,7 @@ internal static class PboJournal
 
     public const string ManualApply = "manual-apply";
     public const string AiApply = "ai-apply"; // Restored after a crash but not at boot.
+    public const string AiSave = "ai-save";   // Saved by AI for boot, like a manual Apply.
     public const string TestStart = "test-start";
 
     public static void Record(PboSnapshot snap, string reason)
@@ -498,9 +499,11 @@ internal static class PboJournal
         }
     }
 
-    /// <summary>Reads the last valid record, optionally only of the given reason.</summary>
-    public static PboSnapshot? ReadLast(string? reason = null) =>
-        NdjsonJournal.ReadLast<PboSnapshot>(FilePath, s => reason == null || s.Reason == reason);
+    public static PboSnapshot? ReadLast() => NdjsonJournal.ReadLast<PboSnapshot>(FilePath, _ => true);
+
+    /// <summary>The last record the startup apply may write.</summary>
+    public static PboSnapshot? ReadLastSaved() =>
+        NdjsonJournal.ReadLast<PboSnapshot>(FilePath, s => s.Reason is ManualApply or AiSave);
 }
 
 /// <summary>

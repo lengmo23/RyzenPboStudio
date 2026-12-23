@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-  <!-- Offline checks of the AI control protocol: compiles the hardware-free sources only. Run with: dotnet run -->
+  <!-- Offline checks of the MCP control protocol: compiles the hardware-free sources only. Run with: dotnet run -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <TargetFramework>net8.0-windows</TargetFramework>

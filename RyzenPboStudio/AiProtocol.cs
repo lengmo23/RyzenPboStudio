@@ -4,9 +4,6 @@ using System.Text.Json.Serialization;
 
 namespace RyzenPboStudio;
 
-/// <summary>What the user allows an AI client to do; each level includes the ones before it.</summary>
-internal enum AiLevel { Off, Read, Test, Write }
-
 /// <summary>A refused or failed AI request. Code is part of the protocol; the message is English text for the client.</summary>
 internal sealed class AiException(string code, string message) : Exception(message)
 {
@@ -14,7 +11,7 @@ internal sealed class AiException(string code, string message) : Exception(messa
 }
 
 /// <summary>
-/// AI control protocol: one JSON object per line over a local named pipe, see docs\ai-control.md.
+/// MCP control protocol: one JSON object per line over a local named pipe, see docs\ai-control.md.
 /// Raise Version when an existing method, field or error code changes its meaning; additions keep it.
 /// </summary>
 internal static class AiProtocol
@@ -23,25 +20,11 @@ internal static class AiProtocol
     public const string PipeName = "RyzenPboStudio.Control";
     public const int MaxRequestBytes = 64 * 1024;
 
-    /// <summary>Level each method needs.</summary>
-    public static readonly IReadOnlyDictionary<string, AiLevel> Methods = new Dictionary<string, AiLevel>
+    public static readonly IReadOnlySet<string> Methods = new HashSet<string>
     {
-        ["get_status"] = AiLevel.Read,
-        ["get_monitor"] = AiLevel.Read,
-        ["get_tuning"] = AiLevel.Read,
-        ["get_log"] = AiLevel.Read,
-        ["get_test_result"] = AiLevel.Read,
-        ["get_memory"] = AiLevel.Read,
-        ["list_memory_presets"] = AiLevel.Read,
-        ["start_test"] = AiLevel.Test,
-        ["stop_test"] = AiLevel.Test,
-        ["start_measure"] = AiLevel.Test,
-        ["apply_co"] = AiLevel.Write,
-        ["apply_pbo"] = AiLevel.Write,
-        ["apply_cs"] = AiLevel.Write,
-        ["start_align"] = AiLevel.Write,
-        ["limit_ccd"] = AiLevel.Write,
-        ["fill_memory"] = AiLevel.Write,
+        "get_status", "get_monitor", "get_tuning", "get_log", "get_test_result", "get_memory", "list_memory_presets", "export",
+        "start_test", "stop_test", "start_measure", "start_htfmax",
+        "apply_co", "apply_pbo", "apply_cs", "start_align", "limit_ccd", "save_profile", "load_profile", "set_startup", "fill_memory",
     };
 
     /// <summary>Unknown fields are errors, so a misspelled parameter is never silently ignored.</summary>
@@ -79,7 +62,10 @@ internal sealed record CsParams(List<CsCell>? Cells);
 internal sealed record AlignParams(int? StartCo);
 internal sealed record LimitParams(int? Ccd, int? Mhz);
 internal sealed record MemValue(string? Function, string? Value);
-internal sealed record MemFillParams(int? Profile, string? Preset, List<MemValue>? Values, bool? ConfirmHighVoltage);
+internal sealed record MemFillParams(int? Profile, string? Preset, string? Config, List<MemValue>? Values, bool? ConfirmHighVoltage);
+internal sealed record ProfileParams(bool? Co, bool? Pbo, bool? Cs);
+internal sealed record StartupParams(bool? ApplyPbo, bool? LimitCcds);
+internal sealed record ExportParams(string? What);
 internal sealed record TestStep(string? Test, int? Rounds, int? Seconds);
 internal sealed record TestParams(string? Mode, int? Seconds, int? Rounds, string? Scope, int? Ccd, List<int>? Cores,
                                   bool? AutoAdjust, List<TestStep>? Steps, List<string>? Tests);
