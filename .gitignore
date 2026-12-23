@@ -23,6 +23,7 @@ bin/
 /memoc/
 /memoc-obfuscated/
 private/
+/beta-mcp/
 obj/
 *.user
 publish/
