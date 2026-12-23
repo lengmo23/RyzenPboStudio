@@ -341,14 +341,17 @@ internal static class CppcLimit
 
     /// <summary>Disables processor idle, then searches the highest MaxPerf (written to every core of the CCD) whose
     /// measured clock stays within the target, and leaves it applied. Idle is restored afterwards; on cancel or failure
-    /// the CCD also returns to its MaxPerf values from before the run. Returns one result per core, or null.</summary>
+    /// the CCD also returns to its MaxPerf values from before the run. Returns one result per core, or null.
+    /// With <paramref name="ceiling"/>, a Snapshot, no core goes above a limit it held there, and the new limit is not saved.</summary>
     public static List<CoreResult>? Calibrate(MonitorView? monitor, int ccd, int targetMHz,
-                                              Action<int[], double[]>? onStep, CancellationToken ct)
+                                              Action<int[], double[]>? onStep, CancellationToken ct,
+                                              Dictionary<int, (int MaxPerf, int Highest)>? ceiling = null)
     {
         if (ReadCcd(ccd) is not { } st) return null;
         Log.Write(L.F("CCD{0} frequency limit: calibrating for {1} MHz", ccd, targetMHz));
-        int[] Uniform(int p) => st.Cores.Select(c => c.Clamp(p)).ToArray();
-        return Measured(monitor, ccd, st, targetMHz, ct, measure =>
+        int Cap(CoreRange c) => ceiling != null && ceiling.TryGetValue(c.Lps[0], out var t) && t.MaxPerf < t.Highest ? t.MaxPerf : c.Highest;
+        int[] Uniform(int p) => st.Cores.Select(c => Math.Min(c.Clamp(p), Cap(c))).ToArray();
+        return Measured(monitor, ccd, st, targetMHz, ceiling == null, ct, measure =>
         {
             double baseMHz = SystemInfo.GetBaseFrequencyMHz();
             double k = st.Nominal > 0 && baseMHz > 0 ? baseMHz / st.Nominal : 25;   // MHz per perf step, refined by each measurement
@@ -461,9 +464,9 @@ internal static class CppcLimit
     }
 
     /// <summary>Runs search with processor idle disabled (it measures per-core MaxPerf values through the given
-    /// function), applies the values it returns and saves the limit under target (or the highest measured clock).
+    /// function), applies the values it returns and, with save, saves the limit under target (or the highest measured clock).
     /// Idle is always restored; on cancel or failure the CCD's MaxPerf too.</summary>
-    private static List<CoreResult>? Measured(MonitorView? monitor, int ccd, CcdState st, int? target, CancellationToken ct,
+    private static List<CoreResult>? Measured(MonitorView? monitor, int ccd, CcdState st, int? target, bool save, CancellationToken ct,
                                               Func<Func<int[], double[]?>, (int[] Perfs, double[]? Freqs)?> search)
     {
         double bclk = SingleCoreBoost.ResolveBclk(monitor);
@@ -494,7 +497,7 @@ internal static class CppcLimit
                                     : L.F("CCD{0}: MaxPerf {1}", ccd, perfText));
 
             int mhz = target ?? (int)Math.Round(freqs?.Max() ?? 0);
-            SaveLimit(ccd, mhz);
+            if (save) SaveLimit(ccd, mhz);
             Log.Write(L.F("CCD{0} frequency limit applied: {1} MHz", ccd, mhz));
             ok = true;
             return results;

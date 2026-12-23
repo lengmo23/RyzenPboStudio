@@ -4072,7 +4072,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
 
     private bool StartSingleCoreBoost(string source)
     {
-        var report = new MeasureReport(source);
+        var report = new MeasureReport(source, "measure");
         if (!StartMeasure(L.T("Single Core Boost"), (win, ct) => SingleCoreBoost.Run(_monitorView, win, report.AddRow, ct), report.Finish))
             return false;
         _measureReport = report;
@@ -4082,15 +4082,25 @@ internal sealed partial class MainForm : Form, IMessageFilter
 
     private void OnAlignClick()
     {
-        if (!VoltageAlign.Confirm(this, _monitorView, out int startCo)) return;
+        if (VoltageAlign.Confirm(this, _monitorView, out int startCo)) StartVoltageAlign("user", startCo);
+    }
+
+    private bool StartVoltageAlign(string source, int startCo)
+    {
+        var report = new MeasureReport(source, "align");
         int editorMin = (int)_coCells[0].Minimum;
-        StartMeasure(L.T("Voltage Alignment"), (win, ct) =>
-        {
-            var final = VoltageAlign.Run(_monitorView, editorMin, startCo, win, ct);
-            if (final == null) return false;
-            Ui(() => { for (int i = 0; i < _coSlotCount && i < final.Count; i++) SetCell(i, final[i]); });
-            return true;
-        });
+        if (!StartMeasure(L.T("Voltage Alignment"), (win, ct) =>
+            {
+                var final = VoltageAlign.Run(_monitorView, editorMin, startCo, win, report.AddRow, ct);
+                if (final == null) return false;
+                report.SetCo(final);
+                Ui(() => { for (int i = 0; i < _coSlotCount && i < final.Count; i++) SetCell(i, final[i]); });
+                return true;
+            }, report.Finish))
+            return false;
+        _measureReport = report;
+        RememberReport(report);
+        return true;
     }
 
     /// <summary>Runs a single-core measurement in the background, results shown on the TESTING page. Mutually exclusive

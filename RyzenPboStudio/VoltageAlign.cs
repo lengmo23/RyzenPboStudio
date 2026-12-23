@@ -65,6 +65,14 @@ internal static class VoltageAlign
         }
     }
 
+    /// <summary>Longest run time.</summary>
+    public static int MaxSeconds()
+    {
+        int cores = Enumerable.Range(0, RyzenSmu.SlotCount).Count(s => !RyzenSmu.IsSlotDisabled(s));
+        int ccdCount = CoreTopology.CcdCount; // OS L3 groups, so a BIOS-disabled CCD is not counted
+        return (cores * (2 + MaxIterations + MaxFreqAlignRounds) + ccdCount * 3 * (1 + MaxCoarseRounds + 3)) * SingleCoreBoost.SecondsPerCore;
+    }
+
     /// <summary>Confirmation dialog; the target core is chosen from the starting measurement, not by the user.
     /// The user sets the common starting CO; a raised BCLK often needs a positive one.</summary>
     public static bool Confirm(IWin32Window owner, MonitorView? monitor, out int startCo)
@@ -72,10 +80,7 @@ internal static class VoltageAlign
         startCo = 0;
         double bclk = SingleCoreBoost.ResolveBclk(monitor);
         bool raised = IsBclkRaised(bclk);
-        int cores = Enumerable.Range(0, RyzenSmu.SlotCount).Count(s => !RyzenSmu.IsSlotDisabled(s));
-        int ccdCount = CoreTopology.CcdCount; // OS L3 groups, so a BIOS-disabled CCD is not counted
-        int minutes = (int)Math.Ceiling((cores * (2 + MaxIterations + MaxFreqAlignRounds) + ccdCount * 3 * (1 + MaxCoarseRounds + 3))
-                                             * SingleCoreBoost.SecondsPerCore / 60.0);
+        int minutes = (int)Math.Ceiling(MaxSeconds() / 60.0);
 
         // 1px accent strips and rounded badges match the V4.0.0 Studio card layout while keeping existing i18n keys.
         Color bodyText = Color.FromArgb(0xCF, 0xD7, 0xE3);
@@ -527,8 +532,8 @@ internal static class VoltageAlign
     }
 
     /// <summary>Runs the alignment. Returns the offsets last applied to the CPU (also after cancel), or null when
-    /// nothing was applied.</summary>
-    public static List<int>? Run(MonitorView? monitor, int editorMin, int startCo, ResultsPanel win, CancellationToken ct)
+    /// nothing was applied. onFinalRow gets each core's last accepted measurement.</summary>
+    public static List<int>? Run(MonitorView? monitor, int editorMin, int startCo, ResultsPanel win, Action<ScbRow> onFinalRow, CancellationToken ct)
     {
         Log.Write(L.T("Voltage Alignment started"));
         using var scb = SingleCoreBoost.Open(monitor);
@@ -676,6 +681,7 @@ internal static class VoltageAlign
         if (!ct.IsCancellationRequested && !ProbeFrequencyPlatforms(scb, ccds, offsets, latest, coMin, win, ct, frequencyNotes))
             return null;
 
+        foreach (var r in latest.Values.OrderBy(r => r.Slot)) onFinalRow(r);
         return Finish(scb, offsets, baseline, latest, targets, slope, coMin, clamped, stopped, startCo, win,
                       ct.IsCancellationRequested, iterations, frequencyNotes);
     }

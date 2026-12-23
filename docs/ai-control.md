@@ -24,7 +24,7 @@
 | `off` | 关闭 | 无，管道不开放 |
 | `read` | 只读 | `get_*` |
 | `test` | 允许测试 | 加上 `start_test`、`stop_test`、`start_measure` |
-| `write` | 允许写入 | 加上 `apply_co`、`apply_pbo`、`apply_cs` |
+| `write` | 允许写入 | 加上 `apply_co`、`apply_pbo`、`apply_cs`、`start_align`、`limit_ccd` |
 
 级别变更立即生效。“允许写入”只在本次运行有效，软件重启后降为 `read`。
 
@@ -32,11 +32,11 @@
 
 | 方法 | 参数 | 结果 |
 | --- | --- | --- |
-| `get_status` | 无 | 版本、级别、CPU 与核心、正在运行的任务 `running`、`last_id`、中断的测试 `interrupted_test`、最近一次 CO 写入 `last_co_write`、回退步进 `co_backoff_step`。`blocked_by` 说明当前为何不能开始测试或写入，`null` 表示可以 |
-| `get_monitor` | 无 | 软件最近一次采样，不额外访问硬件。窗口隐藏时停止采样，`stale` 为 `true` 表示数据已过时 |
-| `get_tuning` | 无 | 从 CPU 读取的 CO / PBO / CS 和各项限制 `limits`。`null` 表示读不到，不等于 0 |
+| `get_status` | 无 | 版本、级别、CPU 与核心（`cppc` 越高，系统越优先使用该核心）、正在运行的任务 `running`、`last_id`、中断的测试 `interrupted_test`、最近一次 CO 写入 `last_co_write`、回退步进 `co_backoff_step`。`blocked_by` 说明当前为何不能开始测试或写入，`null` 表示可以 |
+| `get_monitor` | 无 | 软件最近一次采样，不额外访问硬件。窗口隐藏时停止采样，`stale` 为 `true` 表示数据已过时。`htf_limited` 为 `true` 表示正被 HTFMax 限频，`htf_cap_mhz` 是当前温度下的 HTFMax 上限，`null` 表示读不到 |
+| `get_tuning` | 无 | 从 CPU 读取的 CO / PBO / CS、各 CCD 的频率限制 `ccd_limits`（不支持时为 `null`）和各项可写范围 `limits`。`null` 表示读不到，不等于 0 |
 | `get_log` | `after`、`limit`（默认 100，最多 500） | 运行日志。下次把 `next_after` 作为 `after` 传入即可只取新内容 |
-| `get_test_result` | `id`（省略则取最新） | 一次测试或测量的进度与结果，保留本次启动后的最近 10 份 |
+| `get_test_result` | `id`（省略则取最新） | 一次测试、测量或电压对齐的进度与结果，由 `kind` 区分（`test`、`measure`、`align`），保留本次启动后的最近 10 份 |
 
 `core` 是软件界面中的物理核心编号，从 0 开始。被屏蔽的核心 `enabled` 为 `false`。
 
@@ -65,7 +65,7 @@
 | `co_limit` | 报错核心的 CO 已到上限，原因多半不是 CO |
 | `write_failed` / `launch_failed` / `error` | CO 写入失败 / y-cruncher 无法启动 / 其他错误，详见日志 |
 
-`start_measure` 运行单核测量，返回 `id`。`stop_test` 停止由 AI 启动的测试或测量，用户启动的任务返回 `not_owner`。连接断开不会停止测试。
+`start_measure` 运行单核测量，返回 `id`。`stop_test` 停止由 AI 启动的测试、测量或电压对齐，用户启动的任务返回 `not_owner`。连接断开不会停止测试。
 
 ## 写入方法
 
@@ -75,6 +75,11 @@
 | `apply_pbo` | `fmax`、`ppt`、`edc`、`tdc`、`scalar`，至少一项 | 不高于用户授权写入时的数值。`fmax` 为 25 MHz 的倍数 |
 | `apply_cs` | `cells: [{band, temp, value}]`，未列出的不变 | 单次每格最多降低 5，范围 -50 至 +30。`band`：`min` `low` `med` `high` `max`，`temp`：`low` `med` `high` |
 
+| `start_align` | `start_co`：所有核心的起始 CO | -30 至 +30，且不低于 CPU 下限 |
+| `limit_ccd` | `ccd`、`mhz`，`mhz` 为 0 时撤销 AI 设的限制 | 3000–7000 MHz，仅 Zen 4 / Zen 5 且 BIOS 开启 CPPC |
+
+- `start_align` 立即返回 `id` 和最长用时 `max_seconds`。它先把所有核心设为 `start_co`，再自动逐步降低 CO，不受单次最多降 5 的限制，可一直降到 CPU 下限。结束后 `co` 为最终值，`cores` 为各核心最后一次有效测量。被停止时保留当时的 CO。
+- `limit_ccd` 约需十几秒，完成后才返回。限制不保存，也不用于开机应用，电脑重启后失效。用户自己设的限制返回 `limited_by_user`，不会被覆盖。
 - `written` 为 `false` 表示与当前值相同，没有写入。`verified` 为 `false` 表示写入或回读失败，应重新读取 `get_tuning`。
 - AI 写入的数值不会用于开机应用。测试中死机或重启后，续跑仍会自动回退 CO。
 - 测试或测量期间、有中断的测试未处理、或软件中有弹窗时，写入会被拒绝。
@@ -92,6 +97,7 @@
 | `out_of_range` / `step_too_large` / `above_ceiling` | 超出范围 / 单次降幅过大 / 高于授权时的数值 |
 | `unsupported` / `read_failed` / `no_data` | CPU 不支持 / 读不到当前值 / 暂无监控数据 |
 | `not_found` / `not_running` / `not_owner` | 没有该结果 / 没有运行中的任务 / 任务不是 AI 启动的 |
+| `limited_by_user` | 用户已限制该 CCD 的频率，只能由用户修改 |
 | `y_cruncher_missing` | 缺少 y-cruncher |
 | `internal_error` | 其他错误，详见软件日志 |
 

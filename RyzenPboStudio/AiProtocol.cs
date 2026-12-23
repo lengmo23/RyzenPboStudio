@@ -37,6 +37,8 @@ internal static class AiProtocol
         ["apply_co"] = AiLevel.Write,
         ["apply_pbo"] = AiLevel.Write,
         ["apply_cs"] = AiLevel.Write,
+        ["start_align"] = AiLevel.Write,
+        ["limit_ccd"] = AiLevel.Write,
     };
 
     /// <summary>Unknown fields are errors, so a misspelled parameter is never silently ignored.</summary>
@@ -71,6 +73,8 @@ internal sealed record CoParams(List<CoreCo>? Cores);
 internal sealed record PboValues(int? Fmax, int? Ppt, int? Edc, int? Tdc, int? Scalar);
 internal sealed record CsCell(string? Band, string? Temp, int? Value);
 internal sealed record CsParams(List<CsCell>? Cells);
+internal sealed record AlignParams(int? StartCo);
+internal sealed record LimitParams(int? Ccd, int? Mhz);
 internal sealed record TestStep(string? Test, int? Rounds, int? Seconds);
 internal sealed record TestParams(string? Mode, int? Seconds, int? Rounds, string? Scope, int? Ccd, List<int>? Cores,
                                   bool? AutoAdjust, List<TestStep>? Steps, List<string>? Tests);

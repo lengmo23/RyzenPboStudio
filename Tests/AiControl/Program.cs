@@ -64,6 +64,19 @@ Throws("cs range", "out_of_range", () => Cs("""{"cells":[{"band":"min","temp":"l
 Throws("cs band", "invalid_params", () => Cs("""{"cells":[{"band":"top","temp":"low","value":0}]}"""));
 Throws("cs null", "invalid_params", () => Cs("""{"cells":[null]}"""));
 
+// Voltage alignment and CCD limit
+int Align(string json, int min = -50) => AiGuard.PlanAlign(P<AlignParams>(json), min, 30);
+Check("align start", Align("""{"start_co":-20}""") == -20 && Align("""{"start_co":0}""") == 0 && Align("""{"start_co":-30}""") == -30);
+Throws("align too deep", "out_of_range", () => Align("""{"start_co":-31}"""));
+Throws("align too high", "out_of_range", () => Align("""{"start_co":31}"""));
+Throws("align missing", "invalid_params", () => Align("{}"));
+(int, int) Limit(string json, int ccds = 2) => AiGuard.PlanLimit(P<LimitParams>(json), ccds);
+Check("limit", Limit("""{"ccd":1,"mhz":4500}""") == (1, 4500) && Limit("""{"ccd":0,"mhz":0}""") == (0, 0));
+Throws("limit low", "out_of_range", () => Limit("""{"ccd":1,"mhz":2999}"""));
+Throws("limit negative", "out_of_range", () => Limit("""{"ccd":1,"mhz":-1}"""));
+Throws("limit no such ccd", "invalid_params", () => Limit("""{"ccd":1,"mhz":4500}""", 1));
+Throws("limit missing mhz", "invalid_params", () => Limit("""{"ccd":1}"""));
+
 // Tests
 string[] known = { "BKT", "BBP", "SFTv4", "SNT", "SVT", "FFTv4", "N63", "VT3" };
 AiTestPlan Test(string json, int ccds = 2) => AiGuard.PlanTest(P<TestParams>(json), known, "YC018", off, ccds, 120, 3);
@@ -107,6 +120,12 @@ Check("report keeps first failure", data.Outcome == TestOutcome.CoLimit && data.
 Check("report without reason", new TestReport("ai") is var bare && Finish(bare) == TestOutcome.Error);
 static TestOutcome Finish(TestReport t) { t.Finish(null); return t.Snapshot().Outcome; }
 
+var align = new MeasureReport("ai", "align");
+align.AddRow(new ScbRow());
+align.SetCo([-20, -25]);
+align.Finish(MeasureOutcome.Done);
+Check("alignment report", align.Id.StartsWith("align-") && align.Snapshot() is { Outcome: MeasureOutcome.Done, Rows.Count: 1, Co: [-20, -25] });
+
 // Pipe
 string pipe = "RyzenPboStudio.Test." + Environment.ProcessId;
 var host = new FakeHost();
@@ -127,6 +146,7 @@ using (var c = await Client.OpenAsync(pipe))
     Check("test refused", Code(await c.CallAsync("""{"id":2,"method":"start_test","params":{"mode":"VT3"}}""")) == "not_allowed");
     host.AiLevel = AiLevel.Test;
     Check("level applies at once", (await c.CallAsync("""{"id":3,"method":"start_test","params":{"mode":"VT3"}}""")).GetProperty("ok").GetBoolean());
+    Check("alignment refused at test level", Code(await c.CallAsync("""{"id":4,"method":"start_align","params":{"start_co":0}}""")) == "not_allowed");
     Check("write refused at test level", Code(await c.CallAsync("""{"id":4,"method":"apply_co","params":{}}""")) == "not_allowed");
     host.AiLevel = AiLevel.Write;
     Check("unknown method", Code(await c.CallAsync("""{"id":5,"method":"write_bios"}""")) == "unknown_method");

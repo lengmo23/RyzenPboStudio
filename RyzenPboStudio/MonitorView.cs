@@ -12,7 +12,7 @@ internal sealed record MonitorCore(int Core, int Ccd, double? FreqMhz, double? E
 internal sealed record MonitorSnapshot(
     DateTime Time, List<MonitorCore> Cores, List<double?> CcdTempC, double? TctlC, double? TempLimitC,
     double? PptW, double? PptLimitW, double? TdcA, double? TdcLimitA, double? EdcA, double? EdcLimitA,
-    double? Vid, double? Tel, double? FmaxMhz, double? FreqLimitMhz, bool HtfLimited, double? BclkMhz, double? FclkMhz, double? UclkMhz);
+    double? Vid, double? Tel, double? FmaxMhz, double? FreqLimitMhz, bool HtfLimited, double? HtfCapMhz, double? BclkMhz, double? FclkMhz, double? UclkMhz);
 
 /// <summary>Polls the shared CPU only while visible.
 /// Serializes CPU access under RyzenSmu.IoLock to avoid SMU mailbox contention.</summary>
@@ -764,7 +764,7 @@ internal sealed class MonitorView : UserControl
                     i, i / (int)coresPerCcd, R(fFreq[i], 0), R(fEff[i], 0), R(fVolt[i], 3), double.IsFinite(fOcc[i]) ? Math.Round(fOcc[i], 1) : 0)).ToList(),
                 fTemp.Select(t => R(t, 1)).ToList(), R(tctl, 1), R(thmLimit, 0),
                 R(pptCurrent, 1), R(pptLimit, 0), R(tdcCurrent, 1), R(tdcLimit, 0), R(edcCurrent, 1), R(edcLimit, 0),
-                R(peakVid, 3), R(telVolt, 3), R(fmaxCur, 0), R(freqLimit, 0), htfLimit, R(curBclk, 2), R(fclk, 0), R(uclk, 0));
+                R(peakVid, 3), R(telVolt, 3), R(fmaxCur, 0), R(freqLimit, 0), htfLimit, R(htfCap, 0), R(curBclk, 2), R(fclk, 0), R(uclk, 0));
             try
             {
                 if (!IsHandleCreated || IsDisposed) continue;

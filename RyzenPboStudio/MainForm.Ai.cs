@@ -13,7 +13,8 @@ internal sealed partial class MainForm : IAiHost
     private readonly List<object> _aiReports = new();   // Latest TestReport / MeasureReport objects; UI thread only.
     private MultiTestSettings? _aiPlan;                 // Plan of the running AI test, also used when it is restarted.
     private Action? _aiRestoreSelection;                // Puts the user's test choices back after an AI test.
-    private object? _aiCpu;
+    private string? _aiCpuName;
+    private readonly Dictionary<int, (Dictionary<int, (int MaxPerf, int Highest)> Before, int Mhz)> _aiLimits = new();   // CCD limits set by AI.
 
     public AiLevel AiLevel => _aiLevel;
     public string AiAppVersion => HeaderBar.DisplayVersion;
@@ -39,8 +40,9 @@ internal sealed partial class MainForm : IAiHost
             if (owner.IsDisposed) return false;
             string limits = DescribePbo(ToSnapshot(ceiling)) + (ceiling.Scalar is { } s ? $" / Scalar {s}X" : "");
             if (!ThemedDialog.Ask(owner,
-                    L.F("AI can then run tests and write CO, PBO limits and Curve Shaper without asking each time, until the program closes.\n\n" +
-                        "• CO and Curve Shaper: lowered by at most {0} per write\n• PBO: not above the current values ({1})\n\nBIOS settings stay off limits.", AiGuard.MaxDecrease, limits),
+                    L.F("AI can then run tests and Voltage Alignment, write CO, PBO limits and Curve Shaper and limit CCD frequency without asking each time, until the program closes.\n\n" +
+                        "• CO and Curve Shaper: lowered by at most {0} per write\n• Voltage Alignment: lowers CO step by step on its own, possibly much further\n" +
+                        "• PBO: not above the current values ({1})\n\nBIOS settings stay off limits.", AiGuard.MaxDecrease, limits),
                     L.T("Allow AI writes"), L.T("Allow"), L.T("Cancel"),
                     L.T("Unstable values can crash or restart the PC. Save your work first.")))
                 return false;
@@ -108,6 +110,8 @@ internal sealed partial class MainForm : IAiHost
         "apply_co" => OnUi(() => AiApplyCoAsync(AiProtocol.Parse<CoParams>(args))),
         "apply_pbo" => OnUi(() => AiApplyPboAsync(AiProtocol.Parse<PboValues>(args))),
         "apply_cs" => OnUi(() => AiApplyCsAsync(AiProtocol.Parse<CsParams>(args))),
+        "start_align" => OnUi(() => AiStartAlignAsync(AiProtocol.Parse<AlignParams>(args))),
+        "limit_ccd" => OnUi(() => AiLimitCcdAsync(AiProtocol.Parse<LimitParams>(args))),
         _ => throw new AiException("unknown_method", method),
     };
 
@@ -147,12 +151,9 @@ internal sealed partial class MainForm : IAiHost
 
     private async Task<object> AiStatusAsync()
     {
-        _aiCpu ??= await Task.Run(() => new
-        {
-            name = SystemInfo.GetCpuName(),
-            ccds = CoreTopology.CcdCount,
-            cores = Enumerable.Range(0, _coSlotCount).Select(i => new { core = i, ccd = i / CppcLimit.CoresPerCcd, enabled = !RyzenSmu.IsSlotDisabled(i) }).ToList(),
-        });
+        _aiCpuName ??= await Task.Run(() => SystemInfo.GetCpuName() ?? "");
+        var disabled = await Task.Run(DisabledSlots);
+        var cppc = _monitorView?.CppcPerf ?? [];
         bool interrupted = !_testActive && Workspace.WasInterrupted();
         var state = interrupted ? Workspace.LoadState() : null;
         var test = _testReport?.Snapshot();
@@ -161,12 +162,21 @@ internal sealed partial class MainForm : IAiHost
             app_version = AiAppVersion,
             level = _aiLevel,
             blocked_by = AiBlocker(),
-            cpu = _aiCpu,
+            cpu = new
+            {
+                name = _aiCpuName,
+                ccds = CoreTopology.CcdCount,
+                cores = disabled.Select((off, i) => new
+                {
+                    core = i, ccd = i / CppcLimit.CoresPerCcd, enabled = !off,
+                    cppc = i < cppc.Length && cppc[i] > 0 ? cppc[i] : (uint?)null,
+                }).ToList(),
+            },
             running = _testActive && test != null
                 ? new { id = test.Id, kind = "test", source = test.Source, test = test.CurrentTest, round = test.Round, rounds = test.Rounds }
                 : _measureTask is { IsCompleted: false }
-                    ? new { id = _measureReport is { } m && m.Snapshot().Outcome == MeasureOutcome.Running ? m.Id : "", kind = "measurement",
-                            source = _measureReport?.Source ?? "user", test = (string?)null, round = 0, rounds = 0 }
+                    ? new { id = _measureReport!.Id, kind = _measureReport.Kind,
+                            source = _measureReport.Source, test = (string?)null, round = 0, rounds = 0 }
                     : null,
             last_id = _aiReports.Count > 0 ? ReportIdOf(_aiReports[^1]) : null,
             interrupted_test = interrupted ? new { mode = state?.TestMode, step = state?.SeqPhase, scope = state?.TestScope, co = state?.Offsets } : null,
@@ -196,6 +206,7 @@ internal sealed partial class MainForm : IAiHost
             co = co.Select((v, i) => new { core = i, co = v, enabled = !RyzenSmu.IsSlotDisabled(i) }).ToList(),
             pbo,
             curve_shaper = new { supported = csSupported, readable = csReadable, cells = csReadable ? CsCells(cs!) : null },
+            ccd_limits = CcdLimits(),
             limits = new
             {
                 co_min = VoltageAlign.GenerationCoMin(),
@@ -210,6 +221,21 @@ internal sealed partial class MainForm : IAiHost
         };
     }
 
+    /// <summary>Frequency limit of each CCD; null when this CPU or BIOS offers none.</summary>
+    private object? CcdLimits()
+    {
+        if (!CppcLimit.IsSupported) return null;
+        Dictionary<int, int> ai;
+        lock (_aiLimits) ai = _aiLimits.ToDictionary(l => l.Key, l => l.Value.Mhz);
+        return Enumerable.Range(0, CoreTopology.CcdCount).Select(ccd =>
+        {
+            bool limited = CppcLimit.IsLimited(ccd);
+            int? user = limited ? CppcLimit.ActiveTarget(ccd) : null;
+            bool byAi = limited && user == null && ai.ContainsKey(ccd);
+            return new { ccd, limited, set_by = user != null ? "user" : byAi ? "ai" : limited ? "system" : null, mhz = user ?? (byAi ? ai[ccd] : null) };
+        }).ToList();
+    }
+
     private object AiResult(string? id)
     {
         object report = (id == null ? _aiReports.LastOrDefault() : _aiReports.FirstOrDefault(r => ReportIdOf(r) == id))
@@ -217,13 +243,13 @@ internal sealed partial class MainForm : IAiHost
                                                              : $"No result with id \"{id}\"; only the latest {MaxAiReports} since the program started are kept.");
         if (report is TestReport t) return new { kind = "test", test = t.Snapshot() };
         var m = (MeasureReport)report;
-        var (outcome, finished, rows) = m.Snapshot();
+        var (outcome, finished, rows, co) = m.Snapshot();
         return new
         {
-            kind = "measurement",
+            kind = m.Kind,
             measurement = new
             {
-                id = m.Id, source = m.Source, outcome, started_at = m.StartedAt, finished_at = finished,
+                id = m.Id, source = m.Source, outcome, started_at = m.StartedAt, finished_at = finished, co,
                 cores = rows.Select(r => new
                 {
                     core = r.Slot, ccd = r.Ccd, freq_mhz = Math.Round(r.Freq), eff_freq_mhz = Math.Round(r.EffFreq),
@@ -305,13 +331,23 @@ internal sealed partial class MainForm : IAiHost
         return new { id = _measureReport!.Id, estimated_seconds = _coSlotCount * SingleCoreBoost.SecondsPerCore };
     }
 
+    private async Task<object> AiStartAlignAsync(AlignParams p)
+    {
+        RequireReady(AiLevel.Write);
+        int startCo = AiGuard.PlanAlign(p, await Task.Run(VoltageAlign.GenerationCoMin), Config.CoMax);
+        RequireReady(AiLevel.Write);
+        if (!SingleCoreBoost.IsSupported) throw new AiException("unsupported", "The CPU does not support AVX2 / FMA.");
+        Log.Write(L.F("AI started Voltage Alignment, start CO {0}", startCo));
+        if (!StartVoltageAlign("ai", startCo)) throw new AiException("busy", "Voltage Alignment could not start.");
+        return new { id = _measureReport!.Id, max_seconds = VoltageAlign.MaxSeconds() };
+    }
+
     private object AiStop()
     {
         AiPipeServer.RequireLevel(_aiLevel, AiLevel.Test);
         bool measuring = _measureTask is { IsCompleted: false };
         if (!_testActive && !measuring) throw new AiException("not_running", "No test or measurement is running.");
-        string? id = _testActive ? (AiTestRunning ? _testReport!.Id : null)
-                   : _measureReport is { Source: "ai" } m && m.Snapshot().Outcome == MeasureOutcome.Running ? m.Id : null;
+        string? id = _testActive ? (AiTestRunning ? _testReport!.Id : null) : _measureReport is { Source: "ai" } m ? m.Id : null;
         if (id == null) throw new AiException("not_owner", "The user started the running task, so only the user can stop it.");
         Log.Write(L.T("AI stopped the running task"));
         StopTest(null, EventArgs.Empty);
@@ -431,6 +467,47 @@ internal sealed partial class MainForm : IAiHost
         {
             _pboApplying = false;
         }
+    }
+
+    /// <summary>Limits a CCD for this session only: nothing is saved, and 0 puts back what was in effect before AI's first limit.</summary>
+    private async Task<object> AiLimitCcdAsync(LimitParams p)
+    {
+        RequireReady(AiLevel.Write);
+        var (ccd, mhz) = AiGuard.PlanLimit(p, CoreTopology.CcdCount);
+        var (supported, userMhz) = await Task.Run(() => CppcLimit.IsSupported ? (true, CppcLimit.ActiveTarget(ccd)) : (false, null));
+        RequireReady(AiLevel.Write);
+        if (!supported) throw new AiException("unsupported", "This CPU, or CPPC being off in the BIOS, does not allow a CCD frequency limit.");
+        if (userMhz is { } u) throw new AiException("limited_by_user", $"The user already limits CCD{ccd} to {u} MHz; only the user can change that.");
+        bool known;
+        (Dictionary<int, (int MaxPerf, int Highest)> Before, int Mhz) own;
+        lock (_aiLimits) known = _aiLimits.TryGetValue(ccd, out own);
+        if (mhz == 0 && !known) return new { written = false, verified = true, ccd_limits = await Task.Run(CcdLimits) };
+
+        var report = new MeasureReport("ai", "limit");
+        bool ok = false;
+        if (!StartMeasure(L.F("CCD{0} Per-Core Limit", ccd), (win, ct) =>
+            {
+                if (mhz == 0)
+                {
+                    ok = CppcLimit.RestoreSnapshot(own.Before, L.F("CCD{0} Per-Core Limit", ccd));
+                    if (ok) lock (_aiLimits) _aiLimits.Remove(ccd);
+                    return ok;
+                }
+                var lps = CppcLimit.Slots(ccd).SelectMany(CppcLimit.LogicalOf).ToHashSet();
+                var before = known ? own.Before : CppcLimit.Snapshot()!.Where(t => lps.Contains(t.Key)).ToDictionary(t => t.Key, t => t.Value);
+                if (before.Count != lps.Count) return false;
+                win.SetTable(["Core", "MaxPerf", "MHz"]);
+                var result = CppcLimit.Calibrate(_monitorView, ccd, mhz, null, ct, before);
+                foreach (var c in result ?? []) win.AddRow([c.Slot.ToString(), c.Perf.ToString(), $"{c.MHz:F0}"]);
+                ok = result != null;
+                if (ok) lock (_aiLimits) _aiLimits[ccd] = (before, mhz);
+                return ok;
+            }, report.Finish))
+            throw new AiException("busy", "The limit could not be set.");
+        _measureReport = report;
+        await _measureTask!;
+        if (!IsDisposed) _monitorView?.RefreshFreqLimits();
+        return new { written = true, verified = ok, ccd_limits = await Task.Run(CcdLimits) };
     }
 
     /// <summary>Leaves cs_state.json alone: boot-apply writes what is saved there.</summary>

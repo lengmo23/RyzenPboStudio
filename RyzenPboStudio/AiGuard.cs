@@ -11,6 +11,9 @@ internal static class AiGuard
     public const int MaxDecrease = 5;
     public const int CsMin = -50, CsMax = 30;
     public const int PptMin = 30, CurrentMin = 10, ScalarMax = 10, FmaxStep = 25;
+    /// <summary>Lowest start CO of a voltage alignment, which then lowers CO on its own down to the CPU's minimum.</summary>
+    public const int AlignStartMin = -30;
+    public const int CcdLimitMin = 3000, CcdLimitMax = 7000;
     public const int MaxSeconds = 3600, MaxRounds = 1000;
 
     public static readonly string[] Bands = { "min", "low", "med", "high", "max" };
@@ -89,6 +92,22 @@ internal static class AiGuard
             target[band, temp] = value;
         }
         return target;
+    }
+
+    public static int PlanAlign(AlignParams p, int coMin, int coMax)
+    {
+        int min = Math.Max(AlignStartMin, coMin);
+        if (p.StartCo is not { } start) throw Bad("start_co is required.");
+        return start >= min && start <= coMax ? start : throw OutOfRange($"start_co {start} is outside {min} to {coMax}.");
+    }
+
+    /// <summary>The CCD and its limit in MHz, 0 to undo the limit AI set.</summary>
+    public static (int Ccd, int Mhz) PlanLimit(LimitParams p, int ccdCount)
+    {
+        if (p is not { Ccd: { } ccd, Mhz: { } mhz }) throw Bad("ccd and mhz are required.");
+        if (ccd < 0 || ccd >= ccdCount) throw Bad($"ccd must be 0 to {ccdCount - 1}.");
+        return mhz == 0 || mhz is >= CcdLimitMin and <= CcdLimitMax ? (ccd, mhz)
+            : throw OutOfRange($"mhz must be {CcdLimitMin} to {CcdLimitMax}, or 0 to undo the limit.");
     }
 
     /// <summary>Checks a test request. SEQ without steps and COMBO without tests use the plan saved in the program.</summary>

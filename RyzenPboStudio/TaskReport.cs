@@ -70,15 +70,18 @@ internal sealed class TestReport(string source)
 
 internal enum MeasureOutcome { Running, Done, Stopped, Failed }
 
-/// <summary>Progress and rows of one Single Core Boost run, written by the measuring thread and read from any thread.</summary>
-internal sealed class MeasureReport(string source)
+/// <summary>Progress and rows of one single-core run, written by the measuring thread and read from any thread.
+/// Kind is measure (Single Core Boost), align (Voltage Alignment, with the final CO) or limit (CCD frequency limit).</summary>
+internal sealed class MeasureReport(string source, string kind)
 {
     private readonly object _lock = new();
     private readonly List<ScbRow> _rows = new();
     private MeasureOutcome _outcome = MeasureOutcome.Running;
     private DateTime? _finishedAt;
+    private List<int>? _co;
 
-    public string Id { get; } = ReportId.New("measure");
+    public string Id { get; } = ReportId.New(kind);
+    public string Kind { get; } = kind;
     public string Source { get; } = source;
     public DateTime StartedAt { get; } = DateTime.Now;
 
@@ -87,14 +90,19 @@ internal sealed class MeasureReport(string source)
         lock (_lock) _rows.Add(row);
     }
 
+    public void SetCo(IEnumerable<int> co)
+    {
+        lock (_lock) _co = co.ToList();
+    }
+
     public void Finish(MeasureOutcome outcome)
     {
         lock (_lock) (_outcome, _finishedAt) = (outcome, DateTime.Now);
     }
 
-    public (MeasureOutcome Outcome, DateTime? FinishedAt, List<ScbRow> Rows) Snapshot()
+    public (MeasureOutcome Outcome, DateTime? FinishedAt, List<ScbRow> Rows, List<int>? Co) Snapshot()
     {
-        lock (_lock) return (_outcome, _finishedAt, new(_rows));
+        lock (_lock) return (_outcome, _finishedAt, new(_rows), _co);
     }
 }
 
