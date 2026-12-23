@@ -12,6 +12,7 @@ internal sealed partial class MainForm : IAiHost
     private readonly AiLogBuffer _aiLog = new();
     private readonly List<object> _aiReports = new();   // Latest TestReport / MeasureReport objects; UI thread only.
     private MultiTestSettings? _aiPlan;                 // Plan of the running AI test, also used when it is restarted.
+    private object? _aiHandedOver;                      // Interrupted test the user handed over to AI, until the next test starts.
     private Action? _aiRestoreSelection;                // Puts the user's test choices back after an AI test.
     private string? _aiCpuName;
     private bool? _aiLaptop;
@@ -145,7 +146,6 @@ internal sealed partial class MainForm : IAiHost
         var disabled = await Task.Run(DisabledSlots);
         var cppc = _monitorView?.CppcPerf ?? [];
         bool interrupted = !_testActive && Workspace.WasInterrupted();
-        var state = interrupted ? Workspace.LoadState() : null;
         var test = _testReport?.Snapshot();
         return new
         {
@@ -170,11 +170,29 @@ internal sealed partial class MainForm : IAiHost
                             source = _measureReport.Source, test = (string?)null, round = 0, rounds = 0 }
                     : null,
             last_id = _aiReports.Count > 0 ? ReportIdOf(_aiReports[^1]) : null,
-            interrupted_test = interrupted ? new { mode = state?.TestMode, step = state?.SeqPhase, scope = state?.TestScope, co = state?.Offsets } : null,
+            interrupted_test = interrupted ? InterruptedTestInfo() : null,
+            handed_over_test = _aiHandedOver,
             last_co_write = Journal.ReadLastEntry() is { } e ? new { time = e.Ts, reason = e.Reason, co = e.Offsets } : null,
             co_backoff_step = Config.StepOnError,
             startup = new { apply_pbo = _bootApplyOn, limit_ccds = AutoStart.LimitApplyEnabled },
         };
+    }
+
+    private static object InterruptedTestInfo()
+    {
+        var state = Workspace.LoadState();
+        return new { mode = state?.TestMode, step = state?.SeqPhase, scope = state?.TestScope, co = state?.Offsets };
+    }
+
+    /// <summary>Drops the interrupted test and leaves the next step to AI.</summary>
+    private void HandOverInterruptedTest()
+    {
+        _aiHandedOver = InterruptedTestInfo();
+        Workspace.ClearState();
+        Workspace.ClearInProgress();
+        AutoStart.ResetResumeCount();
+        Log.Write(L.T("Interrupted test handed over to AI"));
+        SetStatus(L.T("Handed over to AI · reconnect the AI client to go on"), Theme.Warn);
     }
 
     private object AiMonitor()

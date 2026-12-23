@@ -3458,6 +3458,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
         _testReport = report;
         RememberReport(report);
         YCruncher.Report = report;
+        _aiHandedOver = null;
         _testActive = true;
 
         _testMode = SelectedMode();
@@ -3646,7 +3647,8 @@ internal sealed partial class MainForm : Form, IMessageFilter
         var lastApplied = lastEntry?.Offsets;
         // Resume from manually adopted offsets without an extra backoff.
         bool manualTakeover = lastEntry?.Reason == Journal.ManualTakeover;
-        Workspace.MarkInProgress($"start {DateTime.Now:O}");
+        // A resumed AI test stays one, so another crash asks the user again instead of counting down.
+        Workspace.MarkInProgress(byAi: AiTestRunning || Workspace.InterruptedByAi());
         OnTestStartedForAutostart();
 
         int numCores = RyzenSmu.SlotCount;

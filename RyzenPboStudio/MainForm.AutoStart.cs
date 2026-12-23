@@ -136,7 +136,8 @@ internal sealed partial class MainForm
             await BootApplyFreqLimit();
         _bootSequenceDone = true;
         if (resume)
-            OfferResume();
+            await OfferResumeAsync();
+        if (IsDisposed) return;
         // Also re-registers the task if the app folder was moved
         SyncAutoStartInBackground();
     }
@@ -265,12 +266,13 @@ internal sealed partial class MainForm
     /// <summary>
     /// Asks whether to continue an interrupted test and, if so, starts through StartTest so RunTest does the recovery.
     /// Only an --autostart launch that was not declined counts down and continues on its own; a manual launch or a
-    /// previously declined resume waits for the user.
+    /// previously declined resume waits for the user, and so does a test AI started, which can also be handed back to AI.
     /// </summary>
-    private void OfferResume()
+    private async Task OfferResumeAsync()
     {
         var resume = AutoStart.LoadResume();
-        bool countdown = _autostartLaunch && !resume.Declined;
+        bool aiTest = Workspace.InterruptedByAi();
+        bool countdown = _autostartLaunch && !resume.Declined && !aiTest;
         if (countdown && resume.Count >= AutoStart.MaxAutoResumes)
         {
             AutoStart.DeclineResume();
@@ -290,15 +292,28 @@ internal sealed partial class MainForm
         var (test, scope) = DescribeInterruptedTest();
         if (!countdown || !AppSettings.Current.ExpertMode)
         {
-            using (var dlg = new ResumePromptDialog(test, scope, takeover, countdown ? resume.Count + 1 : null))
+            string? lostLimits = aiTest ? await Task.Run(CppcLimit.LostAiLimits) : null;
+            DialogResult choice;
+            do
             {
-                if (dlg.ShowDialog(this) != DialogResult.OK)
-                {
-                    AutoStart.DeclineResume();
-                    Log.Write(L.T("Interrupted test not continued: the record is kept and Start still resumes it"), "WARN");
-                    SetStatus(L.T("Not continued · Start resumes the interrupted test"), Theme.Warn);
-                    return;
-                }
+                if (IsDisposed || _testActive) return;
+                using (var dlg = new ResumePromptDialog(test, scope, takeover, countdown ? resume.Count + 1 : null, aiTest, lostLimits))
+                    choice = dlg.ShowDialog(this);
+                if (choice == DialogResult.Yes) await SetAiEnabledAsync(this, true);
+            }
+            while (choice == DialogResult.Yes && !_aiEnabled);   // Cancelled the MCP control prompt: choose again.
+
+            if (choice == DialogResult.Yes)
+            {
+                if (!_testActive) HandOverInterruptedTest();
+                return;
+            }
+            if (choice != DialogResult.OK)
+            {
+                AutoStart.DeclineResume();
+                Log.Write(L.T("Interrupted test not continued: the record is kept and Start still resumes it"), "WARN");
+                SetStatus(L.T("Not continued · Start resumes the interrupted test"), Theme.Warn);
+                return;
             }
         }
 

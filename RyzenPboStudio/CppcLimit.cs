@@ -251,6 +251,13 @@ internal static class CppcLimit
 
     // ---------- limits set by AI ----------
 
+    /// <summary>AI's limits a restart has cleared, as "CCD1 5000 MHz", or null when there are none.</summary>
+    public static string? LostAiLimits()
+    {
+        var lost = LoadEntries(AiFilePath).Where(e => ActiveTarget(e.Ccd) == null).OrderBy(e => e.Ccd).ToList();
+        return lost.Count == 0 ? null : string.Join(", ", lost.Select(e => $"CCD{e.Ccd} {e.TargetMHz} MHz"));
+    }
+
     public static bool HasAiLimit(int ccd) => LoadEntries(AiFilePath).Any(e => e.Ccd == ccd);
 
     /// <summary>What the CCD returns to when AI's limit is undone: the state AI found, or the current one before its first limit.</summary>

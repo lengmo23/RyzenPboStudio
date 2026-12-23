@@ -314,7 +314,8 @@ internal static class AutoStart
 
 /// <summary>
 /// Asks whether to continue an interrupted test. With a countdown (logon autostart) it continues on its own when the
-/// countdown ends; without one it waits for the user. Continue returns OK; Not now or closing returns Cancel.
+/// countdown ends; without one it waits for the user. Continue returns OK, Let AI handle it returns Yes; Not now or
+/// closing returns Cancel.
 /// </summary>
 internal sealed class ResumePromptDialog : DpiForm
 {
@@ -326,7 +327,9 @@ internal sealed class ResumePromptDialog : DpiForm
     /// <param name="scope">Cores the test covers.</param>
     /// <param name="manualTakeover">Offsets were taken over manually; recovery keeps them without +StepOnError.</param>
     /// <param name="attempt">1-based consecutive auto-resume number; null for no countdown.</param>
-    public ResumePromptDialog(string test, string scope, bool manualTakeover, int? attempt)
+    /// <param name="aiTest">AI started the test: offers to hand it back.</param>
+    /// <param name="lostLimits">CCD limits set by AI that the restart cleared.</param>
+    public ResumePromptDialog(string test, string scope, bool manualTakeover, int? attempt, bool aiTest, string? lostLimits)
     {
         const int width = 440;
         _remaining = attempt != null ? AutoStart.ResumeCountdownSeconds : 0;
@@ -400,7 +403,13 @@ internal sealed class ResumePromptDialog : DpiForm
             layout.Controls.Add(Line(L.F("Auto-resume {0}/{1}; the test continues when the countdown ends.\n" +
                                          "Fully unattended runs need automatic sign-in enabled in Windows.", attempt, AutoStart.MaxAutoResumes), 8.5F, Theme.TextLo, bottom: 4));
 
-        _continueBtn = NewButton(L.T("Continue"), 132, primary: true);
+        if (aiTest)
+            layout.Controls.Add(Line(L.T("AI started this test. Let AI handle it: drops this test and turns on MCP control, so AI can restore the settings and test again."),
+                9.5F, Theme.TextHi, bottom: 4));
+        if (lostLimits != null)
+            layout.Controls.Add(Line(L.F("The restart cleared the CCD limit set by AI ({0}); Continue does not restore it.", lostLimits), 9.5F, Theme.Warn, bottom: 4));
+
+        _continueBtn = NewButton(L.T("Continue"), 132, primary: !aiTest);
         _continueBtn.DialogResult = DialogResult.OK;
         var laterBtn = NewButton(L.T("Not now"), 96, primary: false);
         laterBtn.DialogResult = DialogResult.Cancel;
@@ -413,12 +422,19 @@ internal sealed class ResumePromptDialog : DpiForm
             BackColor = Theme.Surface,
             Margin = new Padding(0, 10, 0, 0),
         };
+        PillButton? aiBtn = null;
+        if (aiTest)
+        {
+            aiBtn = NewButton(L.T("Let AI handle it"), 144, primary: true);
+            aiBtn.DialogResult = DialogResult.Yes;
+            btnRow.Controls.Add(aiBtn);
+        }
         btnRow.Controls.Add(_continueBtn);
         btnRow.Controls.Add(laterBtn);
         layout.Controls.Add(btnRow);
 
         Controls.Add(layout);
-        AcceptButton = _continueBtn;
+        AcceptButton = aiBtn ?? _continueBtn;
         CancelButton = laterBtn;
         AutoSize = true;
         AutoSizeMode = AutoSizeMode.GrowAndShrink;

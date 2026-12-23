@@ -25,7 +25,7 @@
 
 | 方法 | 参数 | 结果 |
 | --- | --- | --- |
-| `get_status` | 无 | 版本、CPU 与核心（`laptop` 表示笔记本，`stock_fmax_mhz` 是原厂 FMax，目前只有 Ryzen 7000 / 9000 台式机能读到，其他为 `null`，`cppc` 越高，系统越优先使用该核心）、正在运行的任务 `running`、`last_id`、中断的测试 `interrupted_test`、最近一次 CO 写入 `last_co_write`、回退步进 `co_backoff_step`、两个开机应用开关 `startup`。`blocked_by` 说明当前为何不能开始测试或写入，`null` 表示可以 |
+| `get_status` | 无 | 版本、CPU 与核心（`laptop` 表示笔记本，`stock_fmax_mhz` 是原厂 FMax，目前只有 Ryzen 7000 / 9000 台式机能读到，其他为 `null`，`cppc` 越高，系统越优先使用该核心）、正在运行的任务 `running`、`last_id`、中断的测试 `interrupted_test`、用户交给 AI 的中断测试 `handed_over_test`（字段与 `interrupted_test` 相同，下次测试开始或软件关闭后清空）、最近一次 CO 写入 `last_co_write`、回退步进 `co_backoff_step`、两个开机应用开关 `startup`。`blocked_by` 说明当前为何不能开始测试或写入，`null` 表示可以 |
 | `get_monitor` | 无 | 软件最近一次采样，不额外访问硬件。窗口隐藏时停止采样，`stale` 为 `true` 表示数据已过时。`htf_limited` 为 `true` 表示正被 HTFmax 限频，`htf_cap_mhz` 是当前温度下的 HTFmax 上限，`null` 表示读不到。`bclk_mhz` 是核心实际外频（界面上的 BCLK2），`fmax_mhz` 以 100 MHz 外频为基准 |
 | `get_tuning` | 无 | 从 CPU 读取的 CO / PBO / CS、各 CCD 的频率限制 `ccd_limits`（不支持时为 `null`）和各项可写范围 `limits`。`null` 表示读不到，不等于 0 |
 | `get_log` | `after`、`limit`（默认 100，最多 500） | 运行日志。下次把 `next_after` 作为 `after` 传入即可只取新内容 |
@@ -78,7 +78,8 @@
 - `start_align` 立即返回 `id` 和最长用时 `max_seconds`。它先把所有核心设为 `start_co`，再自动逐步降低 CO，不受单次最多降 5 的限制，可一直降到 CPU 下限。结束后 `co` 为最终值，`cores` 为各核心最后一次有效测量。被停止时保留当时的 CO。
 - `limit_ccd` 约需十几秒，完成后才返回。限制在电脑重启后失效，除非用 `set_startup` 加入开机应用。软件重启后仍可用 `mhz: 0` 撤销，恢复到 AI 首次限制之前的状态。用户自己设的限制返回 `limited_by_user`，不会被覆盖。
 - `written` 为 `false` 表示与当前值相同，没有写入。`verified` 为 `false` 表示写入或回读失败，应重新读取 `get_tuning`。
-- AI 写入的数值要用 `save_profile` 保存后才会用于开机应用。测试中死机或重启后，续跑仍会自动回退 CO。
+- AI 写入的数值要用 `save_profile` 保存后才会用于开机应用。
+- AI 启动的测试中死机或重启后，软件不会自动续跑，由用户选择。“继续测试”会回退 CO 后续跑，不恢复未加入开机应用的 CCD 限频。“交给 AI”会放弃这次测试并打开 MCP 控制，此时 CO、PBO 等写入值已失效，AI 需先恢复再测试。
 - 测试或测量期间、有中断的测试未处理、或软件中有弹窗时，写入会被拒绝。
 
 ## 配置与开机应用

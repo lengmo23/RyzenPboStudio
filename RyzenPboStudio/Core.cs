@@ -261,10 +261,12 @@ internal static class Workspace
         try { if (File.Exists(StateFile)) File.Delete(StateFile); } catch { }
     }
 
-    /// <summary>Marks a test active; an uncleared marker indicates an interrupted run.</summary>
-    public static void MarkInProgress(string info)
+    private const string AiMark = "ai ";
+
+    /// <summary>Marks a test active and whether AI started it; an uncleared marker indicates an interrupted run.</summary>
+    public static void MarkInProgress(bool byAi)
     {
-        try { DurableIO.WriteAllText(InProgressFlag, info); } catch { }
+        try { DurableIO.WriteAllText(InProgressFlag, $"{(byAi ? AiMark : "")}start {DateTime.Now:O}"); } catch { }
     }
 
     public static void ClearInProgress()
@@ -273,6 +275,13 @@ internal static class Workspace
     }
 
     public static bool WasInterrupted() => File.Exists(InProgressFlag);
+
+    /// <summary>The interrupted test was started by AI.</summary>
+    public static bool InterruptedByAi()
+    {
+        try { return File.Exists(InProgressFlag) && File.ReadAllText(InProgressFlag).StartsWith(AiMark, StringComparison.Ordinal); }
+        catch { return false; }
+    }
 
     public static void SaveState(TestState state)
     {
