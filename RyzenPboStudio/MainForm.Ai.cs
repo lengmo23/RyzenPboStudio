@@ -42,7 +42,7 @@ internal sealed partial class MainForm : IAiHost
             if (!ThemedDialog.Ask(owner,
                     L.F("AI can then run tests and Voltage Alignment, write CO, PBO limits and Curve Shaper and limit CCD frequency without asking each time, until the program closes.\n\n" +
                         "• CO and Curve Shaper: lowered by at most {0} per write\n• Voltage Alignment: lowers CO step by step on its own, possibly much further\n" +
-                        "• PBO: not above the current values ({1})\n\nBIOS settings stay off limits.", AiGuard.MaxDecrease, limits),
+                        "• PBO: not above the current values ({1})\n\nAI can fill in memory targets, but only you can write them to the BIOS.", AiGuard.MaxDecrease, limits),
                     L.T("Allow AI writes"), L.T("Allow"), L.T("Cancel"),
                     L.T("Unstable values can crash or restart the PC. Save your work first.")))
                 return false;
@@ -104,6 +104,9 @@ internal sealed partial class MainForm : IAiHost
         "get_tuning" => Task.Run(AiTuning),
         "get_log" => Task.FromResult(AiLog(AiProtocol.Parse<LogParams>(args))),
         "get_test_result" => OnUi(() => Task.FromResult(AiResult(AiProtocol.Parse<ResultParams>(args).Id))),
+        "get_memory" => OnUi(AiMemoryAsync),
+        "list_memory_presets" => Task.Run(AiMemoryPresets),
+        "fill_memory" => OnUi(() => AiFillMemoryAsync(AiProtocol.Parse<MemFillParams>(args))),
         "start_test" => OnUi(() => AiStartTestAsync(AiProtocol.Parse<TestParams>(args))),
         "stop_test" => OnUi(() => Task.FromResult(AiStop())),
         "start_measure" => OnUi(() => Task.FromResult(AiStartMeasure())),

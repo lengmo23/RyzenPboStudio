@@ -1,6 +1,6 @@
 # AI 控制接口（协议版本 1）
 
-本机程序（例如 MCP Server）可以通过命名管道读取 AMD Ryzen PBO Studio 的数据、运行测试或写入 CO / PBO / CS。接口默认关闭，由用户在“设置 → AI 控制”中开启。
+本机程序（例如 MCP Server）可以通过命名管道读取 AMD Ryzen PBO Studio 的数据、运行测试、写入 CO / PBO / CS，或填写内存目标值。接口默认关闭，由用户在“设置 → AI 控制”中开启。
 
 ## 连接
 
@@ -24,7 +24,7 @@
 | `off` | 关闭 | 无，管道不开放 |
 | `read` | 只读 | `get_*` |
 | `test` | 允许测试 | 加上 `start_test`、`stop_test`、`start_measure` |
-| `write` | 允许写入 | 加上 `apply_co`、`apply_pbo`、`apply_cs`、`start_align`、`limit_ccd` |
+| `write` | 允许写入 | 加上 `apply_co`、`apply_pbo`、`apply_cs`、`start_align`、`limit_ccd`、`fill_memory` |
 
 级别变更立即生效。“允许写入”只在本次运行有效，软件重启后降为 `read`。
 
@@ -37,6 +37,8 @@
 | `get_tuning` | 无 | 从 CPU 读取的 CO / PBO / CS、各 CCD 的频率限制 `ccd_limits`（不支持时为 `null`）和各项可写范围 `limits`。`null` 表示读不到，不等于 0 |
 | `get_log` | `after`、`limit`（默认 100，最多 500） | 运行日志。下次把 `next_after` 作为 `after` 传入即可只取新内容 |
 | `get_test_result` | `id`（省略则取最新） | 一次测试、测量或电压对齐的进度与结果，由 `kind` 区分（`test`、`measure`、`align`），保留本次启动后的最近 10 份 |
+| `get_memory` | 无 | 内存条、颗粒、PMIC、EXPO / XMP 档位 `profiles` 和 BIOS 中可调的设置 `settings` |
+| `list_memory_presets` | 无 | `dram` 文件夹中的预设：名称、频率、CL、电压。`needs_high_voltage` 表示 DRAM 电压高于 1.43 V |
 
 `core` 是软件界面中的物理核心编号，从 0 开始。被屏蔽的核心 `enabled` 为 `false`。
 
@@ -74,7 +76,6 @@
 | `apply_co` | `cores: [{core, co}]`，未列出的核心不变 | 单次每核最多降低 5。Zen 3 为 -30 至 +30，其他为 -50 至 +30 |
 | `apply_pbo` | `fmax`、`ppt`、`edc`、`tdc`、`scalar`，至少一项 | 不高于用户授权写入时的数值。`fmax` 为 25 MHz 的倍数 |
 | `apply_cs` | `cells: [{band, temp, value}]`，未列出的不变 | 单次每格最多降低 5，范围 -50 至 +30。`band`：`min` `low` `med` `high` `max`，`temp`：`low` `med` `high` |
-
 | `start_align` | `start_co`：所有核心的起始 CO | -30 至 +30，且不低于 CPU 下限 |
 | `limit_ccd` | `ccd`、`mhz`，`mhz` 为 0 时撤销 AI 设的限制 | 3000–7000 MHz，仅 Zen 4 / Zen 5 且 BIOS 开启 CPPC |
 
@@ -83,6 +84,26 @@
 - `written` 为 `false` 表示与当前值相同，没有写入。`verified` 为 `false` 表示写入或回读失败，应重新读取 `get_tuning`。
 - AI 写入的数值不会用于开机应用。测试中死机或重启后，续跑仍会自动回退 CO。
 - 测试或测量期间、有中断的测试未处理、或软件中有弹窗时，写入会被拒绝。
+
+## 内存
+
+AI 只能填写内存页的目标值。写入 BIOS 必须由用户在软件中核对并点击“写入 BIOS”，且需先开启专家模式。
+
+`get_memory` 的 `settings` 中，`live` 是当前运行值，`bios` 是 BIOS 设置，`target` 是内存页的目标值。刚写入 BIOS、尚未重启时，`live` 与 `bios` 不同。`dram_high_voltage` 为 `limited` 表示 BIOS 报告 DRAM 电压上限为 1.43 V，更高的电压能否生效取决于主板和 PMIC。软件读不出颗粒是 A-die 还是 M-die。
+
+`fill_memory` 的参数：
+
+| 参数 | 说明 |
+| --- | --- |
+| `profile` | EXPO / XMP 档位编号，来自 `get_memory` |
+| `preset` | 预设名称，来自 `list_memory_presets`。与 `profile` 二选一 |
+| `values` | `[{function, value}]`，单独使用，或覆盖在档位、预设之上。`function` 来自 `settings`，`value` 用界面显示的写法，例如 `"6000"`、`"1.35"`、`"36"`。DRAM VDD / VDDQ 最高 1.43 V，不能设置终端电阻和驱动强度 |
+| `confirm_high_voltage` | 用户已同意在 `limited` 时使用高于 1.43 V 的预设 |
+
+- 每次都从 BIOS 当前设置重新填写，之前的目标值会被替换。
+- 任何一项超出 BIOS 范围时整次拒绝，恢复原来的目标值，不会自动改成最大值。
+- `not_filled` 是这块主板没有提供或不接受的次要设置。`adjusted` 是按 BIOS 步进取整的设置。
+- `needs_cpu_vddio` 为 `true` 时，需先给 CPU VDDIO 设定数值，否则软件不允许写入 BIOS。
 
 ## 错误码
 
@@ -98,6 +119,7 @@
 | `unsupported` / `read_failed` / `no_data` | CPU 不支持 / 读不到当前值 / 暂无监控数据 |
 | `not_found` / `not_running` / `not_owner` | 没有该结果 / 没有运行中的任务 / 任务不是 AI 启动的 |
 | `limited_by_user` | 用户已限制该 CCD 的频率，只能由用户修改 |
+| `voltage_unconfirmed` | DRAM 电压高于 1.43 V 且 BIOS 报告受限，需用户同意 |
 | `y_cruncher_missing` | 缺少 y-cruncher |
 | `internal_error` | 其他错误，详见软件日志 |
 

@@ -77,6 +77,29 @@ Throws("limit negative", "out_of_range", () => Limit("""{"ccd":1,"mhz":-1}"""));
 Throws("limit no such ccd", "invalid_params", () => Limit("""{"ccd":1,"mhz":4500}""", 1));
 Throws("limit missing mhz", "invalid_params", () => Limit("""{"ccd":1}"""));
 
+// Memory
+void Mem(string json) => AiGuard.CheckMemory(P<MemFillParams>(json));
+void Ok(string name, Action action)
+{
+    try { action(); Check(name, true); }
+    catch (AiException e) { Check(name, false, $"{e.Code}: {e.Message}"); }
+}
+Ok("memory profile", () => Mem("""{"profile":1}"""));
+Ok("memory preset and values", () => Mem("""{"preset":"a/b","values":[{"function":"Set Tcl","value":"30"},{"function":"Set VDDIO","value":"1.43"}]}"""));
+Ok("memory voltage in mV", () => Mem("""{"values":[{"function":"Set DIMM VDDQ","value":"1430"}]}"""));
+Throws("memory empty", "invalid_params", () => Mem("{}"));
+Throws("memory no values", "invalid_params", () => Mem("""{"values":[]}"""));
+Throws("memory both sources", "invalid_params", () => Mem("""{"profile":1,"preset":"a"}"""));
+Throws("memory twice", "invalid_params", () => Mem("""{"values":[{"function":"Set Tcl","value":"30"},{"function":"set tcl","value":"28"}]}"""));
+Throws("memory missing value", "invalid_params", () => Mem("""{"values":[{"function":"Set Tcl"}]}"""));
+Throws("memory own voltage", "out_of_range", () => Mem("""{"values":[{"function":"Set VDDIO","value":"1.44"}]}"""));
+Throws("memory own voltage mV", "out_of_range", () => Mem("""{"preset":"a","values":[{"function":"set dimm vddq","value":"1500"}]}"""));
+Throws("memory voltage text", "out_of_range", () => Mem("""{"values":[{"function":"Set VDDIO","value":"high"}]}"""));
+Ok("voltage at standard", () => AiGuard.CheckDramVoltage(1430, false, false));
+Ok("voltage unlocked", () => AiGuard.CheckDramVoltage(1500, true, false));
+Ok("voltage accepted", () => AiGuard.CheckDramVoltage(1500, false, true));
+Throws("voltage limited", "voltage_unconfirmed", () => AiGuard.CheckDramVoltage(1440, false, false));
+
 // Tests
 string[] known = { "BKT", "BBP", "SFTv4", "SNT", "SVT", "FFTv4", "N63", "VT3" };
 AiTestPlan Test(string json, int ccds = 2) => AiGuard.PlanTest(P<TestParams>(json), known, "YC018", off, ccds, 120, 3);
@@ -147,6 +170,7 @@ using (var c = await Client.OpenAsync(pipe))
     host.AiLevel = AiLevel.Test;
     Check("level applies at once", (await c.CallAsync("""{"id":3,"method":"start_test","params":{"mode":"VT3"}}""")).GetProperty("ok").GetBoolean());
     Check("alignment refused at test level", Code(await c.CallAsync("""{"id":4,"method":"start_align","params":{"start_co":0}}""")) == "not_allowed");
+    Check("memory fill refused at test level", Code(await c.CallAsync("""{"id":4,"method":"fill_memory","params":{"profile":1}}""")) == "not_allowed");
     Check("write refused at test level", Code(await c.CallAsync("""{"id":4,"method":"apply_co","params":{}}""")) == "not_allowed");
     host.AiLevel = AiLevel.Write;
     Check("unknown method", Code(await c.CallAsync("""{"id":5,"method":"write_bios"}""")) == "unknown_method");

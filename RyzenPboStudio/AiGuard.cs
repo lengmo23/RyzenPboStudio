@@ -14,6 +14,8 @@ internal static class AiGuard
     /// <summary>Lowest start CO of a voltage alignment, which then lowers CO on its own down to the CPU's minimum.</summary>
     public const int AlignStartMin = -30;
     public const int CcdLimitMin = 3000, CcdLimitMax = 7000;
+    /// <summary>Highest DRAM VDD / VDDQ every DDR5 PMIC applies. Above it the board and PMIC decide, and AI may not choose values of its own.</summary>
+    public const int StandardDramMv = 1430;
     public const int MaxSeconds = 3600, MaxRounds = 1000;
 
     public static readonly string[] Bands = { "min", "low", "med", "high", "max" };
@@ -108,6 +110,32 @@ internal static class AiGuard
         if (ccd < 0 || ccd >= ccdCount) throw Bad($"ccd must be 0 to {ccdCount - 1}.");
         return mhz == 0 || mhz is >= CcdLimitMin and <= CcdLimitMax ? (ccd, mhz)
             : throw OutOfRange($"mhz must be {CcdLimitMin} to {CcdLimitMax}, or 0 to undo the limit.");
+    }
+
+    /// <summary>Checks a memory fill: a profile or a preset, values of its own, or values on top of either.</summary>
+    public static void CheckMemory(MemFillParams p)
+    {
+        if (p.Profile != null && p.Preset != null) throw Bad("Give profile or preset, not both.");
+        if (p.Profile == null && p.Preset == null && p.Values is not { Count: > 0 }) throw Bad("Give profile, preset or values.");
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var v in p.Values ?? new())
+        {
+            if (v is not { Function: { Length: > 0 } function, Value: { Length: > 0 } value }) throw Bad("Each value needs function and value.");
+            if (!seen.Add(function)) throw Bad($"{function} is listed twice.");
+            if (IsDramVoltage(function) && (MemConfigReader.Millivolts(value) is not { } mv || mv > StandardDramMv))
+                throw OutOfRange($"{function} {value}: AI may set at most {StandardDramMv / 1000.0:F2} V itself. Higher voltages need a preset or the user.");
+        }
+    }
+
+    public static bool IsDramVoltage(string function) =>
+        function.Equals("Set VDDIO", StringComparison.OrdinalIgnoreCase) || function.Equals("Set DIMM VDDQ", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Refuses a DRAM voltage the memory may not get, unless the user accepted that.</summary>
+    public static void CheckDramVoltage(int targetMv, bool unlocked, bool confirmed)
+    {
+        if (targetMv > StandardDramMv && !unlocked && !confirmed)
+            throw new AiException("voltage_unconfirmed", $"DRAM voltage {targetMv / 1000.0:F3} V is above {StandardDramMv / 1000.0:F2} V and the BIOS reports high voltage as limited, " +
+                                  "so the memory may get less than the timings need and fail to boot. Ask the user, then repeat with confirm_high_voltage.");
     }
 
     /// <summary>Checks a test request. SEQ without steps and COMBO without tests use the plan saved in the program.</summary>

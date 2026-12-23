@@ -108,6 +108,20 @@ public interface IMemoryOcHost
 
     void ShowDialog(string message, string title);
     bool AskDialog(string message, string title, string okText, string cancelText, string? warning = null);
+
+    /// <summary>Converts a size measured while building a layout to 96-DPI pixels.</summary>
+    int DesignPx(int measured);
+    /// <summary>Keeps the height of box at its content's plus pad, within min and max (96-DPI pixels).</summary>
+    void FitHeight(Control box, int designWidth, Control content, int pad, int min = 0, int max = 10000);
+
+    /// <summary>Highest DRAM voltage AI may choose itself.</summary>
+    int AiStandardDramMv { get; }
+    /// <summary>A refused AI request; code is part of the MCP control protocol.</summary>
+    Exception AiError(string code, string message);
+    /// <summary>Throws when AI may not change anything now.</summary>
+    void RequireAiReady();
+    void CheckAiDramVoltage(int targetMv, bool unlocked, bool fromFile, bool confirmed);
+    void CheckAiCpuVddio(int targetMv, bool laptop);
 }
 
 /// <summary>Live Memory OC page hosted inside MainForm.</summary>
@@ -117,6 +131,13 @@ public interface IMemoryOcPage
     bool IsWriting { get; }
     void RefreshCommitButton();
     void ResetGridColumns();
+
+    // MCP control, see docs\ai-control.md. Results are JSON. All but AiListPresets run on the UI thread.
+    Task<string> AiReadAsync();
+    string AiListPresets();
+    Task<string> AiFillAsync(int? profile, string? preset, string? config, IReadOnlyList<(string Function, string Value)> values, bool confirmHighVoltage);
+    /// <summary>File name and text of an export; what is memory or spd.</summary>
+    (string Name, string Text) AiExport(string what);
 }
 
 /// <summary>Entry contract implemented by the protected closed-source Memory OC module.</summary>
@@ -308,13 +329,20 @@ internal static class MemoryOcLoader
 
     private sealed class UnavailableMemoryOcPage : IMemoryOcPage
     {
+        private readonly IMemoryOcHost _host;
         public Control Panel { get; }
         public bool IsWriting => false;
         public void RefreshCommitButton() { }
         public void ResetGridColumns() { }
+        public Task<string> AiReadAsync() => throw NotInstalled();
+        public string AiListPresets() => throw NotInstalled();
+        public Task<string> AiFillAsync(int? profile, string? preset, string? config, IReadOnlyList<(string Function, string Value)> values, bool confirmHighVoltage) => throw NotInstalled();
+        public (string Name, string Text) AiExport(string what) => throw NotInstalled();
+        private Exception NotInstalled() => _host.AiError("no_data", "The Memory OC module is not installed.");
 
         public UnavailableMemoryOcPage(IMemoryOcHost host)
         {
+            _host = host;
             var container = new Panel
             {
                 Dock = DockStyle.Fill,
@@ -500,5 +528,16 @@ internal sealed partial class MainForm
         public void ShowDialog(string message, string title) => ThemedDialog.Show(_owner, message, title);
         public bool AskDialog(string message, string title, string okText, string cancelText, string? warning = null) =>
             ThemedDialog.Ask(_owner, message, title, okText, cancelText, warning);
+
+        public int DesignPx(int measured) => DpiForm.DesignPx(measured);
+        public void FitHeight(Control box, int designWidth, Control content, int pad, int min = 0, int max = 10000) =>
+            DpiForm.FitHeight(box, designWidth, content, pad, min, max);
+
+        public int AiStandardDramMv => AiGuard.StandardDramMv;
+        public Exception AiError(string code, string message) => new AiException(code, message);
+        public void RequireAiReady() => _owner.RequireReady(AiLevel.Write);
+        public void CheckAiDramVoltage(int targetMv, bool unlocked, bool fromFile, bool confirmed) =>
+            AiGuard.CheckDramVoltage(targetMv, unlocked, confirmed);
+        public void CheckAiCpuVddio(int targetMv, bool laptop) { }
     }
 }

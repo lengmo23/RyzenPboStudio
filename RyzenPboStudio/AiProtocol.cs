@@ -31,6 +31,8 @@ internal static class AiProtocol
         ["get_tuning"] = AiLevel.Read,
         ["get_log"] = AiLevel.Read,
         ["get_test_result"] = AiLevel.Read,
+        ["get_memory"] = AiLevel.Read,
+        ["list_memory_presets"] = AiLevel.Read,
         ["start_test"] = AiLevel.Test,
         ["stop_test"] = AiLevel.Test,
         ["start_measure"] = AiLevel.Test,
@@ -39,6 +41,7 @@ internal static class AiProtocol
         ["apply_cs"] = AiLevel.Write,
         ["start_align"] = AiLevel.Write,
         ["limit_ccd"] = AiLevel.Write,
+        ["fill_memory"] = AiLevel.Write,
     };
 
     /// <summary>Unknown fields are errors, so a misspelled parameter is never silently ignored.</summary>
@@ -75,6 +78,8 @@ internal sealed record CsCell(string? Band, string? Temp, int? Value);
 internal sealed record CsParams(List<CsCell>? Cells);
 internal sealed record AlignParams(int? StartCo);
 internal sealed record LimitParams(int? Ccd, int? Mhz);
+internal sealed record MemValue(string? Function, string? Value);
+internal sealed record MemFillParams(int? Profile, string? Preset, List<MemValue>? Values, bool? ConfirmHighVoltage);
 internal sealed record TestStep(string? Test, int? Rounds, int? Seconds);
 internal sealed record TestParams(string? Mode, int? Seconds, int? Rounds, string? Scope, int? Ccd, List<int>? Cores,
                                   bool? AutoAdjust, List<TestStep>? Steps, List<string>? Tests);
