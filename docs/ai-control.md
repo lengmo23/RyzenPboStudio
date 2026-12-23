@@ -36,7 +36,7 @@
 | `get_monitor` | 无 | 软件最近一次采样，不额外访问硬件。窗口隐藏时停止采样，`stale` 为 `true` 表示数据已过时。`htf_limited` 为 `true` 表示正被 HTFmax 限频，`htf_cap_mhz` 是当前温度下的 HTFmax 上限，`null` 表示读不到。`bclk_mhz` 是核心实际外频（界面上的 BCLK2），`fmax_mhz` 以 100 MHz 外频为基准 |
 | `get_tuning` | 无 | 从 CPU 读取的 CO / PBO / CS、各 CCD 的频率限制 `ccd_limits`（不支持时为 `null`）和各项可写范围 `limits`。`null` 表示读不到，不等于 0 |
 | `get_log` | `after`、`limit`（默认 100，最多 500） | 运行日志。下次把 `next_after` 作为 `after` 传入即可只取新内容 |
-| `get_test_result` | `id`（省略则取最新） | 一次测试、测量或电压对齐的进度与结果，由 `kind` 区分（`test`、`measure`、`align`），保留本次启动后的最近 10 份 |
+| `get_test_result` | `id`（省略则取最新） | 一次测试、测量或电压对齐的进度与结果，由 `kind` 区分（`test`、`measure`、`align`），保留本次启动后的最近 10 份。压力测试附带统计 `stats`，见下文 |
 | `get_memory` | 无 | 内存条、颗粒、PMIC、EXPO / XMP 档位 `profiles` 和 BIOS 中可调的设置 `settings` |
 | `list_memory_presets` | 无 | `dram` 文件夹中的预设：名称、频率、CL、电压。`needs_high_voltage` 表示 DRAM 电压高于 1.43 V |
 
@@ -105,6 +105,24 @@ AI 只能填写内存页的目标值。写入 BIOS 必须由用户在软件中�
 - `not_filled` 是这块主板没有提供或不接受的次要设置。`adjusted` 是按 BIOS 步进取整的设置。
 - 笔记本上 CPU VDDIO 最高填 1.20 V，超过时整次拒绝。
 - `needs_cpu_vddio` 为 `true` 时，需先给 CPU VDDIO 设定数值，否则软件不允许写入 BIOS。
+
+## 测试统计
+
+压力测试的 `stats` 每个测试一项，由监控已有的采样得出，不额外访问硬件。运行中也可读取，此时是目前为止的数据。
+
+| 字段 | 说明 |
+| --- | --- |
+| `test`、`cores` | 测试名称、参与的核心（`null` 为全部） |
+| `samples`、`seconds` | 计入的采样数和跨越的秒数。软件窗口隐藏时停止采样，这两项会明显偏小 |
+| `core_freq` | 每核平均频率 `avg_mhz` |
+| `target_mhz` | FMax 按实际外频换算后的频率 |
+| `avg_temp_c`、`max_temp_c`、`temp_limit_c` | 平均温度、最高温度、温度上限 |
+| `avg_ppt_w`、`max_ppt_w`、`ppt_limit_w` | 平均功耗、最高功耗、功耗上限 |
+| `max_tdc_a`、`tdc_limit_a`、`max_edc_a`、`edc_limit_a` | 最高电流和上限 |
+| `htf_limited_percent` | 被 HTFmax 限频的时间占比，`null` 表示读不到 |
+
+- 只统计参与核心满载的时段，跳过负载开始后的 20 秒。
+- 报错后重跑会重新统计，结果对应最后一次运行。
 
 ## 错误码
 

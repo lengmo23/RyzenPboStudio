@@ -230,6 +230,7 @@ internal static partial class YCruncher
             int currentIter = 0;
             int returncode = -1;
             Report?.SetProgress(algoLabel, 0, iterations);
+            Report?.BeginStats(algoLabel, scopeCores);
 
             try
             {

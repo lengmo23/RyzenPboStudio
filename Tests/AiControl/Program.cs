@@ -154,6 +154,41 @@ Check("report keeps first failure", data.Outcome == TestOutcome.CoLimit && data.
 Check("report without reason", new TestReport("ai") is var bare && Finish(bare) == TestOutcome.Error);
 static TestOutcome Finish(TestReport t) { t.Finish(null); return t.Snapshot().Outcome; }
 
+// Test statistics
+var t0 = new DateTime(2026, 1, 1);
+MonitorSnapshot Sample(double second, double load, double temp, double f0 = 5400, double f1 = 5300, bool htf = false, double? cap = 5450) => new(
+    t0.AddSeconds(second), [new(0, 0, f0, f0, 1.2, load), new(1, 0, f1, f1, 1.2, load), new(8, 1, 4000, 100, 1.0, 1)], [temp], temp, 95,
+    temp * 2, 162, 100, 120, 150, 180, 1.2, 1.2, 5450, 5450, htf, cap, 105, 2000, 3000);
+var st = new TestReport("ai");
+st.AddSample(Sample(0, 100, 99));
+Check("stats none before a test", st.Snapshot().Stats.Count == 0);
+st.BeginStats("BKT", [0, 1]);
+st.AddSample(Sample(0, 5, 40));                       // y-cruncher still starting
+st.AddSample(Sample(10, 100, 60));                    // load starts
+st.AddSample(Sample(29, 100, 99));                    // still warming up
+Check("stats none while warming up", st.Snapshot().Stats.Count == 0);
+st.AddSample(Sample(30, 100, 80));
+st.AddSample(Sample(31, 100, 84, 5500, 5200, true));
+st.AddSample(Sample(32, 3, 50));                      // gap between tests
+var bkt = st.Snapshot().Stats.Single();
+Check("stats averages", bkt is { Test: "BKT", Samples: 2, Seconds: 1, AvgTempC: 82, MaxTempC: 84, AvgPptW: 164, MaxPptW: 168, PptLimitW: 162, HtfLimitedPercent: 50 });
+Check("stats core clocks", bkt.CoreFreq.SequenceEqual([new CoreFreq(0, 5450), new CoreFreq(1, 5250)]) && bkt.TargetMhz == 5722);
+st.BeginStats("SVT", [0, 1]);
+st.AddSample(Sample(100, 100, 70));
+st.AddSample(Sample(120, 100, 70, cap: null));
+Check("stats per test", st.Snapshot().Stats is [{ Test: "BKT", Samples: 2 }, { Test: "SVT", Samples: 1, HtfLimitedPercent: null }]);
+st.BeginStats("BKT", [0, 1]);
+st.AddSample(Sample(200, 100, 75));
+st.AddSample(Sample(220, 100, 75));
+Check("stats of the last run", st.Snapshot().Stats is [{ Test: "SVT" }, { Test: "BKT", Samples: 1, MaxTempC: 75 }]);
+st.BeginStats("BKT", [8]);
+Check("stats per scope", st.Snapshot().Stats.Count == 2);
+st.Finish(TestOutcome.Passed);
+st.AddSample(Sample(300, 100, 90));
+st.AddSample(Sample(330, 100, 90));
+Check("stats closed after the test", st.Snapshot().Stats.Count == 2);
+Check("stats names", JsonSerializer.Serialize(bkt, AiProtocol.Json) is var sj && sj.Contains("\"core_freq\":[{\"core\":0,\"avg_mhz\":5450}") && sj.Contains("\"htf_limited_percent\":50"));
+
 var align = new MeasureReport("ai", "align");
 align.AddRow(new ScbRow());
 align.SetCo([-20, -25]);

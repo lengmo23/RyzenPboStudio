@@ -11,21 +11,22 @@ internal sealed record TestEvent(DateTime Time, string Kind, string Test, List<i
 internal sealed record TestReportData(
     string Id, string Source, TestOutcome Outcome, DateTime StartedAt, DateTime? FinishedAt,
     string? Mode, string? Scope, List<int>? ScopeCores, int? EstimatedSeconds,
-    string? CurrentTest, int Round, int Rounds, List<TestEvent> Events, List<int>? Co, string? SupersededBy);
+    string? CurrentTest, int Round, int Rounds, List<TestEvent> Events, List<int>? Co, string? SupersededBy, List<TestStatsData> Stats);
 
 /// <summary>Progress and result of one stress test, written by the test thread and read from any thread.</summary>
 internal sealed class TestReport(string source)
 {
     private readonly object _lock = new();
     private TestReportData _data = new(ReportId.New("test"), source, TestOutcome.Running, DateTime.Now, null,
-                                       null, null, null, null, null, 0, 0, new(), null, null);
+                                       null, null, null, null, null, 0, 0, new(), null, null, new());
+    private readonly List<TestStats> _stats = new();
 
     public string Id => _data.Id;
     public string Source => _data.Source;
 
     public TestReportData Snapshot()
     {
-        lock (_lock) return _data with { Events = new(_data.Events) };
+        lock (_lock) return _data with { Events = new(_data.Events), Stats = _stats.Select(s => s.Snapshot()).OfType<TestStatsData>().ToList() };
     }
 
     private void Set(Func<TestReportData, TestReportData> change)
@@ -38,6 +39,22 @@ internal sealed class TestReport(string source)
 
     public void SetProgress(string test, int round, int rounds) =>
         Set(d => d with { CurrentTest = test, Round = round, Rounds = rounds });
+
+    /// <summary>Starts the statistics of a test. A rerun after a CO change starts over, so they describe its last run.</summary>
+    public void BeginStats(string test, IReadOnlyList<int>? cores)
+    {
+        lock (_lock)
+        {
+            _stats.RemoveAll(s => s.Is(test, cores));
+            _stats.Add(new TestStats(test, cores));
+        }
+    }
+
+    public void AddSample(MonitorSnapshot sample)
+    {
+        lock (_lock)
+            if (_data.FinishedAt == null && _stats.Count > 0) _stats[^1].Add(sample);
+    }
 
     public void SetCo(IEnumerable<int> co)
     {

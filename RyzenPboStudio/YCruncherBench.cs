@@ -79,6 +79,7 @@ internal static partial class YCruncher
             var outcome = BenchOutcome.Pass;
             var failed = new SortedSet<int>();
             string reason = "";
+            Report?.BeginStats(BenchMode, null);
             for (int round = 1; round <= rounds && outcome == BenchOutcome.Pass; round++)
             {
                 Log.Write(L.F(">>> YC018 round {0}/{1}", round, rounds));
