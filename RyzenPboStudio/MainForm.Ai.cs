@@ -260,11 +260,16 @@ internal sealed partial class MainForm : IAiHost
             measurement = new
             {
                 id = m.Id, source = m.Source, outcome, started_at = m.StartedAt, finished_at = finished, co, htfmax = m.Htf,
-                cores = rows.Select(r => new
+                cores = rows.Select(r =>
                 {
-                    core = r.Slot, ccd = r.Ccd, freq_mhz = Math.Round(r.Freq), eff_freq_mhz = Math.Round(r.EffFreq),
-                    vid = Math.Round(r.Vid, 3), tel = Math.Round(r.Tel, 3), core_vid = r.CoreVid > 0 ? Math.Round(r.CoreVid, 3) : (double?)null,
-                    temp_c = Math.Round(r.Temp, 1), power_w = Math.Round(r.Power, 1), errors = r.Errors, valid = r.Valid,
+                    var align = m.Align?.Judge(r, rows);
+                    return new
+                    {
+                        core = r.Slot, ccd = r.Ccd, freq_mhz = Math.Round(r.Freq), eff_freq_mhz = Math.Round(r.EffFreq),
+                        vid = Math.Round(r.Vid, 3), tel = Math.Round(r.Tel, 3), core_vid = r.CoreVid > 0 ? Math.Round(r.CoreVid, 3) : (double?)null,
+                        temp_c = Math.Round(r.Temp, 1), power_w = Math.Round(r.Power, 1), errors = r.Errors, valid = r.Valid,
+                        align_state = align?.State, align_delta_mv = align?.DeltaMv,
+                    };
                 }).ToList(),
             },
         };

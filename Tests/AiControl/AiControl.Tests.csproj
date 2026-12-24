@@ -15,6 +15,7 @@
     <Compile Include="..\..\RyzenPboStudio\AiPipeServer.cs" />
     <Compile Include="..\..\RyzenPboStudio\TaskReport.cs" />
     <Compile Include="..\..\RyzenPboStudio\TestStats.cs" />
+    <Compile Include="..\..\RyzenPboStudio\FvAnalysis.cs" />
     <Compile Include="..\..\RyzenPboStudio\MemConfigReader.cs" />
   </ItemGroup>
 

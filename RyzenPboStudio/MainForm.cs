@@ -4075,7 +4075,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
 
     private bool StartSingleCoreBoost(string source)
     {
-        var report = new MeasureReport(source, "measure");
+        var report = new MeasureReport(source, "measure") { Align = VoltageAlign.LastRef };
         if (!StartMeasure(L.T("Single Core Boost"), (win, ct) => SingleCoreBoost.Run(_monitorView, win, report.AddRow, ct), report.Finish))
             return false;
         _measureReport = report;
@@ -4095,6 +4095,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
         if (!StartMeasure(L.T("Voltage Alignment"), (win, ct) =>
             {
                 var final = VoltageAlign.Run(_monitorView, editorMin, startCo, win, report.AddRow, ct);
+                report.Align = VoltageAlign.LastRef;
                 if (final == null) return false;
                 report.SetCo(final);
                 Ui(() => { for (int i = 0; i < _coSlotCount && i < final.Count; i++) SetCell(i, final[i]); });

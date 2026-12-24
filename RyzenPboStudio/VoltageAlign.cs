@@ -531,11 +531,15 @@ internal static class VoltageAlign
         return true;
     }
 
+    /// <summary>References of the last alignment that ran to its end since the program started, or null.</summary>
+    public static AlignRef? LastRef { get; private set; }
+
     /// <summary>Runs the alignment. Returns the offsets last applied to the CPU (also after cancel), or null when
     /// nothing was applied. onFinalRow gets each core's last accepted measurement.</summary>
     public static List<int>? Run(MonitorView? monitor, int editorMin, int startCo, ResultsPanel win, Action<ScbRow> onFinalRow, CancellationToken ct)
     {
         Log.Write(L.T("Voltage Alignment started"));
+        LastRef = null;
         using var scb = SingleCoreBoost.Open(monitor);
         if (scb == null) return null;
 
@@ -677,9 +681,11 @@ internal static class VoltageAlign
             }
         }
 
+        var lowOk = slots.Where(s => offsets[s] == startCo).ToHashSet();
         var frequencyNotes = new List<string>();
-        if (!ct.IsCancellationRequested && !ProbeFrequencyPlatforms(scb, ccds, offsets, latest, coMin, win, ct, frequencyNotes))
+        if (!ct.IsCancellationRequested && !ProbeFrequencyPlatforms(scb, ccds, offsets, latest, coMin, win, ct, frequencyNotes, lowOk))
             return null;
+        if (!ct.IsCancellationRequested) LastRef = new AlignRef(targets, slope, lowOk, stopped);
 
         foreach (var r in latest.Values.OrderBy(r => r.Slot)) onFinalRow(r);
         return Finish(scb, offsets, baseline, latest, targets, slope, coMin, clamped, stopped, startCo, win,
@@ -689,7 +695,7 @@ internal static class VoltageAlign
     /// <summary>Finds each CCD's frequency plateau with a short representative-core probe, then checks every core.</summary>
     private static bool ProbeFrequencyPlatforms(SingleCoreBoost scb, Dictionary<int, List<int>> ccds,
                                                  List<int> offsets, Dictionary<int, ScbRow> latest, int coMin,
-                                                 ResultsPanel win, CancellationToken ct, List<string> notes)
+                                                 ResultsPanel win, CancellationToken ct, List<string> notes, HashSet<int> lowered)
     {
         // FMax is set against a 100 MHz reference; measured clocks already include BCLK
         double fmaxMHz = RyzenSmu.ReadFMax() * scb.Bclk / 100.0;
@@ -814,7 +820,7 @@ internal static class VoltageAlign
             Log.Write(note);
             notes.Add(note);
 
-            if (!AlignCcdFrequencies(scb, ccd, cores, offsets, latest, coMin, win, ct, notes)) return false;
+            if (!AlignCcdFrequencies(scb, ccd, cores, offsets, latest, coMin, win, ct, notes, lowered)) return false;
         }
         return true;
     }
@@ -829,7 +835,7 @@ internal static class VoltageAlign
     /// </summary>
     private static bool AlignCcdFrequencies(SingleCoreBoost scb, int ccd, List<int> cores, List<int> offsets,
                                             Dictionary<int, ScbRow> latest, int coMin, ResultsPanel win,
-                                            CancellationToken ct, List<string> notes)
+                                            CancellationToken ct, List<string> notes, HashSet<int> lowered)
     {
         var valid = cores.Where(s => latest.TryGetValue(s, out var r) && r.Valid).ToList();
         if (valid.Count < 2) return true;
@@ -942,6 +948,7 @@ internal static class VoltageAlign
         }
 
         var changed = cores.Where(s => offsets[s] != startCo[s]).ToList();
+        lowered.UnionWith(changed);
         var lines = new List<string> { changed.Count == 0 ? L.F("CCD{0} per-core frequency alignment: no changes", ccd)
                                                          : L.F("CCD{0} per-core frequency alignment:", ccd) };
         lines.AddRange(changed.Select(s =>

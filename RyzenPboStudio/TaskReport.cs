@@ -108,6 +108,7 @@ internal sealed class MeasureReport(string source, string kind)
     public string Source { get; } = source;
     public DateTime StartedAt { get; } = DateTime.Now;
     public HtfResult? Htf { get; set; }   // Set before Finish.
+    public AlignRef? Align { get; set; }  // Set before Finish.
 
     public void AddRow(ScbRow row)
     {

@@ -43,3 +43,25 @@ internal static class FvAnalysis
     public static double DeltaV(ScbRow r, ScbRow target, double slope) =>
         (r.AlignV - target.AlignV) - slope * (r.Freq - target.Freq);
 }
+
+/// <summary>What the last voltage alignment compared the cores with, so its result and later single-core measurements
+/// can be judged the same way. LowOk: cores meant to sit below the reference, either never lowered or lowered further
+/// for frequency. Stopped: cores with a computation error on the way down.</summary>
+internal sealed record AlignRef(IReadOnlyDictionary<int, int> Targets, double Slope, IReadOnlySet<int> LowOk, IReadOnlySet<int> Stopped)
+{
+    /// <summary>State of a core and its voltage above the reference core of its CCD in mV, from rows of one measurement.</summary>
+    public (string? State, double? DeltaMv) Judge(ScbRow row, IReadOnlyList<ScbRow> rows)
+    {
+        if (!Targets.TryGetValue(row.Ccd, out int target)) return (null, null);
+        if (!row.Valid) return ("invalid", null);
+        if (row.Errors > 0) return ("error", null);
+        if (row.Slot == target) return ("reference", 0);
+        if (rows.FirstOrDefault(r => r.Slot == target) is not { Valid: true } reference) return ("invalid", null);
+        double dv = FvAnalysis.DeltaV(row, reference, Slope);
+        string state = dv > FvAnalysis.NoiseFloor ? Stopped.Contains(row.Slot) ? "error_limit" : "high"
+                     : dv < -FvAnalysis.NoiseFloor ? LowOk.Contains(row.Slot) ? "low_ok" : "low"
+                     : "aligned";
+        return (state, Math.Round(dv * 1000, 1));
+    }
+}
+

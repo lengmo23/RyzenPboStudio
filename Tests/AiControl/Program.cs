@@ -218,10 +218,22 @@ Check("stats closed after the test", st.Snapshot().Stats.Count == 2);
 Check("stats names", JsonSerializer.Serialize(bkt, AiProtocol.Json) is var sj && sj.Contains("\"core_freq\":[{\"core\":0,\"avg_mhz\":5450}") && sj.Contains("\"htf_limited_percent\":50"));
 
 var align = new MeasureReport("ai", "align");
-align.AddRow(new ScbRow());
+align.AddRow(new ScbRow(0, 0, 5500, 1.2));
 align.SetCo([-20, -25]);
 align.Finish(MeasureOutcome.Done);
 Check("alignment report", align.Id.StartsWith("align-") && align.Snapshot() is { Outcome: MeasureOutcome.Done, Rows.Count: 1, Co: [-20, -25] });
+
+// Reference core 0 on CCD0; CCD1 has none. 0.5 mV per MHz.
+var alignRef = new AlignRef(new Dictionary<int, int> { [0] = 0 }, 0.0005, new HashSet<int> { 3 }, new HashSet<int> { 4 });
+ScbRow[] judged =
+[
+    new(0, 0, 5500, 1.200), new(1, 0, 5520, 1.212), new(2, 0, 5500, 1.188), new(3, 0, 5500, 1.188), new(4, 0, 5500, 1.215),
+    new(5, 0, 5500, 1.212), new(6, 0, 5500, 1.2, Errors: 1), new(7, 0, 5500, 1.2, Valid: false), new(8, 1, 5500, 1.2),
+];
+Check("align states", judged.Select(r => alignRef.Judge(r, judged).State)
+    .SequenceEqual(["reference", "aligned", "low", "low_ok", "error_limit", "high", "error", "invalid", null]));
+Check("align delta", alignRef.Judge(judged[5], judged).DeltaMv == 12 && alignRef.Judge(judged[1], judged).DeltaMv == 2);
+Check("align without reference row", alignRef.Judge(judged[1], [judged[1]]).State == "invalid");
 
 // Pipe
 string pipe = "RyzenPboStudio.Test." + Environment.ProcessId;
@@ -327,7 +339,7 @@ static async Task Until(Func<bool> done)
 }
 
 /// <summary>Stands in for the row type in SingleCoreBoost.cs, which needs the hardware layer.</summary>
-internal sealed record ScbRow;
+internal sealed record ScbRow(int Slot, int Ccd, double Freq, double AlignV, long Errors = 0, bool Valid = true);
 
 internal sealed class FakeHost : IAiHost
 {
