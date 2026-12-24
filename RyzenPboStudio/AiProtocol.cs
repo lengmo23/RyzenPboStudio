@@ -24,7 +24,7 @@ internal static class AiProtocol
     {
         "get_status", "get_monitor", "get_tuning", "get_log", "get_test_result", "get_memory", "list_memory_presets", "export",
         "start_test", "stop_test", "start_measure", "start_htfmax",
-        "apply_co", "apply_pbo", "apply_cs", "start_align", "limit_ccd", "save_profile", "load_profile", "set_startup", "fill_memory",
+        "apply_co", "apply_pbo", "apply_cs", "start_align", "limit_ccd", "save_profile", "load_profile", "set_startup", "set_options", "fill_memory",
     };
 
     /// <summary>Unknown fields are errors, so a misspelled parameter is never silently ignored.</summary>
@@ -60,11 +60,12 @@ internal sealed record PboValues(int? Fmax, int? Ppt, int? Edc, int? Tdc, int? S
 internal sealed record CsCell(string? Band, string? Temp, int? Value);
 internal sealed record CsParams(List<CsCell>? Cells);
 internal sealed record AlignParams(int? StartCo);
-internal sealed record LimitParams(int? Ccd, int? Mhz);
+internal sealed record LimitParams(int? Ccd, int? Mhz, List<int>? Cores);
 internal sealed record MemValue(string? Function, string? Value);
 internal sealed record MemFillParams(int? Profile, string? Preset, string? Config, List<MemValue>? Values, bool? ConfirmHighVoltage);
 internal sealed record ProfileParams(bool? Co, bool? Pbo, bool? Cs);
 internal sealed record StartupParams(bool? ApplyPbo, bool? LimitCcds);
+internal sealed record OptionParams(int? CoBackoffStep, bool? ConfirmExit, bool? CloseToTray, bool? HideAtStartup, bool? CheckUpdates);
 internal sealed record ExportParams(string? What);
 internal sealed record TestStep(string? Test, int? Rounds, int? Seconds);
 internal sealed record TestParams(string? Mode, int? Seconds, int? Rounds, string? Scope, int? Ccd, List<int>? Cores,

@@ -313,12 +313,18 @@ internal sealed partial class MainForm
 
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         int step = pick.SelectedIndex + 1;
-        if (step == Config.StepOnError) return;
+        if (step != Config.StepOnError) SetBackoffStep(step);
+    }
 
+    /// <summary>False when the step could not be saved; it still applies until the program closes.</summary>
+    private bool SetBackoffStep(int step)
+    {
         Config.StepOnError = _multi.BackoffStep = step;
         _tips.SetToolTip(_autoAdjBtn, AutoAdjustTip());
         Log.Write(L.F("Auto mode CO step: +{0}", step));
-        if (!_multi.Save()) SetStatus(L.T("Failed to save the auto mode step; it still applies until the program closes"), Theme.Danger);
+        if (_multi.Save()) return true;
+        SetStatus(L.T("Failed to save the auto mode step; it still applies until the program closes"), Theme.Danger);
+        return false;
     }
 
     private sealed class StepRow

@@ -120,6 +120,41 @@ internal sealed partial class MainForm
         };
     }
 
+    private static object AiOptions()
+    {
+        var s = AppSettings.Current;
+        return new { confirm_exit = s.ConfirmExit, close_to_tray = s.CloseToTray, hide_at_startup = s.BackgroundStart, check_updates = s.AutoCheckUpdate };
+    }
+
+    /// <summary>Changes the auto mode CO step and the plain switches of the settings dialog.</summary>
+    private object AiSetOptions(OptionParams p)
+    {
+        AiGuard.CheckOptions(p, Config.MaxStepOnError);
+        RequireReady();
+        if (p.CoBackoffStep is { } step && step != Config.StepOnError && !SetBackoffStep(step)) throw NotSaved("The CO step");
+
+        var s = AppSettings.Current;
+        var changed = new List<string>();
+        bool Set(string label, bool? want, bool now)
+        {
+            if (want is not { } on || on == now) return now;
+            changed.Add($"{label} = {(on ? 1 : 0)}");
+            return on;
+        }
+        s.ConfirmExit = Set(L.T("Confirm before exit"), p.ConfirmExit, s.ConfirmExit);
+        s.CloseToTray = Set(L.T("Close to tray"), p.CloseToTray, s.CloseToTray);
+        s.BackgroundStart = Set(L.T("Hide the window at startup"), p.HideAtStartup, s.BackgroundStart);
+        s.AutoCheckUpdate = Set(L.T("Check for updates at startup"), p.CheckUpdates, s.AutoCheckUpdate);
+        if (changed.Count > 0)
+        {
+            Log.Write($"{L.T("MCP control")}: {string.Join(", ", changed)}");
+            // A hidden window needs its tray icon until the user opens it again.
+            if (Visible) SyncTray();
+            if (!s.Save()) throw NotSaved("The options");
+        }
+        return new { co_backoff_step = Config.StepOnError, options = AiOptions() };
+    }
+
     /// <summary>Writes the memory targets into the dram folder, or the SPD report into logs; existing files are kept.</summary>
     private async Task<object> AiExportAsync(ExportParams p)
     {

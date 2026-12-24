@@ -25,7 +25,7 @@
 
 | 方法 | 参数 | 结果 |
 | --- | --- | --- |
-| `get_status` | 无 | 版本、CPU 与核心（`laptop` 表示笔记本，`stock_fmax_mhz` 是原厂 FMax，目前只有 Ryzen 7000 / 9000 台式机能读到，其他为 `null`，`cppc` 越高，系统越优先使用该核心）、正在运行的任务 `running`、`last_id`、中断的测试 `interrupted_test`、用户交给 AI 的中断测试 `handed_over_test`（字段与 `interrupted_test` 相同，下次测试开始或软件关闭后清空）、最近一次 CO 写入 `last_co_write`、回退步进 `co_backoff_step`、两个开机应用开关 `startup`。`blocked_by` 说明当前为何不能开始测试或写入，`null` 表示可以 |
+| `get_status` | 无 | 版本、CPU 与核心（`laptop` 表示笔记本，`stock_fmax_mhz` 是原厂 FMax，目前只有 Ryzen 7000 / 9000 台式机能读到，其他为 `null`，`cppc` 越高，系统越优先使用该核心）、正在运行的任务 `running`、`last_id`、中断的测试 `interrupted_test`、用户交给 AI 的中断测试 `handed_over_test`（字段与 `interrupted_test` 相同，下次测试开始或软件关闭后清空）、最近一次 CO 写入 `last_co_write`、回退步进 `co_backoff_step`、两个开机应用开关 `startup`、设置开关 `options`。`blocked_by` 说明当前为何不能开始测试或写入，`null` 表示可以 |
 | `get_monitor` | 无 | 软件最近一次采样，不额外访问硬件。窗口隐藏时停止采样，`stale` 为 `true` 表示数据已过时。`htf_limited` 为 `true` 表示正被 HTFmax 限频，`htf_cap_mhz` 是当前温度下的 HTFmax 上限，`null` 表示读不到。`bclk_mhz` 是核心实际外频（界面上的 BCLK2），`fmax_mhz` 以 100 MHz 外频为基准 |
 | `get_tuning` | 无 | 从 CPU 读取的 CO / PBO / CS、各 CCD 的频率限制 `ccd_limits`（不支持时为 `null`）和各项可写范围 `limits`。`null` 表示读不到，不等于 0 |
 | `get_log` | `after`、`limit`（默认 100，最多 500） | 运行日志。下次把 `next_after` 作为 `after` 传入即可只取新内容 |
@@ -73,10 +73,11 @@
 | `apply_pbo` | `fmax`、`ppt`、`edc`、`tdc`、`scalar`，至少一项 | 不高于 `get_tuning` 的 `pbo_ceiling`。台式机的 PPT / TDC / EDC 上限取打开 MCP 控制时的数值与推荐值（单 CCD 162 / 120 / 180，双 CCD 270 / 210 / 255）中较高的一个，`fmax`、`scalar` 和笔记本不高于打开时的数值。返回的 `pbo` 是写入后的实际读数。`fmax` 为 25 MHz 的倍数 |
 | `apply_cs` | `cells: [{band, temp, value}]`，未列出的不变 | 单次每格最多降低 5，范围 -50 至 +30。`band`：`min` `low` `med` `high` `max`，`temp`：`low` `med` `high` |
 | `start_align` | `start_co`：所有核心的起始 CO | -30 至 +30，且不低于 CPU 下限 |
-| `limit_ccd` | `ccd`、`mhz`，`mhz` 为 0 时撤销 AI 设的限制 | 3000–7000 MHz，仅 Zen 4 / Zen 5 且 BIOS 开启 CPPC |
+| `limit_ccd` | `ccd`、`mhz`，`mhz` 为 0 时撤销 AI 设的限制。`cores` 为该 CCD 上的核心编号，只限制这些核心，省略则限制整个 CCD | 3000–7000 MHz，仅 Zen 4 / Zen 5 且 BIOS 开启 CPPC |
 
 - `start_align` 立即返回 `id` 和最长用时 `max_seconds`。它先把所有核心设为 `start_co`，再自动逐步降低 CO，不受单次最多降 5 的限制，可一直降到 CPU 下限。结束后 `co` 为最终值，`cores` 为各核心最后一次有效测量。被停止时保留当时的 CO。
 - `limit_ccd` 约需十几秒，完成后才返回。限制在电脑重启后失效，除非用 `set_startup` 加入开机应用。软件重启后仍可用 `mhz: 0` 撤销，恢复到 AI 首次限制之前的状态。用户自己设的限制返回 `limited_by_user`，不会被覆盖。
+- `limit_ccd` 填 `cores` 时，其他核心保持原来的限制，可多次调用给不同核心设不同频率。放开某个核心就给它填更高的频率，最高到 AI 首次限制之前的状态。此时 `ccd_limits` 的 `cores` 是各核心限频时的实测频率，`mhz` 是其中最高的一个；限制整个 CCD 时 `cores` 为 `null`。
 - `written` 为 `false` 表示与当前值相同，没有写入。`verified` 为 `false` 表示写入或回读失败，应重新读取 `get_tuning`。
 - AI 写入的数值要用 `save_profile` 保存后才会用于开机应用。
 - AI 启动的测试中死机或重启后，软件不会自动续跑，由用户选择。“继续测试”会回退 CO 后续跑，不恢复未加入开机应用的 CCD 限频。“交给 AI”会放弃这次测试并打开 MCP 控制，此时 CO、PBO 等写入值已失效，AI 需先恢复再测试。
@@ -92,6 +93,18 @@
 
 - 开机应用 PBO 会写入已保存的 CO、CS 和最近一次保存或手动应用的 PBO。返回结果中的 `saved` 就是这些值，打开前应核对。
 - 开机应用后 3 分钟内异常重启，下次开机跳过，和用户自己打开时一样。
+
+## 软件设置
+
+`set_options` 修改以下设置，至少填一项，省略的不变，立即保存。返回修改后的值。专家模式和“MCP 控制”只能由用户切换。
+
+| 参数 | 说明 |
+| --- | --- |
+| `co_backoff_step` | 自动模式报错后 CO 调高的步进，1–5。中断续跑的回退也使用它 |
+| `confirm_exit` | 退出前确认 |
+| `close_to_tray` | 关闭主界面时回到托盘。窗口隐藏后监控停止采样 |
+| `hide_at_startup` | 开机自启时不显示主界面 |
+| `check_updates` | 启动时自动检查更新 |
 
 ## 导出
 

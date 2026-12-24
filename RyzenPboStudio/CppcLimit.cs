@@ -39,6 +39,8 @@ internal static class CppcLimit
         [JsonPropertyName("before"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public Dictionary<int, int>? Before { get; set; }
         /// <summary>AI limits only: written again at startup like the user's.</summary>
         [JsonPropertyName("startup"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool Startup { get; set; }
+        /// <summary>AI limits on single cores only: slot → measured MHz of every core; target_mhz is then the highest of them.</summary>
+        [JsonPropertyName("core_mhz"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public Dictionary<int, int>? CoreMHz { get; set; }
     }
 
     private static string FilePath => Path.Combine(Workspace.ProfilesDir, "cppc_limit.json");
@@ -188,6 +190,9 @@ internal static class CppcLimit
     public static int? UserTarget(int ccd) => LiveTarget(FilePath, ccd);
     public static int? AiTarget(int ccd) => LiveTarget(AiFilePath, ccd);
 
+    /// <summary>Measured MHz per core after AI limited single cores of the CCD, or null.</summary>
+    public static Dictionary<int, int>? AiCoreMHz(int ccd) => LoadEntries(AiFilePath).FirstOrDefault(e => e.Ccd == ccd)?.CoreMHz;
+
     private static int? LiveTarget(string path, int ccd)
     {
         var e = LoadEntries(path).FirstOrDefault(x => x.Ccd == ccd);
@@ -196,11 +201,19 @@ internal static class CppcLimit
         return live ? e.TargetMHz : null;
     }
 
+    /// <summary>"CCD1 5000 MHz"; slower cores follow when single cores are limited: "CCD1 5450 MHz (Core 08 4800 MHz)".</summary>
+    private static string Describe(Entry e)
+    {
+        var slow = e.CoreMHz?.Where(c => c.Value < e.TargetMHz - ToleranceMHz).OrderBy(c => c.Key)
+                             .Select(c => $"Core {c.Key:D2} {c.Value} MHz").ToList();
+        return $"CCD{e.Ccd} {e.TargetMHz} MHz" + (slow is { Count: > 0 } ? $" ({string.Join(", ", slow)})" : "");
+    }
+
     /// <summary>Saved limits as "CCD0 5000 MHz, CCD1 4800 MHz", or null when none is saved.</summary>
     public static string? SavedSummary()
     {
         var list = StartupEntries();
-        return list.Count == 0 ? null : string.Join(", ", list.Select(e => $"CCD{e.Ccd} {e.TargetMHz} MHz"));
+        return list.Count == 0 ? null : string.Join(", ", list.Select(Describe));
     }
 
     /// <summary>Writes every saved limit again (logon autostart). A record whose logical CPUs no longer belong to its
@@ -255,7 +268,7 @@ internal static class CppcLimit
     public static string? LostAiLimits()
     {
         var lost = LoadEntries(AiFilePath).Where(e => ActiveTarget(e.Ccd) == null).OrderBy(e => e.Ccd).ToList();
-        return lost.Count == 0 ? null : string.Join(", ", lost.Select(e => $"CCD{e.Ccd} {e.TargetMHz} MHz"));
+        return lost.Count == 0 ? null : string.Join(", ", lost.Select(Describe));
     }
 
     public static bool HasAiLimit(int ccd) => LoadEntries(AiFilePath).Any(e => e.Ccd == ccd);
@@ -270,15 +283,19 @@ internal static class CppcLimit
         return now.ToDictionary(t => t.Key, t => (own.Before?.GetValueOrDefault(t.Key, t.Value.Highest) ?? t.Value.Highest, t.Value.Highest));
     }
 
-    /// <summary>Records the limit now in the MSRs as AI's. One marked for startup stays marked.</summary>
-    public static void SaveAiLimit(int ccd, int mhz, Dictionary<int, (int MaxPerf, int Highest)> before)
+    /// <summary>Records the limit now in the MSRs as AI's. One marked for startup stays marked.
+    /// With <paramref name="cores"/>, the result of a run on single cores, their measured clocks are kept too.</summary>
+    public static void SaveAiLimit(int ccd, int mhz, Dictionary<int, (int MaxPerf, int Highest)> before, List<CoreResult>? cores = null)
     {
+        var measured = cores?.Where(c => c.MHz > 0).ToDictionary(c => c.Slot, c => (int)Math.Round(c.MHz));
+        if (measured is { Count: 0 }) measured = null;
+        if (measured != null) mhz = measured.Values.Max();
         var list = LoadEntries(AiFilePath);
         bool startup = list.Any(x => x.Ccd == ccd && x.Startup);
         list.RemoveAll(x => x.Ccd == ccd);
         list.Add(new Entry
         {
-            Ccd = ccd, TargetMHz = mhz, Startup = startup,
+            Ccd = ccd, TargetMHz = mhz, Startup = startup, CoreMHz = measured,
             Applied = before.Keys.Select(ReadThread).OfType<ThreadPerf>().ToDictionary(t => t.Logical, t => t.MaxPerf),
             Before = before.Where(t => t.Value.MaxPerf < t.Value.Highest).ToDictionary(t => t.Key, t => t.Value.MaxPerf),
         });
@@ -417,16 +434,20 @@ internal static class CppcLimit
     /// <summary>Disables processor idle, then searches the highest MaxPerf (written to every core of the CCD) whose
     /// measured clock stays within the target, and leaves it applied. Idle is restored afterwards; on cancel or failure
     /// the CCD also returns to its MaxPerf values from before the run. Returns one result per core, or null.
-    /// With <paramref name="ceiling"/>, a Snapshot, no core goes above a limit it held there, and the new limit is not saved.</summary>
+    /// With <paramref name="ceiling"/>, a Snapshot, no core goes above a limit it held there, and the new limit is not saved.
+    /// With <paramref name="only"/>, just these slots are changed and compared with the target; the others keep their MaxPerf.</summary>
     public static List<CoreResult>? Calibrate(MonitorView? monitor, int ccd, int targetMHz,
                                               Action<int[], double[]>? onStep, CancellationToken ct,
-                                              Dictionary<int, (int MaxPerf, int Highest)>? ceiling = null)
+                                              Dictionary<int, (int MaxPerf, int Highest)>? ceiling = null,
+                                              IReadOnlySet<int>? only = null)
     {
         if (ReadCcd(ccd) is not { } st) return null;
-        Log.Write(L.F("CCD{0} frequency limit: calibrating for {1} MHz", ccd, targetMHz));
+        string name = only == null ? $"{ccd}" : $"{ccd} Core {string.Join("/", only.Order().Select(s => $"{s:D2}"))}";
+        Log.Write(L.F("CCD{0} frequency limit: calibrating for {1} MHz", name, targetMHz));
+        bool Chosen(CoreRange c) => only == null || only.Contains(c.Slot);
         int Cap(CoreRange c) => ceiling != null && ceiling.TryGetValue(c.Lps[0], out var t) && t.MaxPerf < t.Highest ? t.MaxPerf : c.Highest;
-        int[] Uniform(int p) => st.Cores.Select(c => Math.Min(c.Clamp(p), Cap(c))).ToArray();
-        return Measured(monitor, ccd, st, targetMHz, ceiling == null, ct, measure =>
+        int[] Uniform(int p) => st.Cores.Select(c => Chosen(c) ? Math.Min(c.Clamp(p), Cap(c)) : st.Before[c.Lps[0]]).ToArray();
+        return Measured(monitor, ccd, name, st, targetMHz, ceiling == null, ct, measure =>
         {
             double baseMHz = SystemInfo.GetBaseFrequencyMHz();
             double k = st.Nominal > 0 && baseMHz > 0 ? baseMHz / st.Nominal : 25;   // MHz per perf step, refined by each measurement
@@ -441,7 +462,12 @@ internal static class CppcLimit
                 if (measure(perfs) is not { } freqs) return null;
                 onStep?.Invoke(perfs, freqs);
                 measured[p] = freqs;
-                double f = freqs.Max();
+                double f = freqs.Where((_, i) => Chosen(st.Cores[i])).Max();
+                if (f <= 0)
+                {
+                    Log.Write(L.T("Cannot read per-core frequency from the PM table"), "ERROR");
+                    return null;
+                }
                 k = f / p;
 
                 int next;
@@ -542,7 +568,7 @@ internal static class CppcLimit
     /// <summary>Runs search with processor idle disabled (it measures per-core MaxPerf values through the given
     /// function), applies the values it returns and, with save, saves the limit under target (or the highest measured clock).
     /// Idle is always restored; on cancel or failure the CCD's MaxPerf too.</summary>
-    private static List<CoreResult>? Measured(MonitorView? monitor, int ccd, CcdState st, int? target, bool save, CancellationToken ct,
+    private static List<CoreResult>? Measured(MonitorView? monitor, int ccd, string name, CcdState st, int? target, bool save, CancellationToken ct,
                                               Func<Func<int[], double[]?>, (int[] Perfs, double[]? Freqs)?> search)
     {
         double bclk = SingleCoreBoost.ResolveBclk(monitor);
@@ -574,7 +600,7 @@ internal static class CppcLimit
 
             int mhz = target ?? (int)Math.Round(freqs?.Max() ?? 0);
             if (save) SaveLimit(ccd, mhz);
-            Log.Write(L.F("CCD{0} frequency limit applied: {1} MHz", ccd, mhz));
+            Log.Write(L.F("CCD{0} frequency limit applied: {1} MHz", name, mhz));
             ok = true;
             return results;
         }

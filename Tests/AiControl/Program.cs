@@ -84,6 +84,25 @@ Throws("limit low", "out_of_range", () => Limit("""{"ccd":1,"mhz":2999}"""));
 Throws("limit negative", "out_of_range", () => Limit("""{"ccd":1,"mhz":-1}"""));
 Throws("limit no such ccd", "invalid_params", () => Limit("""{"ccd":1,"mhz":4500}""", 1));
 Throws("limit missing mhz", "invalid_params", () => Limit("""{"ccd":1}"""));
+// 2 CCDs with 4 cores each, core 6 disabled.
+var limitOff = Enumerable.Range(0, 8).Select(i => i == 6).ToList();
+HashSet<int>? LimitCores(string json) => AiGuard.PlanLimitCores(P<LimitParams>(json), 4, limitOff);
+Check("limit whole ccd", LimitCores("""{"ccd":1,"mhz":4500}""") == null);
+Check("limit single cores", LimitCores("""{"ccd":1,"mhz":4500,"cores":[4,7]}""") is { Count: 2 } lc && lc.Contains(4) && lc.Contains(7));
+Check("limit every enabled core is the ccd", LimitCores("""{"ccd":1,"mhz":4500,"cores":[4,5,7]}""") == null);
+Throws("limit core on other ccd", "invalid_params", () => LimitCores("""{"ccd":1,"mhz":4500,"cores":[3]}"""));
+Throws("limit disabled core", "invalid_params", () => LimitCores("""{"ccd":1,"mhz":4500,"cores":[6]}"""));
+Throws("limit no such core", "invalid_params", () => LimitCores("""{"ccd":1,"mhz":4500,"cores":[8]}"""));
+Throws("limit repeated core", "invalid_params", () => LimitCores("""{"ccd":1,"mhz":4500,"cores":[4,4]}"""));
+Throws("limit empty cores", "invalid_params", () => LimitCores("""{"ccd":1,"mhz":4500,"cores":[]}"""));
+Throws("limit undo single core", "invalid_params", () => LimitCores("""{"ccd":1,"mhz":0,"cores":[4]}"""));
+void Options(string json) => AiGuard.CheckOptions(P<OptionParams>(json), 5);
+Options("""{"co_backoff_step":5}""");
+Options("""{"close_to_tray":false}""");
+Throws("options empty", "invalid_params", () => Options("{}"));
+Throws("options step low", "out_of_range", () => Options("""{"co_backoff_step":0}"""));
+Throws("options step high", "out_of_range", () => Options("""{"co_backoff_step":6}"""));
+Throws("options no expert mode", "invalid_params", () => Options("""{"expert_mode":true}"""));
 
 // Memory
 void Mem(string json) => AiGuard.CheckMemory(P<MemFillParams>(json));

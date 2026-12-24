@@ -100,6 +100,7 @@ internal sealed partial class MainForm : IAiHost
         "save_profile" => OnUi(() => AiSaveProfileAsync(AiProtocol.Parse<ProfileParams>(args))),
         "load_profile" => OnUi(() => AiLoadProfileAsync(AiProtocol.Parse<ProfileParams>(args))),
         "set_startup" => OnUi(() => AiSetStartupAsync(AiProtocol.Parse<StartupParams>(args))),
+        "set_options" => OnUi(() => Task.FromResult(AiSetOptions(AiProtocol.Parse<OptionParams>(args)))),
         "export" => OnUi(() => AiExportAsync(AiProtocol.Parse<ExportParams>(args))),
         _ => throw new AiException("unknown_method", method),
     };
@@ -175,6 +176,7 @@ internal sealed partial class MainForm : IAiHost
             last_co_write = Journal.ReadLastEntry() is { } e ? new { time = e.Ts, reason = e.Reason, co = e.Offsets } : null,
             co_backoff_step = Config.StepOnError,
             startup = new { apply_pbo = _bootApplyOn, limit_ccds = AutoStart.LimitApplyEnabled },
+            options = AiOptions(),
         };
     }
 
@@ -239,7 +241,8 @@ internal sealed partial class MainForm : IAiHost
         {
             bool limited = CppcLimit.IsLimited(ccd);
             int? user = limited ? CppcLimit.UserTarget(ccd) : null, ai = limited && user == null ? CppcLimit.AiTarget(ccd) : null;
-            return new { ccd, limited, set_by = user != null ? "user" : ai != null ? "ai" : limited ? "system" : null, mhz = user ?? ai };
+            var cores = ai != null ? CppcLimit.AiCoreMHz(ccd)?.OrderBy(c => c.Key).Select(c => new { core = c.Key, mhz = c.Value }).ToList() : null;
+            return new { ccd, limited, set_by = user != null ? "user" : ai != null ? "ai" : limited ? "system" : null, mhz = user ?? ai, cores };
         }).ToList();
     }
 
@@ -496,11 +499,12 @@ internal sealed partial class MainForm : IAiHost
         }
     }
 
-    /// <summary>Limits a CCD; 0 puts back what was in effect before AI's first limit, also after the program restarted.</summary>
+    /// <summary>Limits a CCD or some of its cores; 0 puts back what was in effect before AI's first limit, also after the program restarted.</summary>
     private async Task<object> AiLimitCcdAsync(LimitParams p)
     {
         RequireReady();
         var (ccd, mhz) = AiGuard.PlanLimit(p, CoreTopology.CcdCount);
+        var cores = await Task.Run(() => AiGuard.PlanLimitCores(p, CppcLimit.CoresPerCcd, DisabledSlots()));
         var (supported, userMhz) = await Task.Run(() => CppcLimit.IsSupported ? (true, CppcLimit.UserTarget(ccd)) : (false, null));
         RequireReady();
         if (!supported) throw new AiException("unsupported", "This CPU, or CPPC being off in the BIOS, does not allow a CCD frequency limit.");
@@ -517,9 +521,9 @@ internal sealed partial class MainForm : IAiHost
                     if (mhz == 0) return ok = CppcLimit.UndoAiLimit(ccd);
                     if (CppcLimit.BeforeAiLimit(ccd) is not { } before) return false;
                     win.SetTable(["Core", "MaxPerf", "MHz"]);
-                    var result = CppcLimit.Calibrate(_monitorView, ccd, mhz, null, ct, before);
+                    var result = CppcLimit.Calibrate(_monitorView, ccd, mhz, null, ct, before, cores);
                     foreach (var c in result ?? []) win.AddRow([c.Slot.ToString(), c.Perf.ToString(), $"{c.MHz:F0}"]);
-                    if (result != null) CppcLimit.SaveAiLimit(ccd, mhz, before);
+                    if (result != null) CppcLimit.SaveAiLimit(ccd, mhz, before, cores != null ? result : null);
                     return ok = result != null;
                 }
                 finally { CppcLimit.GuardPaused = false; }

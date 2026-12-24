@@ -130,6 +130,29 @@ internal static class AiGuard
             : throw OutOfRange($"mhz must be {CcdLimitMin} to {CcdLimitMax}, or 0 to undo the limit.");
     }
 
+    /// <summary>The cores of the CCD to limit, or null for the whole CCD.</summary>
+    public static HashSet<int>? PlanLimitCores(LimitParams p, int coresPerCcd, IReadOnlyList<bool> disabled)
+    {
+        if (p.Cores is not { } cores) return null;
+        if (p.Mhz == 0) throw Bad("mhz 0 undoes the limit of the whole CCD; omit cores.");
+        if (cores.Count == 0) throw Bad("cores must not be empty; omit it for the whole CCD.");
+        if (cores.Distinct().Count() != cores.Count) throw Bad("cores must not repeat a core.");
+        foreach (int c in cores)
+        {
+            if (c < 0 || c >= disabled.Count || disabled[c]) throw Bad($"Core {c} does not exist or is disabled.");
+            if (c / coresPerCcd != p.Ccd) throw Bad($"Core {c} is not on CCD{p.Ccd}.");
+        }
+        int enabled = Enumerable.Range(0, disabled.Count).Count(c => c / coresPerCcd == p.Ccd && !disabled[c]);
+        return cores.Count == enabled ? null : cores.ToHashSet();
+    }
+
+    /// <summary>Checks a change of program options; at least one must be given.</summary>
+    public static void CheckOptions(OptionParams p, int maxStep)
+    {
+        if (p is { CoBackoffStep: null, ConfirmExit: null, CloseToTray: null, HideAtStartup: null, CheckUpdates: null }) throw Bad("Give at least one option.");
+        if (p.CoBackoffStep is { } step && (step < 1 || step > maxStep)) throw OutOfRange($"co_backoff_step must be 1 to {maxStep}.");
+    }
+
     /// <summary>Checks a memory fill: a profile, a preset or a config file, values of its own, or values on top of one of them.</summary>
     public static void CheckMemory(MemFillParams p)
     {
