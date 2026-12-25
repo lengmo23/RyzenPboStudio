@@ -260,7 +260,7 @@ internal sealed class ResultsPanel : Panel
     {
         base.OnFontChanged(e);
         if (grid == null) return;
-        float k = Math.Max(0.6f, Font.Size / 9f);
+        float k = Theme.FontScale(Font.Size, 9f);
         var oldHdr = _gridHdrFont;
         var oldCell = _gridCellFont;
         _gridHdrFont = new Font(Theme.FontFamily, 8.75F * k, FontStyle.Bold);
@@ -292,7 +292,7 @@ internal sealed class ResultsPanel : Panel
     /// empty track while idle.</summary>
     private void UpdateSummaryScroll()
     {
-        int width = Math.Max(1, summary.ClientSize.Width - SystemInformation.VerticalScrollBarWidth);
+        int width = Math.Max(1, summary.ClientSize.Width - SystemInformation.GetVerticalScrollBarWidthForDpi(DeviceDpi));
         int height = summary.Text.Length == 0 ? 0
             : TextRenderer.MeasureText(summary.Text, summary.Font, new Size(width, int.MaxValue),
                                        TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl).Height;

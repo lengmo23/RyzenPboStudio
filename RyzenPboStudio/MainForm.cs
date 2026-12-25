@@ -184,7 +184,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
     private static readonly Size DesignSize = new(1420, 790);   // window size at 96 DPI and zoom 1
     private float _uiScale = 1f;      // Total layout scale (DPI x zoom).
     private float _zoom = Math.Max(1f, AppSettings.Current.WindowZoom);   // zoom chosen by dragging the border
-    private string? _scaledScreen;    // DeviceName of the screen the layout is scaled for.
+    private (string Name, int Dpi, Rectangle WorkingArea)? _scaledScreen;   // screen the layout is scaled for
     private bool _inSizeMove;
     private bool _resizing;           // in a border drag; the layout waits until it ends
     private ResizePreview? _resizePreview;
@@ -226,33 +226,38 @@ internal sealed partial class MainForm : Form, IMessageFilter
     /// Scale does not resize fonts, so font scaling is handled separately.</summary>
     private void ScaleForScreen(Screen screen)
     {
-        _scaledScreen = screen.DeviceName;
+        _scaledScreen = ScreenState(screen);
         float target = TargetScale(screen);
         float rel = target / _uiScale;
         _uiScale = target;
         SyncDialogScale();
+        // Set from the design size: WinForms caps a form at the size of the screen, so a relative step could start from less.
+        SuspendLayout();
+        Size = WindowSize(target);
+        Padding = new Padding(Theme.Stroke(DpiFactor()));
+        ResumeLayout(false);
         ApplyScale(rel, fonts: true);
     }
 
-    /// <summary>Dialogs follow the extra screen scale; they are not shrunk where the window is fitted to a small screen.</summary>
+    private static Size WindowSize(float scale) =>
+        new((int)Math.Round(DesignSize.Width * scale), (int)Math.Round(DesignSize.Height * scale));
+
+    private (string, int, Rectangle) ScreenState(Screen screen) => (screen.DeviceName, DeviceDpi, screen.WorkingArea);
+
+    /// <summary>Dialogs follow the extra screen scale; where the window is shrunk to a small screen they shrink only as far as
+    /// each needs to fit (DpiForm.FitScreenScale).</summary>
     private void SyncDialogScale() => DpiForm.ScreenScale = Math.Max(1f, _uiScale / DpiFactor());
 
-    /// <summary>Scales the layout by <paramref name="rel"/> to the current <see cref="_uiScale"/>, and sets the control
-    /// fonts to that scale unless WinForms already scaled them. With <paramref name="windowSized"/> the window is already
-    /// at its new size, so only its contents are scaled.</summary>
-    private void ApplyScale(float rel, bool fonts, bool windowSized = false)
+    /// <summary>Scales the contents of the window, already at its new size, by <paramref name="rel"/> to the current
+    /// <see cref="_uiScale"/>, and sets the control fonts to that scale unless WinForms already scaled them.</summary>
+    private void ApplyScale(float rel, bool fonts)
     {
         // Each font change would otherwise lay out its parent again; lay out the whole tree once at the end.
         SuspendLayoutTree(this);
         if (fonts)
             SetFontScale(this, _uiScale / rel, _uiScale);
         if (Math.Abs(rel - 1f) > 0.0005f)
-        {
-            if (windowSized)
-                foreach (Control c in Controls) c.Scale(new SizeF(rel, rel));
-            else
-                Scale(new SizeF(rel, rel));
-        }
+            foreach (Control c in Controls) c.Scale(new SizeF(rel, rel));
         _memOcPage?.ResetGridColumns();
         ResumeLayoutTree(this);
 
@@ -367,7 +372,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
         try
         {
             ResumeLayout(false);
-            ApplyScale(rel, fonts: true, windowSized: true);
+            ApplyScale(rel, fonts: true);
         }
         finally
         {
@@ -384,13 +389,14 @@ internal sealed partial class MainForm : Form, IMessageFilter
 
     private bool _switchingScreen;
 
-    /// <summary>Rescales the layout once the window has been moved to another screen, keeping its center inside the new
-    /// work area. An overlay zooms to the new bounds and cross-fades into the window while it is rescaled hidden.</summary>
+    /// <summary>Rescales the layout once the window has been moved to another screen, or its screen got another DPI or
+    /// work area, keeping its center inside the work area. An overlay zooms to the new bounds and cross-fades into the window while it is rescaled hidden.</summary>
     private async void RescaleIfScreenChanged()
     {
-        if (_switchingScreen || _inSizeMove || _scaledScreen == null || WindowState != FormWindowState.Normal) return;
+        if (_switchingScreen || _inSizeMove || _scaledScreen is not { } scaled || !Visible || WindowState != FormWindowState.Normal) return;
         var screen = Screen.FromControl(this);
-        if (screen.DeviceName == _scaledScreen) return;
+        var state = ScreenState(screen);
+        if (state == scaled) return;
 
         _switchingScreen = true;
         WindowZoom? zoom = null;
@@ -399,14 +405,15 @@ internal sealed partial class MainForm : Form, IMessageFilter
         {
             var center = new Point(Left + Width / 2, Top + Height / 2);
             var wa = screen.WorkingArea;
-            float rel = TargetScale(screen) / _uiScale;
+            float scale = TargetScale(screen), rel = scale / _uiScale;
             if (Math.Abs(rel - 1f) <= 0.005f)
             {
-                _scaledScreen = screen.DeviceName;
-                Location = PlaceInside(Size, center, wa).Location;
+                _scaledScreen = state;
+                if (state.Item1 != scaled.Name || state.Item2 != scaled.Dpi)
+                    Location = PlaceInside(Size, center, wa).Location;
                 return;
             }
-            var target = PlaceInside(new Size((int)Math.Round(Width * rel), (int)Math.Round(Height * rel)), center, wa);
+            var target = PlaceInside(WindowSize(scale), center, wa);
 
             // The overlay animates on its own thread while this one rescales the cloaked window.
             zoom = WindowZoom.Start(Handle, Bounds, target);
@@ -450,6 +457,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
             if (cloaked) Cloak(false);
             zoom?.Finish();
             _switchingScreen = false;
+            if (!IsDisposed) BeginInvoke(RescaleIfScreenChanged);   // the screen may have changed again meanwhile
         }
     }
 
@@ -478,17 +486,36 @@ internal sealed partial class MainForm : Form, IMessageFilter
         float f = (float)e.DeviceDpiNew / e.DeviceDpiOld;
         _uiScale *= f;
         SyncDialogScale();
-        SendMessage(Handle, WM_SETREDRAW, IntPtr.Zero, IntPtr.Zero);
+        bool visible = Visible;   // turning redraw back on would show a window hidden in the tray
+        if (visible) SendMessage(Handle, WM_SETREDRAW, IntPtr.Zero, IntPtr.Zero);
         try
         {
+            Font = new Font(Font.FontFamily, Font.Size * f, Font.Style);   // a cancelled event leaves the form's own font
+            // Size and position in one step: resized in place first, the window could fall back to the other screen's DPI.
+            SuspendLayout();
+            Bounds = e.SuggestedRectangle;
+            Padding = new Padding(Theme.Stroke(DpiFactor()));
+            ResumeLayout(false);
             ApplyScale(f, fonts: false);
-            Location = e.SuggestedRectangle.Location;
         }
         finally
         {
-            SendMessage(Handle, WM_SETREDRAW, (IntPtr)1, IntPtr.Zero);
-            RedrawWindow(Handle, IntPtr.Zero, IntPtr.Zero, 0x0001 | 0x0004 | 0x0080 | 0x0100 | 0x0400); // RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW | RDW_FRAME
+            if (visible)
+            {
+                SendMessage(Handle, WM_SETREDRAW, (IntPtr)1, IntPtr.Zero);
+                RedrawWindow(Handle, IntPtr.Zero, IntPtr.Zero, 0x0001 | 0x0004 | 0x0080 | 0x0100 | 0x0400); // RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN | RDW_UPDATENOW | RDW_FRAME
+            }
         }
+        // The scale of this screen may have been changed in Windows; a drag is handled when it ends.
+        if (!_inSizeMove) BeginInvoke(RescaleIfScreenChanged);
+    }
+
+    /// <summary>Size the window takes at the new DPI. The system places SuggestedRectangle and continues a drag with it.</summary>
+    protected override bool OnGetDpiScaledSize(int deviceDpiOld, int deviceDpiNew, ref Size desiredSize)
+    {
+        // Not from Size: the window may be capped at the size of the screen during a drag.
+        desiredSize = WindowSize(_uiScale * deviceDpiNew / deviceDpiOld);
+        return true;
     }
 
     private const int WM_SETREDRAW = 0x000B;
@@ -689,6 +716,8 @@ internal sealed partial class MainForm : Form, IMessageFilter
             BackColor = Theme.Bg,
             Margin = new Padding(0, 0, 6, 0),
         };
+        // An auto-sized column would widen with its content a little on every DPI change.
+        left.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         left.RowStyles.Add(new RowStyle(SizeType.Percent, 100));        // CO | CS
         left.RowStyles.Add(new RowStyle(SizeType.Absolute, 52));         // PBO limits & Scalar
         left.RowStyles.Add(new RowStyle(SizeType.Absolute, PboFooterH)); // Attribution
@@ -1488,8 +1517,11 @@ internal sealed partial class MainForm : Form, IMessageFilter
             (PairCell("@Yee", 18), PairCell(L.T(" (core software testing)"), 0)),
         };
         var allRows = thankRows.Prepend(coRow).ToArray();
-        int nameW = allRows.Max(r => r.Item1.PreferredSize.Width + r.Item1.Margin.Horizontal);
-        int roleW = allRows.Max(r => r.Item2.PreferredSize.Width + r.Item2.Margin.Horizontal);
+        // Room for text that comes out wider than its scale when the dialog is shrunk; the margins below make up for it.
+        const int Slack = 8;
+        int nameW = allRows.Max(r => DpiForm.DesignPx(r.Item1.PreferredSize.Width) + r.Item1.Margin.Horizontal);
+        foreach (var (name, _) in allRows) name.Margin = new Padding(0, 0, name.Margin.Right - Slack, name.Margin.Bottom);
+        int roleW = allRows.Max(r => DpiForm.DesignPx(r.Item2.PreferredSize.Width) + r.Item2.Margin.Horizontal) + Slack;
         TableLayoutPanel Pairs(IEnumerable<(Label Name, Label Role)> rows)
         {
             var t = new TableLayoutPanel
@@ -1499,7 +1531,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
                 ColumnCount = 2,
                 Anchor = AnchorStyles.None,
                 BackColor = Theme.Surface,
-                Margin = new Padding(56, 0, 0, 0),
+                Margin = new Padding(56 + Slack, 0, 0, 0),
             };
             t.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, nameW));
             t.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, roleW));
@@ -1537,7 +1569,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
         };
         thanksHead.Controls.Add(new Panel
         {
-            Size = new Size(thanksNote.PreferredSize.Width + thanksNote.Margin.Horizontal, 1),
+            Size = new Size(DpiForm.DesignPx(thanksNote.PreferredSize.Width) + thanksNote.Margin.Horizontal, 1),
             BackColor = Theme.Surface,
             Margin = Padding.Empty,
         });
@@ -2001,7 +2033,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
     private static Control BuildNotesScroller(IReadOnlyList<ReleaseNote> releaseNotes)
     {
         // The notes' width leaves room for the scrollbar.
-        int noteWidth = NotesDialogWidth - SystemInformation.VerticalScrollBarWidth - 4;
+        int noteWidth = NotesDialogWidth - DpiForm.DesignPx(SystemInformation.VerticalScrollBarWidth) - 4;
         var notes = Flow(FlowDirection.TopDown);
         foreach (var note in releaseNotes)
         {
@@ -2016,12 +2048,12 @@ internal sealed partial class MainForm : Form, IMessageFilter
         var scroller = new Panel
         {
             AutoScroll = true,
-            Size = new Size(NotesDialogWidth, Math.Min(notes.GetPreferredSize(Size.Empty).Height, MaxNotesHeight)),
             BackColor = Theme.Surface,
             Margin = new Padding(0),
         };
         scroller.HandleCreated += (_, _) => DarkTitleBar.ApplyScrollBars(scroller.Handle);
         scroller.Controls.Add(notes);
+        DpiForm.FitHeight(scroller, NotesDialogWidth, notes, 0, max: MaxNotesHeight);
         return scroller;
     }
 
@@ -2272,7 +2304,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
             Margin = new Padding(8, 2, 0, 0),
         };
         // The button grows with the translated text.
-        b.Width = Math.Max(96, TextRenderer.MeasureText(text, b.Font).Width + 44);
+        b.Width = Math.Max(96, DpiForm.DesignPx(TextRenderer.MeasureText(text, b.Font).Width) + 44);
         b.Click += (_, _) => onClick();
         return b;
     }
@@ -2385,6 +2417,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
             BorderStyle = BorderStyle.FixedSingle,
             TextAlign = HorizontalAlignment.Center,
             Font = new Font(Theme.FontFamily, 10F),
+            Anchor = AnchorStyles.None,   // centered in the row: its height follows the font, not the layout scale
             Margin = new Padding(0, 2, 0, 2),
         };
         DarkSpin.Apply(cell);
@@ -2455,7 +2488,8 @@ internal sealed partial class MainForm : Form, IMessageFilter
         _scalarBox.BackColor = Theme.SurfaceAlt;
         _scalarBox.ForeColor = Theme.TextHi;
         _scalarBox.Font = new Font(Theme.FontFamily, 10F);
-        _scalarBox.Margin = new Padding(0, 6, 6, 0);   // text centered level with the 23 px number boxes
+        _scalarBox.Anchor = AnchorStyles.None;
+        _scalarBox.Margin = new Padding(0, 6, 6, 3);   // text centered level with the 23 px number boxes
         DarkCombo.Apply(_scalarBox, center: true);
         for (int x = 1; x <= 10; x++) _scalarBox.Items.Add($"{x}X");
         SelectScalar(1);
@@ -2509,7 +2543,8 @@ internal sealed partial class MainForm : Form, IMessageFilter
         box.BorderStyle = BorderStyle.FixedSingle;
         box.TextAlign = HorizontalAlignment.Center;
         box.Font = new Font(Theme.FontFamily, 10F);
-        box.Margin = new Padding(0, 7, 8, 0);
+        box.Anchor = AnchorStyles.None;
+        box.Margin = new Padding(0, 7, 8, 3);
     }
 
     /// <summary>Selects and clamps the Scalar multiplier to 1–10.</summary>
@@ -2675,7 +2710,8 @@ internal sealed partial class MainForm : Form, IMessageFilter
             BorderStyle = BorderStyle.FixedSingle,
             TextAlign = HorizontalAlignment.Center,
             Font = new Font(Theme.FontFamily, 10F),
-            Margin = new Padding(0, 5, last ? 0 : CsColumnGap, 5),
+            Anchor = AnchorStyles.None,
+            Margin = new Padding(0, 5, last ? 0 : CsColumnGap, 7),
         };
         DarkSpin.Apply(cell);
         return cell;
@@ -3228,6 +3264,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
     protected override void WndProc(ref Message m)
     {
         const int WM_NCPAINT = 0x0085, WM_NCACTIVATE = 0x0086, WM_SIZING = 0x0214, WM_ENTERSIZEMOVE = 0x0231, WM_EXITSIZEMOVE = 0x0232;
+        const int WM_SETTINGCHANGE = 0x001A, SPI_SETWORKAREA = 0x002F;
         if (m.Msg == Program.ShowInstanceMessage)
         {
             if (_tray != null && !Visible)
@@ -3280,6 +3317,8 @@ internal sealed partial class MainForm : Form, IMessageFilter
             return;
         }
         base.WndProc(ref m);
+        if (m.Msg == WM_SETTINGCHANGE && m.WParam == SPI_SETWORKAREA && IsHandleCreated)
+            BeginInvoke(RescaleIfScreenChanged);   // the taskbar takes its new size after a DPI change
     }
 
     /// <summary>Updates the rounded window region after resizing and flushes child paints on restore.</summary>
@@ -3945,7 +3984,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
             return new PillButton
             {
                 Text = text,
-                Size = new Size(Math.Max(minWidth, TextRenderer.MeasureText(text, font).Width + 24), 30),
+                Size = new Size(Math.Max(minWidth, DpiForm.DesignPx(TextRenderer.MeasureText(text, font).Width) + 24), 30),
                 Radius = 7,
                 Font = font,
                 BackColor = Theme.Surface,

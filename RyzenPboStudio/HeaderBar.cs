@@ -113,7 +113,7 @@ internal sealed class HeaderBar : Control
 
     private static (Font title, Font status, Font clock) CreateScaledFonts(float basePt)
     {
-        float k = Math.Max(0.6f, basePt / 9f);
+        float k = Theme.FontScale(basePt, 9f);
         return (
             new Font(Theme.FontFamily, 11.5f * k, FontStyle.Bold),
             new Font(Theme.FontFamily, 8.75f * k),

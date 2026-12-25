@@ -828,7 +828,7 @@ internal sealed class KpiTelemetryStrip : Control
 
     private static (Font lbl, Font val, Font pill, Font hero) CreateFonts(float basePt)
     {
-        float k = Math.Max(0.6f, basePt / 9f);
+        float k = Theme.FontScale(basePt, 9f);
         return (
             new Font(Theme.FontFamily, 7.75F * k, FontStyle.Bold),
             new Font(Theme.FontFamily, 8.5F * k, FontStyle.Bold),
@@ -1264,7 +1264,7 @@ internal sealed class CcdTilePanel : Control
 
     private static (Font, Font, Font, Font, Font, Font, Font, Font, Font, Font, Font) CreateFonts(float basePt)
     {
-        float k = Math.Max(0.6f, basePt / 9f);
+        float k = Theme.FontScale(basePt, 9f);
         return (
             new Font(Theme.FontFamily, 10.0F * k, FontStyle.Bold),
             new Font(Theme.FontFamily, 9.0F * k),

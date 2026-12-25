@@ -164,17 +164,17 @@ internal static class VoltageAlign
 
             populate(inner, innerW);
 
-            int h = inner.GetPreferredSize(new Size(innerW, 0)).Height + padY * 2;
-            card.Size = new Size(CardWidth, h);
+            DpiForm.FitHeight(card, CardWidth, inner, padY * 2);
             if (accentBar != Color.Empty)
             {
                 // Theme.Card skips base.OnPaint, so render the left accent strip as a child Panel inset from rounded corners.
                 var strip = new Panel
                 {
                     Location = new Point(1, 10),
-                    Size = new Size(3, Math.Max(4, h - 20)),
+                    Size = new Size(3, card.Height - 20),
                     BackColor = accentBar,
                 };
+                card.SizeChanged += (_, _) => strip.Height = card.Height - 2 * strip.Top;
                 card.Controls.Add(strip);
                 strip.BringToFront();
             }
@@ -215,7 +215,7 @@ internal static class VoltageAlign
             var pillSz = TextRenderer.MeasureText(pillText, pillFont, Size.Empty, TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
             var pill = new Panel
             {
-                Size = new Size(pillSz.Width + 18, pillSz.Height + 6),
+                Size = new Size(DpiForm.DesignPx(pillSz.Width) + 18, DpiForm.DesignPx(pillSz.Height) + 6),
                 BackColor = Theme.Surface,
                 Font = pillFont,   // painted with its own Font, which follows the DPI
                 Anchor = AnchorStyles.Right,
@@ -402,7 +402,7 @@ internal static class VoltageAlign
                 Margin = Padding.Empty,
                 Padding = Padding.Empty,
             };
-            ctrlFlow.Controls.Add(new Label
+            var startLabel = new Label
             {
                 Text = L.T("Start CO"),
                 AutoSize = true,
@@ -410,7 +410,8 @@ internal static class VoltageAlign
                 BackColor = Theme.Surface,
                 Font = titleFont,
                 Margin = new Padding(0, 5, 8, 0),
-            });
+            };
+            ctrlFlow.Controls.Add(startLabel);
             startBox = new NumericUpDown
             {
                 Minimum = GenerationCoMin(),
@@ -437,8 +438,8 @@ internal static class VoltageAlign
                 Margin = new Padding(16, 0, 0, 0),
             };
             ctrlCard.Controls.Add(ctrlFlow);
-            Size ctrlPref = ctrlFlow.PreferredSize;
-            ctrlCard.Size = new Size(ctrlPref.Width + 24, ctrlPref.Height + 16);
+            int ctrlW = DpiForm.DesignPx(startLabel.PreferredSize.Width) + startLabel.Margin.Horizontal + startBox.Width + 24;
+            DpiForm.FitHeight(ctrlCard, ctrlW, ctrlFlow, 16);
 
             int rightColW = ctrlCard.Width + 16;
             int leftColW = Math.Max(200, innerW - rightColW);

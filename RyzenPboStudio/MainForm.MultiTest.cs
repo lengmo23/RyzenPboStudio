@@ -332,7 +332,7 @@ internal sealed partial class MainForm
 
     private static string Minutes(long seconds) => $"{Math.Ceiling(seconds / 60.0):F0}";
 
-    private static Form NewDialog(string title, TitleGlyph icon = TitleGlyph.Info)
+    private static DpiForm NewDialog(string title, TitleGlyph icon = TitleGlyph.Info)
     {
         var dlg = new DpiForm
         {
@@ -534,9 +534,9 @@ internal sealed partial class MainForm
                 {
                     var arrow = Hint("↓");
                     arrow.Margin = new Padding(52, 0, 0, 0);
-                    stepList.Controls.Add(arrow);
+                    dlg.AddScaled(stepList, arrow);
                 }
-                stepList.Controls.Add(BuildStepRow(i));
+                dlg.AddScaled(stepList, BuildStepRow(i));
             }
             stepList.ResumeLayout();
             addBtn.Enabled = rows.Count < Math.Min(MultiTestSettings.MaxSeqSteps, names.Length);

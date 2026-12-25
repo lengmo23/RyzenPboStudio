@@ -36,10 +36,10 @@ internal static class Theme
     public const string FontFamily = "Microsoft YaHei UI";
 
     /// <summary>Small arrow centered in r for the drop-down and spin buttons; dimmer when disabled. Drawn as whole pixel
-    /// rows (7, 5, 3, 1 wide) so up and down arrows match exactly, which polygon filling does not guarantee.</summary>
-    public static void FillArrow(Graphics g, Rectangle r, bool up, bool enabled)
+    /// rows (7, 5, 3, 1 wide at scale 1) so up and down arrows match exactly, which polygon filling does not guarantee.</summary>
+    public static void FillArrow(Graphics g, Rectangle r, bool up, bool enabled, float s)
     {
-        const int rows = 4;
+        int rows = Px(4, s);
         int left = r.X + (r.Width - (2 * rows - 1)) / 2, top = r.Y + (r.Height - rows) / 2;
         using var brush = new SolidBrush(enabled ? TextHi : TextLo);
         for (int i = 0; i < rows; i++)
@@ -50,11 +50,26 @@ internal static class Theme
     /// looks as it did when DWM stretched the window there and 100% screens are unchanged.</summary>
     public static float ScaleOf(Control c) => c.DeviceDpi / 96f;
 
+    /// <summary>Scale of a control font over its design size, for fonts derived from it. Goes down to 0.5 on a 100% screen
+    /// when the system DPI is 200%, so the lower limit follows the system DPI.</summary>
+    public static float FontScale(float size, float designSize) => Math.Max(0.6f * 96f / MainForm.SystemDpi, size / designSize);
+
     /// <summary>Design pixels scaled by <paramref name="s"/>.</summary>
     public static int Px(int px, float s) => (int)Math.Round(px * s);
 
     /// <summary>Whole-pixel line width for a scale, so 1 px lines stay sharp.</summary>
     public static int Stroke(float s) => Math.Max(1, (int)Math.Round(s));
+
+    /// <summary>Border of a number or drop-down box, drawn inside its bounds.</summary>
+    public static void DrawFrame(Graphics g, Size size, float s)
+    {
+        int sw = Stroke(s);
+        using var line = new SolidBrush(SpinBorder);
+        g.FillRectangle(line, 0, 0, size.Width, sw);
+        g.FillRectangle(line, 0, size.Height - sw, size.Width, sw);
+        g.FillRectangle(line, 0, sw, sw, size.Height - 2 * sw);
+        g.FillRectangle(line, size.Width - sw, sw, sw, size.Height - 2 * sw);
+    }
 
     public static GraphicsPath RoundRect(Rectangle r, int radius)
     {
@@ -603,7 +618,7 @@ internal sealed class DarkCombo : NativeWindow
         var flags = TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis
                   | (center ? TextFormatFlags.HorizontalCenter : TextFormatFlags.Left);
         // The closed box uses the combo's ForeColor, so callers can mark a pending value.
-        var bounds = center ? e.Bounds : Rectangle.FromLTRB(e.Bounds.Left + 4, e.Bounds.Top, e.Bounds.Right, e.Bounds.Bottom);
+        var bounds = center ? e.Bounds : Rectangle.FromLTRB(e.Bounds.Left + Theme.Px(4, Theme.ScaleOf(cb)), e.Bounds.Top, e.Bounds.Right, e.Bounds.Bottom);
         TextRenderer.DrawText(e.Graphics, cb.GetItemText(cb.Items[e.Index]), cb.Font, bounds,
                               inList ? Theme.TextHi : cb.Enabled ? cb.ForeColor : Theme.TextLo, flags);
     }
@@ -616,7 +631,8 @@ internal sealed class DarkCombo : NativeWindow
             return;
         }
         using var g = Graphics.FromHdc(hdc);
-        int bw = SystemInformation.VerticalScrollBarWidth;
+        float s = Theme.ScaleOf(_combo);
+        int bw = SystemInformation.GetVerticalScrollBarWidthForDpi(_combo.DeviceDpi);
         var btn = new Rectangle(_combo.Width - bw - 2, 1, bw + 1, _combo.Height - 2);
         using (var textBg = new SolidBrush(Theme.SurfaceAlt)) g.FillRectangle(textBg, 0, 0, btn.Left, _combo.Height);
         using (var btnBg = new SolidBrush(Theme.SpinButton)) g.FillRectangle(btnBg, btn);
@@ -628,15 +644,13 @@ internal sealed class DarkCombo : NativeWindow
                   | (_center ? TextFormatFlags.HorizontalCenter : TextFormatFlags.Left);
         var textRect = _center
             ? Rectangle.FromLTRB(2, 1, btn.Left - 1, _combo.Height - 1)
-            : Rectangle.FromLTRB(6, 1, btn.Left - 2, _combo.Height - 1);
+            : Rectangle.FromLTRB(Theme.Px(6, s), 1, btn.Left - 2, _combo.Height - 1);
         TextRenderer.DrawText(g, text, _combo.Font, textRect, _combo.Enabled ? _combo.ForeColor : Theme.TextLo, flags);
 
-        using (var pen = new Pen(Theme.SpinBorder))
-        {
-            g.DrawLine(pen, btn.Left, 1, btn.Left, _combo.Height - 2);
-            g.DrawRectangle(pen, 0, 0, _combo.Width - 1, _combo.Height - 1);
-        }
-        Theme.FillArrow(g, btn, up: false, _combo.Enabled);
+        using (var line = new SolidBrush(Theme.SpinBorder))
+            g.FillRectangle(line, btn.Left, 1, Theme.Stroke(s), _combo.Height - 2);
+        Theme.DrawFrame(g, _combo.Size, s);
+        Theme.FillArrow(g, btn, up: false, _combo.Enabled, s);
     }
 
     private void PaintRounded(IntPtr hdc)
@@ -659,7 +673,7 @@ internal sealed class DarkCombo : NativeWindow
         var textRect = Rectangle.FromLTRB(Theme.Px(10, s), 0, arrow.Left, h);
         TextRenderer.DrawText(g, text, _combo.Font, textRect, _combo.Enabled ? _combo.ForeColor : Theme.TextLo,
             TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.Left);
-        Theme.FillArrow(g, arrow, up: false, _combo.Enabled);
+        Theme.FillArrow(g, arrow, up: false, _combo.Enabled, s);
         buffer.Render(hdc);
     }
 
@@ -743,15 +757,16 @@ internal sealed class DarkSpin : NativeWindow
         using var g = Graphics.FromHdc(hdc);
         var r = _target.ClientRectangle;
         int half = r.Height / 2;
+        float s = Theme.ScaleOf(_box);
         using (var bg = new SolidBrush(_flat ? _box.BackColor : Theme.SpinButton)) g.FillRectangle(bg, r);
         if (!_flat)
         {
-            using var pen = new Pen(Theme.SpinBorder);
-            g.DrawLine(pen, 0, 0, 0, r.Height);
-            g.DrawLine(pen, 0, half, r.Width, half);
+            using var line = new SolidBrush(Theme.SpinBorder);
+            g.FillRectangle(line, 0, 0, Theme.Stroke(s), r.Height);
+            g.FillRectangle(line, 0, half, r.Width, Theme.Stroke(s));
         }
-        Theme.FillArrow(g, new Rectangle(0, 0, r.Width, half), up: true, _box.Enabled);
-        Theme.FillArrow(g, new Rectangle(0, half, r.Width, r.Height - half), up: false, _box.Enabled);
+        Theme.FillArrow(g, new Rectangle(0, 0, r.Width, half), up: true, _box.Enabled, s);
+        Theme.FillArrow(g, new Rectangle(0, half, r.Width, r.Height - half), up: false, _box.Enabled, s);
     }
 
     protected override void WndProc(ref Message m)
@@ -778,7 +793,6 @@ internal sealed class DarkSpin : NativeWindow
         base.WndProc(ref m);
         if (_flat || m.Msg != WM_PAINT || !_target.IsHandleCreated || _target.Width <= 1 || _target.Height <= 1) return;
         using var g = Graphics.FromHwnd(_target.Handle);
-        using var pen = new Pen(Theme.SpinBorder);
-        g.DrawRectangle(pen, 0, 0, _target.Width - 1, _target.Height - 1);
+        Theme.DrawFrame(g, _target.Size, Theme.ScaleOf(_target));
     }
 }

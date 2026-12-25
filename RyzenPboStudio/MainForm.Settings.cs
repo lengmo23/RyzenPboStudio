@@ -99,7 +99,7 @@ internal sealed partial class MainForm
         {
             var b = Ghost(text);
             b.Font = new Font(Theme.FontFamily, 9F);
-            b.Size = new Size(Math.Max(76, TextRenderer.MeasureText(text, b.Font).Width + 24), 28);
+            b.Size = new Size(Math.Max(76, DpiForm.DesignPx(TextRenderer.MeasureText(text, b.Font).Width) + 24), 28);
             b.BackColor = Theme.Surface;
             b.Margin = new Padding(8, 3, 0, 3);
             return b;
@@ -278,7 +278,12 @@ internal sealed partial class MainForm
 
         // Columns widen to fit the text, so longer translations and high DPI are not clipped; every card gets the same width.
         // Hidden labels are not part of their row's preferred size yet, so those rows are measured by parts.
-        static int W(Control c) => (c is Button ? c.Width : c.PreferredSize.Width) + c.Margin.Horizontal;
+        static int W(Control c) => c.Margin.Horizontal + c switch
+        {
+            Label => DpiForm.DesignPx(c.PreferredSize.Width),
+            FlowLayoutPanel => c.Controls.Cast<Control>().Sum(W),
+            _ => c.Width,
+        };
         int captionW = 200, controlW = Math.Max(200, W(restartHint) + W(restart));
         foreach (var g in grids)
             foreach (Control c in g.Controls)
@@ -291,19 +296,12 @@ internal sealed partial class MainForm
             g.ColumnStyles[0].Width = captionW;
             g.ColumnStyles[1].Width = controlW;
         }
-        void SizeCards()
-        {
-            foreach (var (card, grid) in cards)
-            {
-                var pref = grid.GetPreferredSize(Size.Empty);
-                card.Size = new Size(pref.Width + grid.Left * 2, pref.Height + grid.Top * 2);
-            }
-            footer.Width = cards[0].Card.Width;
-        }
         expertHint.MaximumSize = new Size(captionW + controlW, 0);
         general.Controls.Add(expertHint, 0, general.RowCount++);
         general.SetColumnSpan(expertHint, 2);
-        SizeCards();
+        foreach (var (card, grid) in cards)
+            DpiForm.FitHeight(card, captionW + controlW + grid.Left * 2, grid, grid.Top * 2);
+        footer.Width = cards[0].Card.Width;
 
         expert.Click += (_, _) =>
         {
@@ -318,7 +316,6 @@ internal sealed partial class MainForm
             settings.ExpertMode = next;
             settings.Save();
             expertHint.Visible = next;
-            SizeCards();
             RefreshPboBiosButton();
             _memOcPage?.RefreshCommitButton();
             Log.Write(next ? L.T("Expert mode on") : L.T("Expert mode off"));
@@ -329,7 +326,6 @@ internal sealed partial class MainForm
             settings.Language = codes[language.SelectedIndex];
             settings.Save();
             restartRow.Visible = settings.Language != startLanguage;
-            SizeCards();
         };
 
         dialog.AcceptButton = close;

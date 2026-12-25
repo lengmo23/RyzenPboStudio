@@ -383,7 +383,7 @@ internal sealed class ResumePromptDialog : DpiForm
             Margin = new Padding(0, 0, 0, 12),
         };
         card.Controls.Add(info);
-        card.Height = info.GetPreferredSize(new Size(inner, 0)).Height + 2 * pad - 4;
+        FitHeight(card, width, info, 2 * pad - 4);
 
         var layout = new TableLayoutPanel
         {

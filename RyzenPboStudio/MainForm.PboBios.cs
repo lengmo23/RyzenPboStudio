@@ -188,7 +188,7 @@ internal sealed partial class MainForm
             Margin = new Padding(0, 0, 0, 10),
         });
 
-        int innerWidth = width - SystemInformation.VerticalScrollBarWidth - 28;
+        int innerWidth = width - DpiForm.DesignPx(SystemInformation.VerticalScrollBarWidth) - 28;
         var list = new TableLayoutPanel
         {
             AutoSize = true,
@@ -385,18 +385,17 @@ internal sealed partial class MainForm
         scroller.HandleCreated += (_, _) => DarkTitleBar.ApplyScrollBars(scroller.Handle);
         scroller.Controls.Add(list);
 
-        int prefH = list.GetPreferredSize(Size.Empty).Height;
         var well = new Card
         {
             Fill = Theme.WellBg,
             Stroke = Theme.BorderSubtle,
             Radius = 8,
             BackColor = Theme.Surface,
-            Size = new Size(width, Math.Clamp(prefH + 22, 90, maxScrollHeight)),
             Padding = new Padding(12, 10, 6, 10),
             Margin = new Padding(0),
         };
         well.Controls.Add(scroller);
+        DpiForm.FitHeight(well, width, list, 22, 90, maxScrollHeight);
         root.Controls.Add(well);
 
         root.Controls.Add(new Label

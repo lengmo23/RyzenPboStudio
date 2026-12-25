@@ -246,7 +246,7 @@ internal sealed class SideRail : Panel
 
         private static (Font title, Font ver) CreateFonts(float basePt)
         {
-            float k = Math.Max(0.6f, basePt / 9f);
+            float k = Theme.FontScale(basePt, 9f);
             return (
                 new Font(Theme.FontFamily, 10F * k, FontStyle.Bold),
                 new Font(Theme.FontFamily, 7.75F * k, FontStyle.Bold)
@@ -281,7 +281,7 @@ internal sealed class SideRail : Panel
             var titleFont = _titleFont;
             var titleSz = TextRenderer.MeasureText(g, appTitle, titleFont, Size.Empty, measure);
             Font? fitted = null;
-            for (float pt = titleFont.Size - 0.25f; titleSz.Width > textW && textW > 0 && pt >= 6f; pt -= 0.25f)
+            for (float pt = titleFont.Size - 0.25f; titleSz.Width > textW && textW > 0 && pt >= 6f * 96f / MainForm.SystemDpi; pt -= 0.25f)
             {
                 fitted?.Dispose();
                 fitted = new Font(_titleFont.FontFamily, pt, _titleFont.Style);
@@ -531,7 +531,7 @@ internal sealed class SideRail : Panel
 
         private static (Font hdr, Font lbl, Font val, Font subText, Font subMono) CreateFonts(float basePt)
         {
-            float k = Math.Max(0.6f, basePt / 8.5f);
+            float k = Theme.FontScale(basePt, 8.5f);
             return (
                 new Font(Theme.FontFamily, 8.25F * k, FontStyle.Bold),
                 new Font(Theme.FontFamily, 7.5F * k),

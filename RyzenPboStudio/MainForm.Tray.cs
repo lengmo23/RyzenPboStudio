@@ -32,6 +32,7 @@ internal sealed partial class MainForm
             value = false;
         }
         base.SetVisibleCore(value);
+        if (value && IsHandleCreated) BeginInvoke(RescaleIfScreenChanged);   // the screen may have changed while hidden
     }
 
     /// <summary>Runs from Shown, or right after the handle exists when started hidden.</summary>

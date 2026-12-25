@@ -111,12 +111,12 @@ internal sealed class CardDialog : IDisposable
             inner.Controls.Add(Steps(steps, fill, text, innerW));
         extra?.Invoke(inner, innerW);
 
-        int h = inner.GetPreferredSize(new Size(innerW, 0)).Height + padY * 2;
-        card.Size = new Size(_width, h);
+        DpiForm.FitHeight(card, _width, inner, padY * 2);
         if (bar != Color.Empty)
         {
             // Card skips base painting, so the left accent strip is a child panel inset from the rounded corners.
-            var strip = new Panel { Location = new Point(1, 10), Size = new Size(3, Math.Max(4, h - 20)), BackColor = bar };
+            var strip = new Panel { Location = new Point(1, 10), Size = new Size(3, card.Height - 20), BackColor = bar };
+            card.SizeChanged += (_, _) => strip.Height = card.Height - 2 * strip.Top;
             card.Controls.Add(strip);
             strip.BringToFront();
         }
@@ -138,7 +138,7 @@ internal sealed class CardDialog : IDisposable
     {
         var size = TextRenderer.MeasureText(text, _pillFont, Size.Empty, TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
         // Painted with its own Font, which follows the DPI.
-        var pill = new Panel { Size = new Size(size.Width + 18, size.Height + 6), BackColor = back, Font = _pillFont, Anchor = AnchorStyles.Right, Margin = Padding.Empty };
+        var pill = new Panel { Size = new Size(DpiForm.DesignPx(size.Width) + 18, DpiForm.DesignPx(size.Height) + 6), BackColor = back, Font = _pillFont, Anchor = AnchorStyles.Right, Margin = Padding.Empty };
         pill.Paint += (_, e) =>
         {
             e.Graphics.Clear(back);
