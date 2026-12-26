@@ -136,8 +136,10 @@ Check("profile parts", AiGuard.PlanProfile(P<ProfileParams>("""{"co":true,"cs":f
 Throws("profile nothing chosen", "invalid_params", () => AiGuard.PlanProfile(P<ProfileParams>("""{"co":false}""")));
 Throws("startup misspelled", "invalid_params", () => P<StartupParams>("""{"apply_co":true}"""));
 
-Ok("laptop CPU VDDIO", () => AiGuard.CheckLaptopCpuVddio(1200));
-Throws("laptop CPU VDDIO high", "out_of_range", () => AiGuard.CheckLaptopCpuVddio(1210));
+Ok("laptop CPU VDDIO", () => AiGuard.CheckCpuVddio(1200, true));
+Throws("laptop CPU VDDIO high", "out_of_range", () => AiGuard.CheckCpuVddio(1210, true));
+Ok("desktop CPU VDDIO", () => AiGuard.CheckCpuVddio(1500, false));
+Throws("desktop CPU VDDIO high", "out_of_range", () => AiGuard.CheckCpuVddio(1510, false));
 
 // Tests
 string[] known = { "BKT", "BBP", "SFTv4", "SNT", "SVT", "FFTv4", "N63", "VT3" };

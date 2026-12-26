@@ -18,8 +18,8 @@ internal static class AiGuard
     private static readonly (int Ppt, int Tdc, int Edc) OneCcdPbo = (162, 120, 180), TwoCcdPbo = (270, 210, 255);
     /// <summary>Highest DRAM VDD / VDDQ every DDR5 PMIC applies. Above it the board and PMIC decide, and AI may not choose values of its own.</summary>
     public const int StandardDramMv = 1430;
-    /// <summary>Highest CPU VDDIO AI may fill in on a laptop, 0.1 V above the AM5 default. Desktop presets use 1.40 V and more.</summary>
-    public const int LaptopCpuVddioMv = 1200;
+    /// <summary>Highest CPU VDDIO AI may fill in: on a laptop 0.1 V above the AM5 default, on a desktop above the 1.40 V the presets use.</summary>
+    public const int LaptopCpuVddioMv = 1200, DesktopCpuVddioMv = 1500;
     public const int MaxSeconds = 3600, MaxRounds = 1000;
 
     public static readonly string[] Bands = { "min", "low", "med", "high", "max" };
@@ -183,11 +183,11 @@ internal static class AiGuard
                                   "so the memory may get less than the timings need and fail to boot. Ask the user, then repeat with confirm_high_voltage.");
     }
 
-    public static void CheckLaptopCpuVddio(int targetMv)
+    public static void CheckCpuVddio(int targetMv, bool laptop)
     {
-        if (targetMv > LaptopCpuVddioMv)
-            throw OutOfRange($"Nothing was filled in. CPU VDDIO {targetMv / 1000.0:F3} V is above {LaptopCpuVddioMv / 1000.0:F2} V, the most AI may fill in on a laptop. " +
-                             "Do not use desktop presets here; with a profile, add a lower Set APU VDDIO in values.");
+        int max = laptop ? LaptopCpuVddioMv : DesktopCpuVddioMv;
+        if (targetMv > max)
+            throw OutOfRange($"Nothing was filled in. CPU VDDIO {targetMv / 1000.0:F3} V is above {max / 1000.0:F2} V, the most AI may fill in on a {(laptop ? "laptop. Do not use desktop presets here." : "desktop.")}");
     }
 
     /// <summary>Which parts of a profile request apply.</summary>

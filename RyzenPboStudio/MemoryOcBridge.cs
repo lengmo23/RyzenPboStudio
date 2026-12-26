@@ -538,6 +538,6 @@ internal sealed partial class MainForm
         public void RequireAiReady() => _owner.RequireReady();
         public void CheckAiDramVoltage(int targetMv, bool unlocked, bool fromFile, bool confirmed) =>
             AiGuard.CheckDramVoltage(targetMv, unlocked, fromFile, confirmed);
-        public void CheckAiCpuVddio(int targetMv, bool laptop) { if (laptop) AiGuard.CheckLaptopCpuVddio(targetMv); }
+        public void CheckAiCpuVddio(int targetMv, bool laptop) => AiGuard.CheckCpuVddio(targetMv, laptop);
     }
 }

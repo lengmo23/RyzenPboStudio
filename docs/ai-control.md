@@ -140,8 +140,10 @@ AI 只能填写内存页的目标值。写入 BIOS 必须由用户在软件中�
 - 每次都从 BIOS 当前设置重新填写，之前的目标值会被替换。
 - 任何一项超出 BIOS 范围时整次拒绝，恢复原来的目标值，不会自动改成最大值。
 - `not_filled` 是这块主板没有提供或不接受的次要设置。`adjusted` 是按 BIOS 步进取整的设置。
-- 笔记本上 CPU VDDIO 最高填 1.20 V，超过时整次拒绝。
-- `needs_cpu_vddio` 为 `true` 时，需先给 CPU VDDIO 设定数值，否则软件不允许写入 BIOS。
+- CPU VDDIO 台式机最高填 1.50 V，与用户手动填写的上限相同。笔记本上 AI 最高填 1.20 V。超过时整次拒绝。
+- `needs_cpu_vddio` 为 `true` 表示台式机要写入频率或 DRAM 电压，但没有写入 CPU VDDIO。此时主板使用默认的 1.10 V，很可能无法开机。应在 `values` 中加上 `Set APU VDDIO`（默认 1.40 V）重新填写，再请用户写入。软件不会拦截，只在写入前提醒用户。笔记本始终为 `false`。
+- 台式机填写 EXPO / XMP 档位时，CPU VDDIO 自动填 1.40 V。笔记本不填。
+- CPU VDDIO 目标值未改动，且为 1.40 V 或与 DRAM VDDQ 相差不超过 100 mV 时，会随其他改动一起写入，并列在 `changes` 中。
 
 ## 测试统计
 
