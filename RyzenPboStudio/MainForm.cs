@@ -60,6 +60,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
     private PillButton _csLoadBtn = null!;
     private PillButton _csSaveBtn = null!;
     private Label _csTitleLabel = null!;
+    private DetachableCard? _coDock, _csDock, _pboDock;
     private CsState _csState = new();
 
     // Run state
@@ -117,6 +118,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
         FormClosed += (_, _) => DisposeTray();
         InitLimitGuard();
         FormClosed += (_, _) => _infoDialog.Dispose();
+        FormClosed += (_, _) => { _coDock?.CloseWindow(); _csDock?.CloseWindow(); _pboDock?.CloseWindow(); };
         Application.AddMessageFilter(this);
         FormClosed += (_, _) => Application.RemoveMessageFilter(this);
         SetStatus(L.T("Ready"), Theme.Success);
@@ -740,10 +742,8 @@ internal sealed partial class MainForm : Form, IMessageFilter
         coCs.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         var coCard = BuildCoCard();
         coCard.Margin = new Padding(0, 0, 6, 0);
-        coCard.Padding = new Padding(16, 10, 16, 10);
         var csCard = BuildCsCard();
         csCard.Margin = new Padding(6, 0, 0, 0);
-        csCard.Padding = new Padding(16, 10, 16, 10);
         coCs.Controls.Add(coCard, 0, 0);
         coCs.Controls.Add(csCard, 1, 0);
 
@@ -2322,6 +2322,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
     {
         var card = NewCard();
         card.Margin = new Padding(0);
+        card.Padding = new Padding(16, 10, 16, 10);
 
         _coSlotCount = Math.Min(RyzenSmu.SlotCount, CoDisplaySlotCount);
 
@@ -2344,9 +2345,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
         bodyTable.Controls.Add(BuildCoGrid(), 0, 0);
         bodyTable.Controls.Add(BuildCoButtonColumn(), 1, 0);
 
-        card.Controls.Add(bodyTable);
-        card.Controls.Add(SectionTitle("Curve Optimizer"));
-        return card;
+        return _coDock = new DetachableCard(card, bodyTable, SectionTitle("Curve Optimizer"), () => _uiScale, _tips);
     }
 
     private Control BuildCoGrid()
@@ -2527,8 +2526,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
         _tips.SetToolTip(apply, L.T("Writes FMax / PPT / EDC / TDC and Scalar to the CPU"));
         flow.Controls.Add(apply);
 
-        card.Controls.Add(flow);
-        return card;
+        return _pboDock = new DetachableCard(card, flow, SectionTitle(L.T("PBO Parameters")), () => _uiScale, _tips, row: true);
     }
 
     private static void ConfigNumBox(NumericUpDown box, int min, int max, int inc, int width)
@@ -2584,6 +2582,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
     {
         var card = NewCard();
         card.Margin = new Padding(0);
+        card.Padding = new Padding(16, 10, 16, 10);
 
         var bodyTable = new TableLayoutPanel
         {
@@ -2600,10 +2599,8 @@ internal sealed partial class MainForm : Form, IMessageFilter
         bodyTable.Controls.Add(BuildCsGrid(), 0, 0);
         bodyTable.Controls.Add(BuildCsButtonColumn(), 1, 0);
 
-        card.Controls.Add(bodyTable);
         _csTitleLabel = SectionTitle("Curve Shaper");
-        card.Controls.Add(_csTitleLabel);
-        return card;
+        return _csDock = new DetachableCard(card, bodyTable, _csTitleLabel, () => _uiScale, _tips);
     }
 
     private Control BuildCsButtonColumn()
@@ -2779,7 +2776,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
             SetStatus(ok ? L.T("Curve Optimizer applied") : L.T("CO apply failed"), ok ? Theme.Success : Theme.Danger);
 
             // The test may have ended while the write ran.
-            if (ok && testRunning && _testTask is { IsCompleted: false }) PromptRestartAfterManualChange("CO");
+            if (ok && testRunning && _testTask is { IsCompleted: false }) PromptRestartAfterManualChange("CO", _coDock);
         }
         catch (Exception e)
         {
@@ -2801,8 +2798,9 @@ internal sealed partial class MainForm : Form, IMessageFilter
         return (ok, (Environment.TickCount64 - started) / 1000.0);
     }
 
-    /// <summary>After a manual CO or CS change during a test, asks whether to rerun it from the first step and round.</summary>
-    private void PromptRestartAfterManualChange(string what)
+    /// <summary>After a manual CO or CS change during a test, asks whether to rerun it from the first step and round.
+    /// The question opens over the window the change was made in.</summary>
+    private void PromptRestartAfterManualChange(string what, DetachableCard? card)
     {
         if (_changePromptMuted) return;
         if (AppSettings.Current.ExpertMode)
@@ -2810,7 +2808,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
             Log.Write(L.F("{0} was changed manually during the test; the test continues", what), "WARN");
             return;
         }
-        bool restart = ThemedDialog.Ask(this,
+        bool restart = ThemedDialog.Ask(card?.Host ?? this,
             L.F("{0} was changed manually during the test. Restart the test?\nA restart begins at the first round of the first test.", what),
             L.F("{0} changed manually", what), L.T("Restart"), L.T("Continue"),
             L.T("Don't ask again this session, continue"), out _changePromptMuted);
@@ -2960,7 +2958,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
             if (IsDisposed) return;
             SetStatus(ok ? L.T("Curve Shaper applied") : L.T("Curve Shaper apply failed"), ok ? Theme.Success : Theme.Danger);
             // The test may have ended while the write ran.
-            if (ok && testRunning && _testTask is { IsCompleted: false }) PromptRestartAfterManualChange("Curve Shaper");
+            if (ok && testRunning && _testTask is { IsCompleted: false }) PromptRestartAfterManualChange("Curve Shaper", _csDock);
         }
         catch (Exception e)
         {
@@ -3056,6 +3054,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
         _csRefreshBtn.Enabled = ok;
         _csSaveBtn.Enabled = ok;
         _csLoadBtn.Enabled = ok;
+        if (_csDock != null) _csDock.CanDetach = ok;
         _csTitleLabel.Text = ok ? "Curve Shaper" : L.T("Curve Shaper (not supported on this CPU)");
         if (ok) _csState = CsState.Load();
         return ok;
@@ -4157,6 +4156,9 @@ internal sealed partial class MainForm : Form, IMessageFilter
     private void SetStatus(string text, Color color)
     {
         _headerBar.SetStatus(text, color);
+        _coDock?.SetStatus(text, color);
+        _csDock?.SetStatus(text, color);
+        _pboDock?.SetStatus(text, color);
     }
 
     private (string algo, int iters) GetTestConfig(string mode)

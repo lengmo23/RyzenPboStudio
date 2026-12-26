@@ -128,7 +128,7 @@ internal sealed class Card : Panel
     }
 }
 
-internal enum PillIcon { None, Export, Trash }
+internal enum PillIcon { None, Export, Trash, Detach }
 
 /// <summary>Flat rounded button with hover, pressed, and disabled states.</summary>
 internal sealed class PillButton : Button
@@ -190,6 +190,13 @@ internal sealed class PillButton : Button
         base.OnEnabledChanged(e);
     }
 
+    // A button hidden by its own click gets no mouse-leave.
+    protected override void OnVisibleChanged(EventArgs e)
+    {
+        if (!Visible) { _hover = false; _pressed = false; }
+        base.OnVisibleChanged(e);
+    }
+
     protected override void OnPaint(PaintEventArgs e)
     {
         // Clear outside corners with the parent surface color before drawing.
@@ -220,7 +227,7 @@ internal sealed class PillButton : Button
             return;
         }
         // The icon and the text are centered together.
-        int icon = (int)Math.Round(Height * 0.43f), gap = (int)Math.Round(Height * 0.2f);
+        int icon = (int)Math.Round(Height * (Text.Length == 0 ? 0.5f : 0.43f)), gap = Text.Length == 0 ? 0 : (int)Math.Round(Height * 0.2f);
         int textW = TextRenderer.MeasureText(e.Graphics, Text, Font, Size.Empty, TextFormatFlags.SingleLine | TextFormatFlags.NoPadding).Width;
         int x = Math.Max(gap, (Width - icon - gap - textW) / 2);
         DrawIcon(e.Graphics, new RectangleF(x, (Height - icon) / 2f, icon, icon), Icon, textColor);
@@ -250,6 +257,11 @@ internal sealed class PillButton : Button
                 g.DrawLines(pen, new[] { P(0.17f, 0.22f), P(0.23f, 0.95f), P(0.77f, 0.95f), P(0.83f, 0.22f) });
                 g.DrawLine(pen, P(0.41f, 0.43f), P(0.41f, 0.74f));
                 g.DrawLine(pen, P(0.59f, 0.43f), P(0.59f, 0.74f));
+                break;
+            case PillIcon.Detach: // Arrow leaving a window.
+                g.DrawLines(pen, new[] { P(0.42f, 0.14f), P(0.08f, 0.14f), P(0.08f, 0.92f), P(0.86f, 0.92f), P(0.86f, 0.58f) });
+                g.DrawLine(pen, P(0.46f, 0.54f), P(0.94f, 0.06f));
+                g.DrawLines(pen, new[] { P(0.62f, 0.06f), P(0.94f, 0.06f), P(0.94f, 0.38f) });
                 break;
         }
     }
