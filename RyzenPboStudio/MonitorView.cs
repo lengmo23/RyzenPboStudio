@@ -442,7 +442,6 @@ internal sealed class MonitorView : UserControl
 
         int ptFails = 0, noVoltWins = 0, ptRelocates = 0;
         bool ptReported = false; // Report once per session.
-        int htfIdx = RyzenSmu.HtfCapIdx(cpu.smu.TableVersion);
 
         while (running)
         {
@@ -494,6 +493,7 @@ internal sealed class MonitorView : UserControl
                             ptLayout = probed;
                         if (ptLayout is { } lay)
                         {
+                            if (lay.FreqLimitIdx < 0) lay.FreqLimitIdx = RyzenSmu.ProbeFreqLimit(tbl);
                             if (lay.PerCoreVoltIdx >= 0 && tbl.Length > lay.PerCoreVoltIdx + n)
                                 for (int i = 0; i < n; i++)
                                 {
@@ -527,7 +527,6 @@ internal sealed class MonitorView : UserControl
                     ptFails = noVoltWins = 0;
                     RyzenSmu.RelocatePowerTable();
                     ptLayout = null;
-                    htfIdx = RyzenSmu.HtfCapIdx(cpu.smu.TableVersion);
                 }
                 else
                 {
@@ -662,9 +661,11 @@ internal sealed class MonitorView : UserControl
             // Global frequency limit, shown unscaled (100 MHz BCLK reference) like Fmax and HWiNFO.
             double freqLimit = 0, htfCap = 0;
             bool htfLimit = false;
-            if (ptLayout is { FreqLimitIdx: >= 0 } fll && ptSnap is { } flt && flt.Length > fll.FreqLimitIdx)
+            if (ptLayout is { FreqLimitIdx: >= 0 } fll && ptSnap is { } flt && flt.Length > fll.FreqLimitIdx
+                && flt[fll.FreqLimitIdx] is >= 0.2f and <= 7.5f)
             {
                 freqLimit = flt[fll.FreqLimitIdx] * 1000.0;
+                int htfIdx = RyzenSmu.HtfCapIdx(cpu.smu.TableVersion, fll.FreqLimitIdx);
                 htfLimit = RyzenSmu.IsHtfLimiting(flt, fll.FreqLimitIdx, htfIdx);
                 if (htfIdx >= 0 && flt.Length > htfIdx && flt[htfIdx] is >= 0.2f and <= 7.5f) htfCap = flt[htfIdx] * 1000.0;
             }

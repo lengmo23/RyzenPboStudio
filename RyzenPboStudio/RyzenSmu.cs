@@ -417,23 +417,33 @@ internal static class RyzenSmu
         };
     }
 
-    /// <summary>Zen4/Zen5 global frequency limit at [274] (GHz at 100 MHz BCLK). [27..38] holds the per-limiter caps
-    /// (unused slots are 0); the global limit never exceeds them, but can sit below them at idle.</summary>
-    private static int ProbeFreqLimit(float[] t)
+    private static bool IsPtFreq(float v) => v is >= 0.2f and <= 7.5f;
+
+    /// <summary>Finds the Zen4/Zen5 global frequency limit (GHz at 100 MHz BCLK): [274] on desktop parts, [275] on
+    /// Dragon Range, whose table has one more cap. Matches the group {temperature, voltage, frequency, active cores,
+    /// limit, voltage, ~0.01}. [27..38] holds the per-limiter caps (unused slots are 0); the limit never exceeds them,
+    /// but can sit below them at idle. Returns -1 when absent.</summary>
+    internal static int ProbeFreqLimit(float[] t)
     {
-        const int idx = 274;
-        if (t.Length <= idx || t[idx] is not (>= 0.2f and <= 7.5f)) return -1;
+        const int first = 260, last = 300;
+        if (t.Length <= last + 2) return -1;
         float capMax = 0;
         for (int i = 27; i <= 38; i++) capMax = Math.Max(capMax, t[i]);
-        return capMax is >= 0.2f and <= 7.5f && t[idx] <= capMax * 1.01f ? idx : -1;
+        if (!IsPtFreq(capMax)) return -1;
+        for (int i = first; i <= last; i++)
+            if (IsPtTemp(t[i - 4]) && IsPtVolt(t[i - 3]) && IsPtFreq(t[i - 2])
+                && IsPtFreq(t[i]) && t[i] <= capMax * 1.01f
+                && IsPtVolt(t[i + 1]) && t[i + 2] is >= 0.005f and <= 0.05f)
+                return i;
+        return -1;
     }
 
     /// <summary>Index of the HTF (high-temperature Fmax) cap inside [27..38], the cap the global limit follows
     /// as temperature rises; -1 for other table versions.</summary>
-    internal static int HtfCapIdx(uint tableVersion) => (tableVersion >> 16) switch
+    internal static int HtfCapIdx(uint tableVersion, int freqLimitIdx) => (tableVersion >> 16) switch
     {
         0x62 => 33, // Zen5 Granite Ridge
-        0x54 => 37, // Zen4 Raphael
+        0x54 => freqLimitIdx == 275 ? 36 : 37, // Zen4 Dragon Range : Raphael
         _ => -1,
     };
 
