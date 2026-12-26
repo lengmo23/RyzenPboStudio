@@ -11,13 +11,15 @@
 
 [English](../README.md) · [简体中文](README_zh_cn.md) · [繁體中文](README_zh_tw.md) · [日本語](README_ja.md) · [한국어](README_ko.md) · [Deutsch](README_de.md) · [Español](README_es.md) · **Français** · [Português (Brasil)](README_pt_br.md) · [Русский](README_ru.md)
 
-[Télécharger la dernière version](https://github.com/lengmo23/RyzenPboStudio/releases/latest) · [Guide d’utilisation](https://lengmo23.github.io/RyzenPboStudio/en/)
+[Télécharger la dernière version](https://github.com/lengmo23/RyzenPboStudio/releases/latest) · [Guide d’utilisation](https://lengmo23.github.io/RyzenPboStudio/en/) · [Serveur MCP](https://github.com/lengmo23/RyzenPboStudio-MCP)
 
 </div>
 
 AMD Ryzen PBO Studio permet de régler le Curve Optimizer (CO) par cœur, de suivre les fréquences, la température et la consommation en temps réel et de tester la stabilité avec y-cruncher. Si un thread échoue, l’application identifie le cœur physique et peut corriger son CO puis relancer le test automatiquement.
 
 Vous pouvez aussi consulter les données SPD et les profils EXPO / XMP de la DDR5 et régler la fréquence, les timings et les tensions sur les cartes mères compatibles.
+
+Vous pouvez aussi connecter un agent IA comme Claude Code ou Codex et lui confier les tests et les réglages. Voir [Réglage par IA via MCP](#mcp).
 
 ![Réglages PBO et suivi en temps réel](../docs/images/pbo-tuning.png)
 
@@ -39,11 +41,31 @@ Ouvrez [GitHub Releases](https://github.com/lengmo23/RyzenPboStudio/releases/lat
 3. Avant le premier test, notez vos valeurs actuelles de CO / CS et FMax. Passez à **Test de stabilité**, utilisez **Alignement des tensions** si besoin pour générer des valeurs initiales de CO par cœur, ajustez CO / CS, choisissez le mode manuel et tous les cœurs, sélectionnez les tests et lancez-les.
 4. Consultez chaque tour dans le journal. Après réussite de tous les tests, les CO finaux figurent dans `profiles\final_offsets.txt`. Seules les charges choisies ont été vérifiées. Essayez vos applications habituelles avant d’activer le PBO automatique au démarrage.
 
+<a id="mcp"></a>
+
+## 🤖 Réglage par IA via MCP
+
+Depuis la version 4.1.0, l’application permet à l’IA de contrôler l’overclocking via MCP. Avec [RyzenPboStudio-MCP](https://github.com/lengmo23/RyzenPboStudio-MCP), des agents IA comme Claude Code, Codex et Cursor peuvent lire les capteurs, lancer des tests de stabilité, régler CO / CS / PBO et remplir les valeurs cibles de la mémoire.
+
+1. **Installer** : envoyez ce texte à un agent IA capable d’exécuter des commandes sur votre PC, il installera tout lui-même. Pour une installation manuelle, téléchargez le paquet depuis [Releases](https://github.com/lengmo23/RyzenPboStudio-MCP/releases/latest) et suivez le [guide d’installation (en anglais)](https://github.com/lengmo23/RyzenPboStudio-MCP/blob/main/docs/installation.md).
+
+   ```text
+   Installe RyzenPboStudio-MCP pour moi en suivant le guide d’installation du dépôt: https://github.com/lengmo23/RyzenPboStudio-MCP
+   ```
+
+2. **Autoriser l’accès** : activez **Paramètres → Contrôle MCP** dans l’application, puis redémarrez l’agent.
+3. **Commencer** : dites à l’agent ce que vous voulez, par exemple « Montre-moi l’état actuel de mon CPU », « Overclocke mon CPU » ou « Overclocke ma mémoire ».
+
+Le contrôle MCP est désactivé par défaut et n’accepte que les connexions depuis ce PC. Chaque écriture abaisse CO ou CS de `5` au maximum, et les valeurs PBO sont plafonnées. L’alignement des tensions abaisse CO pas à pas et peut aller plus loin. **Vous seul pouvez écrire les réglages mémoire dans le BIOS.** Si un plantage interrompt un test lancé par l’IA, il ne reprend pas tout seul : vous choisissez de le continuer ou de le confier à l’IA.
+
+> [!IMPORTANT]
+> **L’IA n’a pas toujours raison.** Ses valeurs et ses conclusions sont données à titre indicatif. Fiez-vous à la stabilité réelle de votre PC lors des tests de stress et au quotidien. En cas d’erreurs, d’écrans bleus ou de redémarrages, revenez aux derniers réglages stables, et vérifiez vous-même chaque valeur avant d’écrire les réglages mémoire dans le BIOS.
+
 ## ✨ Fonctionnalités
 
 ### Réglage et suivi par cœur
 
-- **Réglage PBO** — Modifiez le CO par cœur, PPT, TDC, EDC et FMax si disponible. Sur Ryzen 9000, Curve Shaper (CS) propose cinq plages de fréquences et trois plages de températures.
+- **Réglage PBO** — Modifiez le CO par cœur, PPT, TDC, EDC et FMax si disponible. Sur Ryzen 9000, Curve Shaper (CS) propose cinq plages de fréquences et trois plages de températures. Les cartes CO, CS et PBO peuvent chacune s’ouvrir dans une fenêtre séparée.
 - **Mesure individuelle** — Relevez la fréquence, la fréquence effective et le Core VID de chaque cœur.
 - **Alignement des tensions** — **Fonctionnalité clé.** Compare les tensions à fréquence égale avec un cœur de référence par CCD et renseigne des valeurs de CO suggérées dans l’éditeur. Les résultats ne sont pas enregistrés automatiquement ; validez toujours la stabilité du CO par un test de charge après l’alignement.
 - **Test HTFmax et limites par cœur** — Suivez le plafond de fréquence quand la température monte et limitez chaque cœur séparément.
@@ -93,7 +115,7 @@ Le journal relie les threads en erreur aux cœurs physiques et détaille les cor
 
 ### Overclocking de la DDR5
 
-Consultez le SPD, les puces, les timings JEDEC et les profils EXPO / XMP par emplacement. Chargez les cibles depuis EXPO ou importez un profil de cette application ou de Cat-girl memoryOC. Vérifiez fréquence, timings et tensions avant l’export.
+Consultez le SPD, les puces, les timings JEDEC et les profils EXPO / XMP par emplacement. Chargez les cibles depuis EXPO ou importez un profil de cette application ou de Cat-girl memoryOC. Vérifiez fréquence, timings et tensions avant l’export. Sur PC de bureau, le remplissage depuis EXPO / XMP règle aussi CPU VDDIO sur 1,40 V : le profil ne le définit pas, et la valeur par défaut de la carte mère (1,10 V) peut empêcher le démarrage.
 
 Le bouton **Écrire dans le BIOS** est verrouillé par défaut et se débloque en activant le mode expert dans les paramètres (carte mère compatible `AMD_ACPI` requise). Vérifiez les valeurs après redémarrage et entraînement mémoire. La consultation du SPD et la modification des cibles ne nécessitent pas le mode expert.
 
@@ -122,7 +144,7 @@ Cliquez sur l’état haute tension ACPI au-dessus de `DRAM VDD`. **Une seule** 
 
 Nécessite **Windows 10 / 11 x64** et les droits d’administrateur. Les fonctions disponibles dépendent du processeur, de la carte mère et du BIOS, selon la détection au lancement.
 
-Les tables PM Table de la plupart des processeurs Ryzen 5000 / 7000 / 9000 courants sont prises en charge. Si certaines plateformes mobiles, nouveaux modèles ou versions récentes d’AGESA présentent des relevés de puissance, tension ou fréquence manquants ou erronés, partagez les journaux de `logs\` avec votre processeur, carte mère et version de BIOS sur [GitHub Issues](https://github.com/lengmo23/RyzenPboStudio/issues) ou dans le groupe QQ pour adaptation.
+Les tables PM Table de la plupart des processeurs Ryzen 5000 / 7000 / 9000 courants sont prises en charge. Si certaines plateformes mobiles, nouveaux modèles ou versions récentes d’AGESA présentent des relevés de puissance, tension ou fréquence manquants ou erronés, partagez les journaux de `logs\` avec votre processeur, carte mère et version de BIOS sur [GitHub Issues](https://github.com/lengmo23/RyzenPboStudio/issues) ou dans le groupe QQ pour adaptation. Vous pouvez aussi joindre le CSV obtenu avec **Journal d'exécution → Exporter la table PM**.
 
 | Fonction | Ryzen 5000 · Zen 3 | Ryzen 7000 · Zen 4 | Ryzen 9000 · Zen 5 |
 | --- | :---: | :---: | :---: |

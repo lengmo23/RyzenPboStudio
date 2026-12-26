@@ -11,13 +11,15 @@
 
 [English](../README.md) · [简体中文](README_zh_cn.md) · [繁體中文](README_zh_tw.md) · [日本語](README_ja.md) · **한국어** · [Deutsch](README_de.md) · [Español](README_es.md) · [Français](README_fr.md) · [Português (Brasil)](README_pt_br.md) · [Русский](README_ru.md)
 
-[최신 버전 다운로드](https://github.com/lengmo23/RyzenPboStudio/releases/latest) · [사용 가이드](https://lengmo23.github.io/RyzenPboStudio/en/)
+[최신 버전 다운로드](https://github.com/lengmo23/RyzenPboStudio/releases/latest) · [사용 가이드](https://lengmo23.github.io/RyzenPboStudio/en/) · [MCP 서버](https://github.com/lengmo23/RyzenPboStudio-MCP)
 
 </div>
 
 AMD Ryzen PBO Studio에서 코어별 Curve Optimizer(CO)를 조정하고 주파수, 온도, 소비 전력을 실시간으로 확인하며 y-cruncher로 안정성을 검증할 수 있습니다. 오류가 발생한 스레드의 물리 코어를 찾아 CO 조정과 재테스트를 자동으로 진행할 수도 있습니다.
 
 DDR5 SPD 정보와 EXPO / XMP 프로필을 확인하고 호환 메인보드에서 메모리 주파수, 타이밍, 전압을 조정할 수 있습니다.
+
+Claude Code, Codex 같은 AI 에이전트를 연결해 테스트와 튜닝을 맡길 수도 있습니다. [AI 튜닝(MCP)](#mcp)을 참고하세요.
 
 ![PBO 튜닝 및 실시간 모니터링](../docs/images/pbo-tuning.png)
 
@@ -39,11 +41,31 @@ DDR5 SPD 정보와 EXPO / XMP 프로필을 확인하고 호환 메인보드에�
 3. 첫 테스트 전에 현재 CPU의 CO / CS, FMax 값을 기록해 두는 것이 좋습니다. **안정성 테스트**로 전환해 필요 시 **전압 정렬**로 초기 코어별 CO 값을 생성한 뒤, CO / CS를 조정하고 수동 모드와 모든 코어를 선택해 테스트를 시작하세요.
 4. 실행 로그에서 회차별 결과를 확인하세요. 모두 통과하면 `profiles\final_offsets.txt` 에 최종 CO가 저장됩니다. 선택한 부하에만 해당하는 결과이므로 시작 시 PBO 자동 적용을 켜기 전에 평소 사용하는 앱에서도 확인하세요.
 
+<a id="mcp"></a>
+
+## 🤖 AI 튜닝(MCP)
+
+버전 4.1.0부터 MCP를 통해 AI가 오버클럭을 제어할 수 있습니다. [RyzenPboStudio-MCP](https://github.com/lengmo23/RyzenPboStudio-MCP)를 사용하면 Claude Code, Codex, Cursor 같은 AI 에이전트가 모니터링 값을 읽고, 안정성 테스트를 실행하고, CO / CS / PBO를 조정하고, 메모리 목표값을 입력할 수 있습니다.
+
+1. **설치**: PC에서 명령을 실행할 수 있는 AI 에이전트에 아래 문장을 보내면 알아서 설치합니다. 직접 설치하려면 [Releases](https://github.com/lengmo23/RyzenPboStudio-MCP/releases/latest)에서 패키지를 내려받아 [설치 가이드(영어)](https://github.com/lengmo23/RyzenPboStudio-MCP/blob/main/docs/installation.md)를 따르세요.
+
+   ```text
+   저장소의 설치 가이드에 따라 RyzenPboStudio-MCP를 설치해 줘: https://github.com/lengmo23/RyzenPboStudio-MCP
+   ```
+
+2. **허용**: 이 앱에서 **설정 → MCP 제어**를 켠 다음 AI 에이전트를 다시 시작합니다.
+3. **시작**: “CPU 현재 상태를 보여 줘”, “CPU를 오버클럭해 줘”, “메모리를 오버클럭해 줘”처럼 원하는 작업을 말합니다.
+
+MCP 제어는 기본적으로 꺼져 있으며 이 PC의 연결만 허용합니다. 한 번에 CO 또는 CS를 최대 `5`까지만 낮출 수 있고 PBO 값에도 상한이 있습니다. 전압 정렬은 CO를 단계적으로 자동으로 낮추므로 더 많이 내려갈 수 있습니다. **메모리 설정은 사용자만 BIOS에 쓸 수 있습니다.** AI가 시작한 테스트가 시스템 멈춤으로 중단되면 자동으로 재개되지 않으며, 계속할지 AI에 맡길지 직접 선택합니다.
+
+> [!IMPORTANT]
+> **AI가 항상 옳은 것은 아닙니다.** AI가 제시하는 설정값과 결론은 참고용이며, 스트레스 테스트와 일상 사용에서 확인한 실제 안정성을 기준으로 판단하세요. 오류, 블루스크린, 재부팅이 발생하면 마지막으로 안정적이었던 설정으로 되돌리세요. 메모리 설정을 BIOS에 쓰기 전에 모든 값을 직접 확인하세요.
+
 ## ✨ 주요 기능
 
 ### 코어별 튜닝 및 모니터링
 
-- **PBO 튜닝** — 코어별 CO와 PPT, TDC, EDC 및 지원 모델의 FMax를 조정합니다. Ryzen 9000은 Curve Shaper(CS)로 주파수 5단계와 온도 3단계 조합별 오프셋을 설정할 수 있습니다.
+- **PBO 튜닝** — 코어별 CO와 PPT, TDC, EDC 및 지원 모델의 FMax를 조정합니다. Ryzen 9000은 Curve Shaper(CS)로 주파수 5단계와 온도 3단계 조합별 오프셋을 설정할 수 있습니다. CO, CS, PBO 카드는 각각 별도 창으로 열 수 있습니다.
 - **단일 코어 측정** — 각 코어의 주파수, 유효 주파수 및 Core VID를 차례로 측정합니다.
 - **전압 정렬** — **핵심 기능.** CCD별 기준 코어와 동일 주파수에서 전압을 비교해 CO 후보를 편집기에 채웁니다. 자동 저장되지 않으므로 전압 정렬 후 반드시 부하 테스트로 CO 안정성을 검증하세요.
 - **HTFmax 테스트 및 코어별 주파수 제한** — 온도가 오를 때 주파수 상한이 어떻게 변하는지 확인하고 코어별 최대 주파수를 제한합니다.
@@ -93,7 +115,7 @@ y-cruncher가 오류를 보고하면 앱은 오류가 발생한 논리 스레드
 
 ### DDR5 메모리 오버클럭
 
-슬롯별 SPD, 메모리 칩, JEDEC 타이밍과 EXPO / XMP 프로필을 확인합니다. EXPO에서 목표값을 채우거나 이 앱 또는 Cat-girl memoryOC의 설정을 가져옵니다. 내보내기 전에 주파수, 타이밍과 전압을 확인하세요.
+슬롯별 SPD, 메모리 칩, JEDEC 타이밍과 EXPO / XMP 프로필을 확인합니다. EXPO에서 목표값을 채우거나 이 앱 또는 Cat-girl memoryOC의 설정을 가져옵니다. 내보내기 전에 주파수, 타이밍과 전압을 확인하세요. 데스크톱에서는 EXPO / XMP를 채울 때 CPU VDDIO도 1.40 V로 설정됩니다. 프로필에 이 항목이 없고, 메인보드 기본값인 1.10 V로는 부팅되지 않을 수 있기 때문입니다.
 
 **BIOS 쓰기** 버튼은 기본 잠금 상태이며 설정에서 전문가 모드를 켜야 잠금이 해제됩니다(메인보드 `AMD_ACPI` 지원 필요). 재부팅 후 메모리 트레이닝이 끝나면 적용값을 확인하세요. SPD 조회와 목표값 편집에는 전문가 모드가 필요하지 않습니다.
 
@@ -122,7 +144,7 @@ y-cruncher가 오류를 보고하면 앱은 오류가 발생한 논리 스레드
 
 **Windows 10 / 11 x64**와 관리자 권한이 필요합니다. 지원 기능은 CPU, 메인보드 및 BIOS에 따라 실행 시 감지됩니다.
 
-주요 Ryzen 5000 / 7000 / 9000 시리즈 프로세서의 PM Table이 지원됩니다. 일부 모바일 플랫폼, 신형 모델 또는 새 AGESA 버전에서 전력·전압·주파수 수치가 누락되거나 비정상적인 경우 `logs\` 로그와 CPU, 메인보드, BIOS 버전을 첨부해 [GitHub Issues](https://github.com/lengmo23/RyzenPboStudio/issues) 또는 QQ 그룹으로 제보해 주세요.
+주요 Ryzen 5000 / 7000 / 9000 시리즈 프로세서의 PM Table이 지원됩니다. 일부 모바일 플랫폼, 신형 모델 또는 새 AGESA 버전에서 전력·전압·주파수 수치가 누락되거나 비정상적인 경우 `logs\` 로그와 CPU, 메인보드, BIOS 버전을 첨부해 [GitHub Issues](https://github.com/lengmo23/RyzenPboStudio/issues) 또는 QQ 그룹으로 제보해 주세요. **실행 로그 → PM Table 내보내기**로 만든 CSV도 첨부할 수 있습니다.
 
 | 기능 | Ryzen 5000 · Zen 3 | Ryzen 7000 · Zen 4 | Ryzen 9000 · Zen 5 |
 | --- | :---: | :---: | :---: |

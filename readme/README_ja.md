@@ -11,13 +11,15 @@
 
 [English](../README.md) · [简体中文](README_zh_cn.md) · [繁體中文](README_zh_tw.md) · **日本語** · [한국어](README_ko.md) · [Deutsch](README_de.md) · [Español](README_es.md) · [Français](README_fr.md) · [Português (Brasil)](README_pt_br.md) · [Русский](README_ru.md)
 
-[最新版をダウンロード](https://github.com/lengmo23/RyzenPboStudio/releases/latest) · [使い方](https://lengmo23.github.io/RyzenPboStudio/en/)
+[最新版をダウンロード](https://github.com/lengmo23/RyzenPboStudio/releases/latest) · [使い方](https://lengmo23.github.io/RyzenPboStudio/en/) · [MCP サーバー](https://github.com/lengmo23/RyzenPboStudio-MCP)
 
 </div>
 
 AMD Ryzen PBO Studio では、コアごとに Curve Optimizer（CO）を調整し、周波数や温度、消費電力をリアルタイムで確認しながら、y-cruncher で安定性を検証できます。エラーが出たスレッドから物理コアを特定し、CO の調整と再テストを自動化できます。
 
 DDR5 の SPD 情報や EXPO / XMP プロファイルの確認に加え、対応マザーボードではメモリの周波数、タイミング、電圧を調整できます。
+
+Claude Code や Codex などの AI エージェントを接続し、テストや調整を任せることもできます。詳しくは [AI によるチューニング（MCP）](#mcp)をご覧ください。
 
 ![PBO 調整とリアルタイム監視](../docs/images/pbo-tuning.png)
 
@@ -39,11 +41,31 @@ DDR5 の SPD 情報や EXPO / XMP プロファイルの確認に加え、対応�
 3. 初回テストの前に現在の CO / CS や FMax などの値を控えておきます。「安定性テスト」に切り替え、必要に応じて「電圧調整」でコア別 CO の初期値を生成し、CO / CS を整えてから手動モードと全コアを選び、項目を選択して開始します。
 4. 実行ログで各周の結果を確認します。すべて合格すると最終 CO が `profiles\final_offsets.txt` に保存されます。結果は選択した負荷に限られます。起動時の PBO 自動適用を有効にする前に、普段使うアプリでも確認してください。
 
+<a id="mcp"></a>
+
+## 🤖 AI によるチューニング（MCP）
+
+バージョン 4.1.0 から、MCP 経由で AI にオーバークロックを任せられるようになりました。[RyzenPboStudio-MCP](https://github.com/lengmo23/RyzenPboStudio-MCP) を使うと、Claude Code、Codex、Cursor などの AI エージェントがモニター値の読み取り、安定性テストの実行、CO / CS / PBO の調整、メモリ目標値の入力を行えます。
+
+1. **インストール**：PC でコマンドを実行できる AI エージェントに次の文を送ると、自動でインストールされます。手動で行う場合は [Releases](https://github.com/lengmo23/RyzenPboStudio-MCP/releases/latest) からパッケージをダウンロードし、[インストールガイド（英語）](https://github.com/lengmo23/RyzenPboStudio-MCP/blob/main/docs/installation.md)に従ってください。
+
+   ```text
+   リポジトリのインストールガイドに従って RyzenPboStudio-MCP をインストールしてください: https://github.com/lengmo23/RyzenPboStudio-MCP
+   ```
+
+2. **許可**：本アプリの「設定」で「MCP 制御」をオンにし、AI エージェントを再起動します。
+3. **開始**：「CPU の現在の状態を見せて」「CPU をオーバークロックして」「メモリをオーバークロックして」のように、やりたいことを伝えます。
+
+「MCP 制御」は既定でオフで、この PC からの接続だけを受け付けます。1 回の書き込みで下げられる CO / CS は最大 `5` で、PBO の値にも上限があります。電圧調整は CO を段階的に自動で下げるため、下げ幅がさらに大きくなることがあります。**メモリ設定を BIOS に書き込めるのはユーザーだけです。** AI が開始したテストがフリーズで中断した場合、自動では再開されません。続行するか AI に任せるかを選択します。
+
+> [!IMPORTANT]
+> **AI が常に正しいとは限りません。** AI が示す設定値や結論は参考情報です。ストレステストと普段の使用での実際の安定性を基準に判断してください。エラー、ブルースクリーン、再起動が発生したら、直前の安定した設定に戻してください。メモリ設定を BIOS に書き込む前に、すべての値をご自身で確認してください。
+
 ## ✨ 主な機能
 
 ### コア別の調整と監視
 
-- **PBO 調整** — コア別 CO、PPT、TDC、EDC、対応機種では FMax を調整できます。Ryzen 9000 の Curve Shaper（CS）では周波数 5 段階と温度 3 段階の組み合わせごとにオフセットを指定できます。
+- **PBO 調整** — コア別 CO、PPT、TDC、EDC、対応機種では FMax を調整できます。Ryzen 9000 の Curve Shaper（CS）では周波数 5 段階と温度 3 段階の組み合わせごとにオフセットを指定できます。CO、CS、PBO の各カードは別ウィンドウで開けます。
 - **シングルコア測定** — 各コアの周波数、実効周波数、Core VID を順番に測定します。
 - **電圧調整** — **中核機能。** CCD ごとに基準コアと同周波数での電圧差を比較し、CO の候補をエディターに入力します。自動保存されないため、電圧調整後は必ず負荷テストで CO の安定性を検証してください。
 - **HTFmax テストとコア別周波数制限** — 温度上昇に伴う周波数上限の変化を確認し、コアごとに上限を設定できます。
@@ -93,7 +115,7 @@ y-cruncher がエラーを報告すると、アプリは該当する論理スレ
 
 ### DDR5 メモリのオーバークロック
 
-スロット別に SPD、メモリチップ、JEDEC タイミング、EXPO / XMP プロファイルを確認できます。EXPO の値を反映するか、本アプリまたは Cat-girl memoryOC の設定を読み込み、周波数、タイミング、電圧を確認してからエクスポートします。
+スロット別に SPD、メモリチップ、JEDEC タイミング、EXPO / XMP プロファイルを確認できます。EXPO の値を反映するか、本アプリまたは Cat-girl memoryOC の設定を読み込み、周波数、タイミング、電圧を確認してからエクスポートします。デスクトップでは、EXPO / XMP の入力時に CPU VDDIO も 1.40 V に設定されます。プロファイルにはこの項目がなく、マザーボード既定の 1.10 V では起動しないことがあるためです。
 
 **BIOS への書き込み**ボタンは既定でロックされており、設定画面でエキスパートモードを有効にして解除します（マザーボードの `AMD_ACPI` 対応が必要）。再起動後、メモリトレーニングが完了したら実際の値を確認してください。SPD の閲覧や目標値の編集にはエキスパートモードは不要です。
 
@@ -122,7 +144,7 @@ y-cruncher がエラーを報告すると、アプリは該当する論理スレ
 
 **Windows 10 / 11 x64** と管理者権限が必要です。利用できる機能は CPU、マザーボード、BIOS に応じて実行時に判定されます。
 
-主要な Ryzen 5000 / 7000 / 9000 シリーズの PM Table に対応しています。一部のモバイルプラットフォーム、新型番、または新しい AGESA で消費電力・電圧・周波数の読み取りに異常や欠損がある場合は、`logs\` のログと CPU・マザーボード・BIOS 情報を添えて [GitHub Issues](https://github.com/lengmo23/RyzenPboStudio/issues) または QQ グループまでご報告ください。
+主要な Ryzen 5000 / 7000 / 9000 シリーズの PM Table に対応しています。一部のモバイルプラットフォーム、新型番、または新しい AGESA で消費電力・電圧・周波数の読み取りに異常や欠損がある場合は、`logs\` のログと CPU・マザーボード・BIOS 情報を添えて [GitHub Issues](https://github.com/lengmo23/RyzenPboStudio/issues) または QQ グループまでご報告ください。「実行ログ」の「PM Table を書き出す」で作成した CSV も添付できます。
 
 | 機能 | Ryzen 5000 · Zen 3 | Ryzen 7000 · Zen 4 | Ryzen 9000 · Zen 5 |
 | --- | :---: | :---: | :---: |

@@ -10,7 +10,7 @@
 
 ```json
 {"id":1,"method":"hello","params":{"protocol":1,"client":"my-client"}}
-{"id":1,"ok":true,"result":{"protocol":1,"app_version":"V4.0.6"}}
+{"id":1,"ok":true,"result":{"protocol":1,"app_version":"V4.1.0"}}
 {"id":2,"method":"apply_co","params":{"cores":[{"core":0,"co":-15}]}}
 {"id":2,"ok":false,"error":{"code":"not_allowed","message":"..."}}
 ```

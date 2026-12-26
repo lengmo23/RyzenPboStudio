@@ -11,13 +11,15 @@
 
 [English](../README.md) · **简体中文** · [繁體中文](README_zh_tw.md) · [日本語](README_ja.md) · [한국어](README_ko.md) · [Deutsch](README_de.md) · [Español](README_es.md) · [Français](README_fr.md) · [Português (Brasil)](README_pt_br.md) · [Русский](README_ru.md)
 
-[下载最新版](https://github.com/lengmo23/RyzenPboStudio/releases/latest) · [使用指南](https://lengmo23.github.io/RyzenPboStudio/)
+[下载最新版](https://github.com/lengmo23/RyzenPboStudio/releases/latest) · [使用指南](https://lengmo23.github.io/RyzenPboStudio/) · [MCP 服务](https://github.com/lengmo23/RyzenPboStudio-MCP)
 
 </div>
 
 AMD Ryzen PBO Studio 将 PBO 调参、实时监控和稳定性测试集中在一个窗口。你可以逐核调整 Curve Optimizer（CO），观察频率、温度和功耗的变化，再用 y-cruncher 验证稳定性。检测到报错线程时，程序可以自动调整对应物理核心的 CO 并重新测试。
 
 你还可以查看 DDR5 内存的 SPD 和 EXPO / XMP 配置，在兼容的主板上调整内存频率、时序和电压。
+
+你也可以连接 Claude Code、Codex 等 AI 助手，让它帮你测试和调参，见 [AI 调参（MCP）](#mcp)。
 
 ![PBO 调参与实时监控](../docs/images/pbo-tuning.png)
 
@@ -39,11 +41,31 @@ AMD Ryzen PBO Studio 将 PBO 调参、实时监控和稳定性测试集中在一
 3. 首次测试前建议先记录当前 CPU 的 CO / CS、FMax 等参数。切换到「稳定性测试」，可点击「电压对齐」生成逐核 CO 初始值；调好 CO / CS 参数后，选择「手动模式」和「全部核心」，选好测试项目，点击「开始测试」。
 4. 在「运行日志」查看每轮结果。全部通过后，可在 `profiles\final_offsets.txt` 查看最终 CO。一次通过只代表这组参数通过了本次所选负载，建议再用日常应用验证后开启「开机自动应用 PBO」。
 
+<a id="mcp"></a>
+
+## 🤖 AI 调参（MCP）
+
+从 4.1.0 起，本软件支持通过 MCP 让 AI 控制超频。配合 [RyzenPboStudio-MCP](https://github.com/lengmo23/RyzenPboStudio-MCP)，Claude Code、Codex、Cursor 等 AI 助手可以读取监控数据、运行稳定性测试、调整 CO / CS / PBO，并替你填写内存目标值。
+
+1. **安装**：把下面这句话发给能在电脑上执行命令的 AI 助手，它会自己完成安装。想手动安装时，从 [Releases](https://github.com/lengmo23/RyzenPboStudio-MCP/releases/latest) 下载安装包，按照[中文说明](https://github.com/lengmo23/RyzenPboStudio-MCP/blob/main/README.zh-CN.md)操作。
+
+   ```text
+   帮我安装 RyzenPboStudio-MCP，按照仓库里的安装说明操作: https://github.com/lengmo23/RyzenPboStudio-MCP
+   ```
+
+2. **授权**：在本软件的「设置」中打开「MCP 控制」，然后重启 AI 助手。
+3. **开始**：直接告诉 AI 你想做什么，例如「看看 CPU 现在的状态」「帮我超频 CPU」「帮我超内存」。
+
+「MCP 控制」默认关闭，只接受本机连接。AI 每次写入最多将 CO 或 CS 降低 `5`，PBO 数值也有上限。电压对齐会自动逐步降低 CO，降幅可能更大。**内存设置只能由你亲自写入 BIOS。** AI 启动的测试因死机中断后不会自动续跑，由你选择继续测试或交给 AI。
+
+> [!IMPORTANT]
+> **AI 并非绝对正确。** 它给出的参数和结论仅供参考，请以压力测试和日常使用中的实际稳定性为准。出现报错、蓝屏或重启时，请退回上一组稳定的参数。内存设置写入 BIOS 前，请亲自核对每一项数值。
+
 ## ✨ 功能一览
 
 ### 逐核调参和监控
 
-- **PBO 调参**　调节各核心 CO，调整 PPT、TDC、EDC 和支持机型的 FMax。Ryzen 9000 还可用 Curve Shaper（CS）分别设置 5 个频率档、3 个温度档下的偏移。
+- **PBO 调参**　调节各核心 CO，调整 PPT、TDC、EDC 和支持机型的 FMax。Ryzen 9000 还可用 Curve Shaper（CS）分别设置 5 个频率档、3 个温度档下的偏移。CO、CS、PBO 卡片可分别在独立窗口中打开。
 - **单核测量**　依次测量各核心的频率、有效频率和 Core VID。
 - **电压对齐**　<b>【本软件核心功能】</b>以每个 CCD 内的参考核心为基准，按同频电压差生成一组 CO 并填入编辑器。结果不会自动保存，电压对齐后务必通过压力测试验证 CO 稳定性。
 - **HTFmax 测试与逐核限频**　查看温度升高时频率上限如何变化，也可以单独限制各核心的最高频率。
@@ -93,7 +115,7 @@ y-cruncher 报错时，程序会将出错的逻辑线程映射至对应的物理
 
 ### DDR5 内存超频
 
-按插槽查看 SPD、颗粒信息、JEDEC 时序和 EXPO / XMP 档位。可以从 EXPO 填入目标值，也可以导入本程序或 Cat-girl memoryOC 的配置，核对频率、时序、电压后再导出保存。
+按插槽查看 SPD、颗粒信息、JEDEC 时序和 EXPO / XMP 档位。可以从 EXPO 填入目标值，也可以导入本程序或 Cat-girl memoryOC 的配置，核对频率、时序、电压后再导出保存。台式机填入 EXPO / XMP 时，CPU VDDIO 会一并填为 1.40 V。档位本身不含这一项，沿用主板默认的 1.10 V 可能无法开机。
 
 **写入 BIOS** 按钮默认锁定，需在「设置」中开启「专家模式」解锁（要求主板支持 `AMD_ACPI` 接口）。写入后需重启并完成内存训练，再核对实际生效值。仅查看 SPD 或编辑目标参数时无需开启专家模式。
 
@@ -122,7 +144,7 @@ y-cruncher 报错时，程序会将出错的逻辑线程映射至对应的物理
 
 需要 **Windows 10 / 11 x64** 和管理员权限。具体可用功能取决于处理器型号、主板与 BIOS，以程序实际检测结果为准。
 
-主流 Ryzen 5000 / 7000 / 9000 系列处理器的 PM Table 已完成适配。若部分移动平台、新型号或新版本 AGESA 出现功耗、电压或频率读数异常或缺失，可附 `logs\` 日志与 CPU、主板、BIOS 信息通过 [GitHub Issues](https://github.com/lengmo23/RyzenPboStudio/issues) 或 QQ 群反馈适配。
+主流 Ryzen 5000 / 7000 / 9000 系列处理器的 PM Table 已完成适配。若部分移动平台、新型号或新版本 AGESA 出现功耗、电压或频率读数异常或缺失，可附 `logs\` 日志与 CPU、主板、BIOS 信息通过 [GitHub Issues](https://github.com/lengmo23/RyzenPboStudio/issues) 或 QQ 群反馈适配。也可以附上「运行日志」页「导出 PM Table」生成的 CSV。
 
 | 功能                     | Ryzen 5000 · Zen 3 | Ryzen 7000 · Zen 4 | Ryzen 9000 · Zen 5 |
 | ------------------------ | :-----------------: | :-----------------: | :-----------------: |

@@ -11,13 +11,15 @@
 
 [English](../README.md) · [简体中文](README_zh_cn.md) · [繁體中文](README_zh_tw.md) · [日本語](README_ja.md) · [한국어](README_ko.md) · [Deutsch](README_de.md) · **Español** · [Français](README_fr.md) · [Português (Brasil)](README_pt_br.md) · [Русский](README_ru.md)
 
-[Descargar la última versión](https://github.com/lengmo23/RyzenPboStudio/releases/latest) · [Guía de uso](https://lengmo23.github.io/RyzenPboStudio/en/)
+[Descargar la última versión](https://github.com/lengmo23/RyzenPboStudio/releases/latest) · [Guía de uso](https://lengmo23.github.io/RyzenPboStudio/en/) · [Servidor MCP](https://github.com/lengmo23/RyzenPboStudio-MCP)
 
 </div>
 
 AMD Ryzen PBO Studio permite ajustar Curve Optimizer (CO) por núcleo, supervisar frecuencias, temperatura y consumo en tiempo real y comprobar la estabilidad con y-cruncher. Si falla un hilo, la aplicación identifica el núcleo físico y puede corregir su CO y repetir la prueba automáticamente.
 
 También puedes consultar datos SPD y perfiles EXPO / XMP de la memoria DDR5 y ajustar frecuencias, tiempos y voltajes en placas compatibles.
+
+También puedes conectar un agente de IA como Claude Code o Codex para que haga las pruebas y los ajustes por ti. Consulta [Ajuste con IA mediante MCP](#mcp).
 
 ![Ajustes de PBO y monitorización en tiempo real](../docs/images/pbo-tuning.png)
 
@@ -39,11 +41,31 @@ Abre [GitHub Releases](https://github.com/lengmo23/RyzenPboStudio/releases/lates
 3. Antes de la primera prueba, anota tus valores actuales de CO / CS y FMax. Cambia a **Prueba de estabilidad**, usa **Alineación de voltaje** si deseas generar valores iniciales de CO por núcleo, ajusta CO / CS, selecciona el modo manual y todos los núcleos, elige las pruebas e inicia el proceso.
 4. Consulta cada ronda en el registro. Al superar todas las pruebas encontrarás los valores finales de CO en `profiles\final_offsets.txt`. El resultado solo cubre las cargas elegidas. Prueba también tus aplicaciones habituales antes de aplicar PBO automáticamente al inicio.
 
+<a id="mcp"></a>
+
+## 🤖 Ajuste con IA mediante MCP
+
+Desde la versión 4.1.0, la aplicación permite que la IA controle el overclocking mediante MCP. Con [RyzenPboStudio-MCP](https://github.com/lengmo23/RyzenPboStudio-MCP), agentes de IA como Claude Code, Codex y Cursor pueden leer los sensores, ejecutar pruebas de estabilidad, ajustar CO / CS / PBO y rellenar los valores objetivo de la memoria.
+
+1. **Instalar**: envía este texto a un agente de IA que pueda ejecutar comandos en tu PC y lo instalará todo por su cuenta. Para instalarlo a mano, descarga el paquete desde [Releases](https://github.com/lengmo23/RyzenPboStudio-MCP/releases/latest) y sigue la [guía de instalación (en inglés)](https://github.com/lengmo23/RyzenPboStudio-MCP/blob/main/docs/installation.md).
+
+   ```text
+   Instálame RyzenPboStudio-MCP siguiendo la guía de instalación del repositorio: https://github.com/lengmo23/RyzenPboStudio-MCP
+   ```
+
+2. **Dar acceso**: activa **Ajustes → Control MCP** en la aplicación y reinicia el agente.
+3. **Empezar**: dile al agente qué quieres, por ejemplo «Muéstrame el estado actual de mi CPU», «Haz overclock a mi CPU» o «Haz overclock a mi memoria».
+
+El control MCP está desactivado de forma predeterminada y solo acepta conexiones desde este PC. Cada escritura baja CO o CS en `5` como máximo y los valores de PBO tienen un límite. La alineación de voltaje baja CO paso a paso y puede llegar más lejos. **Solo tú puedes escribir los ajustes de memoria en la BIOS.** Si un bloqueo interrumpe una prueba iniciada por la IA, no se reanuda sola: tú eliges si continuarla o dejarla a la IA.
+
+> [!IMPORTANT]
+> **La IA no siempre acierta.** Sus valores y conclusiones son solo orientativos. Guíate por la estabilidad real de tu PC en las pruebas de estrés y en el uso diario. Si aparecen errores, pantallas azules o reinicios, vuelve a los últimos ajustes estables, y revisa tú mismo cada valor antes de escribir los ajustes de memoria en la BIOS.
+
 ## ✨ Funciones
 
 ### Ajuste y monitorización por núcleo
 
-- **PBO** — Ajusta CO por núcleo, PPT, TDC, EDC y FMax si está disponible. En Ryzen 9000, Curve Shaper (CS) admite cinco bandas de frecuencia y tres intervalos de temperatura.
+- **PBO** — Ajusta CO por núcleo, PPT, TDC, EDC y FMax si está disponible. En Ryzen 9000, Curve Shaper (CS) admite cinco bandas de frecuencia y tres intervalos de temperatura. Las tarjetas de CO, CS y PBO se pueden abrir cada una en su propia ventana.
 - **Medición individual** — Consulta frecuencia, frecuencia efectiva y Core VID de cada núcleo.
 - **Alineación de voltaje** — **Función principal.** Compara el voltaje a igual frecuencia con un núcleo de referencia por CCD y rellena valores sugeridos de CO en el editor. No se guarda automáticamente; valida siempre la estabilidad del CO mediante pruebas de estrés tras alinear el voltaje.
 - **Prueba HTFmax y límites por núcleo** — Observa cómo varía el límite de frecuencia con la temperatura y fija máximos individuales.
@@ -93,7 +115,7 @@ El registro muestra hilos con errores, núcleos físicos correspondientes y ajus
 
 ### Overclocking de memoria DDR5
 
-Consulta SPD, chips, tiempos JEDEC y perfiles EXPO / XMP por ranura. Carga objetivos desde EXPO o importa perfiles de esta aplicación o de Cat-girl memoryOC. Revisa frecuencia, tiempos y voltajes antes de exportar.
+Consulta SPD, chips, tiempos JEDEC y perfiles EXPO / XMP por ranura. Carga objetivos desde EXPO o importa perfiles de esta aplicación o de Cat-girl memoryOC. Revisa frecuencia, tiempos y voltajes antes de exportar. En equipos de sobremesa, al rellenar desde EXPO / XMP también se fija CPU VDDIO en 1,40 V: el perfil no lo define y, con el valor predeterminado de la placa (1,10 V), el PC puede no arrancar.
 
 El botón **Escribir en la BIOS** está bloqueado de forma predeterminada y requiere activar el modo experto en Ajustes (además de soporte `AMD_ACPI` en la placa). Reinicia, espera al entrenamiento de memoria y comprueba los valores. Consultar SPD y editar objetivos no requiere el modo experto.
 
@@ -122,7 +144,7 @@ Pulsa el estado de alto voltaje ACPI sobre `DRAM VDD`. Basta con **una** de esta
 
 Se necesitan **Windows 10 / 11 x64** y permisos de administrador. Las funciones disponibles dependen de la CPU, la placa base y la BIOS, según la detección en tiempo de ejecución.
 
-Las tablas PM Table de la mayoría de los procesadores Ryzen 5000 / 7000 / 9000 están soportadas. Si en ciertas plataformas móviles, modelos nuevos o versiones recientes de AGESA faltan o son incorrectas las lecturas de consumo, voltaje o frecuencia, comparte los registros de `logs\` junto con tu CPU, placa base y versión de BIOS en [GitHub Issues](https://github.com/lengmo23/RyzenPboStudio/issues) o en el grupo de QQ para su adaptación.
+Las tablas PM Table de la mayoría de los procesadores Ryzen 5000 / 7000 / 9000 están soportadas. Si en ciertas plataformas móviles, modelos nuevos o versiones recientes de AGESA faltan o son incorrectas las lecturas de consumo, voltaje o frecuencia, comparte los registros de `logs\` junto con tu CPU, placa base y versión de BIOS en [GitHub Issues](https://github.com/lengmo23/RyzenPboStudio/issues) o en el grupo de QQ para su adaptación. También puedes adjuntar el CSV de **Registro de ejecución → Exportar PM Table**.
 
 | Función | Ryzen 5000 · Zen 3 | Ryzen 7000 · Zen 4 | Ryzen 9000 · Zen 5 |
 | --- | :---: | :---: | :---: |

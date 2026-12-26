@@ -11,13 +11,15 @@
 
 [English](../README.md) · [简体中文](README_zh_cn.md) · [繁體中文](README_zh_tw.md) · [日本語](README_ja.md) · [한국어](README_ko.md) · **Deutsch** · [Español](README_es.md) · [Français](README_fr.md) · [Português (Brasil)](README_pt_br.md) · [Русский](README_ru.md)
 
-[Neueste Version herunterladen](https://github.com/lengmo23/RyzenPboStudio/releases/latest) · [Benutzerhandbuch](https://lengmo23.github.io/RyzenPboStudio/en/)
+[Neueste Version herunterladen](https://github.com/lengmo23/RyzenPboStudio/releases/latest) · [Benutzerhandbuch](https://lengmo23.github.io/RyzenPboStudio/en/) · [MCP-Server](https://github.com/lengmo23/RyzenPboStudio-MCP)
 
 </div>
 
 Mit AMD Ryzen PBO Studio stellst du den Curve Optimizer (CO) pro Kern ein, beobachtest Takt, Temperatur und Leistungsaufnahme in Echtzeit und prüfst die Stabilität mit y-cruncher. Meldet der Test einen fehlerhaften Thread, erkennt die App den zugehörigen Kern und kann dessen CO automatisch anpassen und erneut testen.
 
 Du kannst auch DDR5-SPD-Daten und EXPO-/XMP-Profile einsehen und auf kompatiblen Mainboards Speichertakt, Timings und Spannungen einstellen.
+
+Du kannst auch einen KI-Agenten wie Claude Code oder Codex verbinden und ihn testen und abstimmen lassen. Siehe [KI-Tuning über MCP](#mcp).
 
 ![PBO-Tuning und Live-Überwachung](../docs/images/pbo-tuning.png)
 
@@ -39,11 +41,31 @@ Du kannst auch DDR5-SPD-Daten und EXPO-/XMP-Profile einsehen und auf kompatiblen
 3. Notiere dir vor dem ersten Test deine aktuellen CO-/CS- und FMax-Werte. Wechsle zu **Stabilitätstest**, klicke bei Bedarf auf **Spannungsabgleich**, um erste CO-Startwerte je Kern zu erzeugen, stelle CO/CS ein, wähle **Manuell** und **Alle Kerne**, markiere die Tests und klicke auf **Test starten**.
 4. Prüfe die Runden im **Laufprotokoll**. Nach erfolgreichem Abschluss stehen die CO-Werte in `profiles\final_offsets.txt`. Das Ergebnis gilt nur für die getesteten Lasten. Prüfe auch Alltagsanwendungen, bevor du PBO beim Start automatisch anwendest.
 
+<a id="mcp"></a>
+
+## 🤖 KI-Tuning über MCP
+
+Ab Version 4.1.0 unterstützt die App das Übertakten durch KI über MCP. Mit [RyzenPboStudio-MCP](https://github.com/lengmo23/RyzenPboStudio-MCP) können KI-Agenten wie Claude Code, Codex und Cursor Messwerte lesen, Stabilitätstests ausführen, CO / CS / PBO anpassen und Speicher-Zielwerte für dich eintragen.
+
+1. **Installieren**: Schicke diesen Text an einen KI-Agenten, der auf deinem PC Befehle ausführen kann. Er installiert dann alles selbst. Für die manuelle Installation lädst du das Paket unter [Releases](https://github.com/lengmo23/RyzenPboStudio-MCP/releases/latest) herunter und folgst der [Installationsanleitung (Englisch)](https://github.com/lengmo23/RyzenPboStudio-MCP/blob/main/docs/installation.md).
+
+   ```text
+   Installiere RyzenPboStudio-MCP für mich nach der Installationsanleitung im Repository: https://github.com/lengmo23/RyzenPboStudio-MCP
+   ```
+
+2. **Zugriff erlauben**: Schalte in der App **Einstellungen → MCP-Steuerung** ein und starte den Agenten neu.
+3. **Loslegen**: Sag dem Agenten, was du möchtest, zum Beispiel „Zeig mir den aktuellen Zustand meiner CPU“, „Übertakte meine CPU“ oder „Übertakte meinen Arbeitsspeicher“.
+
+Die MCP-Steuerung ist standardmäßig ausgeschaltet und nimmt nur Verbindungen von diesem PC an. Jeder Schreibvorgang senkt CO oder CS um höchstens `5`, und die PBO-Werte sind begrenzt. Der Spannungsabgleich senkt CO schrittweise und kann weiter gehen. **Nur du kannst Speichereinstellungen ins BIOS schreiben.** Bricht ein von der KI gestarteter Test durch einen Absturz ab, wird er nicht automatisch fortgesetzt: Du entscheidest, ob du ihn fortsetzt oder die KI übernimmt.
+
+> [!IMPORTANT]
+> **KI hat nicht immer recht.** Ihre Werte und Schlussfolgerungen sind nur Anhaltspunkte. Maßgeblich ist, wie stabil dein PC in Stresstests und im Alltag tatsächlich läuft. Kehre bei Fehlern, Bluescreens oder Neustarts zu den letzten stabilen Einstellungen zurück und prüfe jeden Wert selbst, bevor du Speichereinstellungen ins BIOS schreibst.
+
 ## ✨ Funktionen
 
 ### Abstimmung und Überwachung pro Kern
 
-- **PBO-Tuning** — Ändere CO je Kern sowie PPT, TDC, EDC und bei Unterstützung FMax. Ryzen 9000 bietet mit Curve Shaper (CS) fünf Frequenz- und drei Temperaturbereiche.
+- **PBO-Tuning** — Ändere CO je Kern sowie PPT, TDC, EDC und bei Unterstützung FMax. Ryzen 9000 bietet mit Curve Shaper (CS) fünf Frequenz- und drei Temperaturbereiche. Die Karten für CO, CS und PBO lassen sich jeweils in einem eigenen Fenster öffnen.
 - **Einzelkernmessung** — Lies Takt, effektiven Takt und Core VID nacheinander je Kern aus.
 - **Spannungsabgleich** — **Kernfunktion.** Vergleicht Spannungen bei gleichem Takt mit einem Referenzkern je CCD und trägt CO-Vorschläge in den Editor ein. Die Werte werden nicht automatisch gespeichert; prüfe die CO-Stabilität danach unbedingt im Stresstest.
 - **HTFmax-Test und Kerntaktlimits** — Beobachte die Taktgrenze bei steigender Temperatur und begrenze den Maximaltakt einzelner Kerne.
@@ -93,7 +115,7 @@ Das Protokoll zeigt fehlerhafte Threads, zugehörige physische Kerne und CO-Korr
 
 ### DDR5-Übertaktung
 
-Prüfe SPD, Speicherchips, JEDEC-Timings und EXPO-/XMP-Profile je Steckplatz. Übernimm Zielwerte aus EXPO oder importiere Profile dieser App oder von Cat-girl memoryOC. Prüfe Takt, Timings und Spannungen vor dem Export.
+Prüfe SPD, Speicherchips, JEDEC-Timings und EXPO-/XMP-Profile je Steckplatz. Übernimm Zielwerte aus EXPO oder importiere Profile dieser App oder von Cat-girl memoryOC. Prüfe Takt, Timings und Spannungen vor dem Export. Auf Desktops setzt das Ausfüllen aus EXPO / XMP auch CPU VDDIO auf 1,40 V: Das Profil enthält diesen Wert nicht, und mit dem Mainboard-Standard von 1,10 V startet der PC unter Umständen nicht.
 
 **Ins BIOS schreiben** ist standardmäßig gesperrt und wird über den Expertenmodus in den Einstellungen freigeschaltet (erfordert `AMD_ACPI`-Unterstützung des Mainboards). Prüfe die Werte nach Neustart und Speichertraining. SPD-Anzeige und Zielwertbearbeitung sind ohne Expertenmodus möglich.
 
@@ -122,7 +144,7 @@ Klicke über `DRAM VDD` auf den ACPI-Hochspannungsstatus. **Eine** der folgenden
 
 Erforderlich sind **Windows 10 / 11 x64** und Administratorrechte. Verfügbare Funktionen hängen von CPU, Mainboard und BIOS ab und werden zur Laufzeit erkannt.
 
-PM Tables der meisten gängigen Ryzen-5000-, 7000- und 9000-Prozessoren werden unterstützt. Falls auf einzelnen Mobilplattformen, neueren Modellen oder nach einem AGESA-Update Leistungs-, Spannungs- oder Taktwerte fehlen oder unplausibel sind, sende bitte die Protokolle aus `logs\` samt CPU-, Mainboard- und BIOS-Angaben über [GitHub Issues](https://github.com/lengmo23/RyzenPboStudio/issues) oder die QQ-Gruppe.
+PM Tables der meisten gängigen Ryzen-5000-, 7000- und 9000-Prozessoren werden unterstützt. Falls auf einzelnen Mobilplattformen, neueren Modellen oder nach einem AGESA-Update Leistungs-, Spannungs- oder Taktwerte fehlen oder unplausibel sind, sende bitte die Protokolle aus `logs\` samt CPU-, Mainboard- und BIOS-Angaben über [GitHub Issues](https://github.com/lengmo23/RyzenPboStudio/issues) oder die QQ-Gruppe. Du kannst auch die CSV-Datei aus **Laufprotokoll → PM Table exportieren** anhängen.
 
 | Funktion | Ryzen 5000 · Zen 3 | Ryzen 7000 · Zen 4 | Ryzen 9000 · Zen 5 |
 | --- | :---: | :---: | :---: |
