@@ -46,6 +46,7 @@
         <a href="#pbo">PBO tuning</a>
         <a href="#testing">Stability testing</a>
         <a href="#memory">Memory overclocking</a>
+        <a href="#mcp">AI tuning (MCP)</a>
         <a href="#recovery">Logs &amp; recovery</a>
         <a href="#settings">Settings &amp; updates</a>
         <a href="#faq">FAQ</a>
@@ -156,6 +157,7 @@
           <div><dt>Save</dt><dd>Save the edited values to <code>profiles\co_profile.json</code> or <code>profiles\cs_state.json</code>.</dd></div>
           <div><dt>Load</dt><dd>Load a saved profile into the editor. Click <strong>Apply</strong> to activate it.</dd></div>
         </dl>
+        <p>Starting in v4.1.0, the CO, CS, and PBO cards can each be opened in a separate window and put back at any time. CO, CS, and PBO cannot be applied while a single-core measurement or Voltage Alignment is running.</p>
 
         <h3 id="limits">Frequency, power, current, and Scalar</h3>
         <p>At the bottom of the page, set FMax (MHz), PPT (W), EDC (A), TDC (A), and PBO Scalar (1X–10X), then click <strong>Apply</strong> on the same row. FMax and Scalar availability depends on the CPU and firmware. The program records FMax, PPT, EDC, and TDC when a test starts or you apply the limits manually, so it can restore them when resuming a test.</p>
@@ -259,7 +261,7 @@
         <h3 id="targets">Read SPD and set target values</h3>
         <ol>
           <li>Open <strong>Memory OC</strong> to see the modules, DRAM ICs, EXPO profiles, and available controls. <strong>Current</strong> and <strong>Target</strong> are shown side by side. Blue targets are pending changes.</li>
-          <li>Click an <strong>EXPO</strong> profile in the SPD panel to fill supported targets for frequency, primary and refresh timings, DRAM VDD and VDDQ, CPU VDDIO, and Nitro. Click the same profile again to undo that fill.</li>
+          <li>Click an <strong>EXPO</strong> profile in the SPD panel to fill supported targets for frequency, primary and refresh timings, DRAM VDD and VDDQ, and Nitro. On desktops it also sets CPU VDDIO to <code>1.40 V</code>. Laptops keep their target. Click the same profile again to undo that fill.</li>
           <li>Edit values individually or click <strong>Import</strong> to load a JSON file exported by this program, a standalone Cat-girl memoryOC profile, or the memory section of a combined profile. The status line lists skipped items. Click <strong>Revert</strong> to reset the targets to the current BIOS settings.</li>
           <li>Click <strong>Export</strong> to save the targets to a JSON file. The default directory is <code>dram\</code>. The filename includes the platform, frequency, CL, and DRAM IC vendor when available.</li>
         </ol>
@@ -268,20 +270,44 @@
         <h3 id="write">Write to BIOS and restart</h3>
         <ol>
           <li>Open <strong>Settings</strong> with the gear icon at the bottom left. Under <strong>General</strong>, enable <strong>Expert mode</strong>.</li>
-          <li>If the <code>CPU VDDIO</code> target is still <code>Auto</code>, set a value appropriate for your system. The program caps CPU VDDIO at <code>1.500 V</code>. Click <strong>Write to BIOS</strong> and review the changes and flagged values in the confirmation dialog.</li>
+          <li>On a desktop, set <code>CPU VDDIO</code> whenever you change the memory frequency or DRAM VDD / VDDQ. Otherwise the motherboard uses its <code>1.10 V</code> default and the overclock may fail, and the confirmation dialog shows a prominent warning. Laptops can leave it unset. The program caps CPU VDDIO at <code>1.500 V</code>. Click <strong>Write to BIOS</strong> and review the changes and any targets at the BIOS maximum or minimum in the confirmation dialog.</li>
           <li>After confirmation, the application checks the firmware interface and relevant settings, saves <code>profiles\memory_backup_&lt;time&gt;.json</code>, then writes and reads back each item through the motherboard's AMD_ACPI WMI interface. A failed validation or backup stops the process before any writes.</li>
-          <li>Review the result, restart your computer, and give it time to complete memory training. Open the program again to check live frequency and timings, then run a stability test.</li>
+          <li>Review the result, restart your computer, and give it time to complete memory training. Settings that were written and read back correctly stay highlighted until the program closes. Open the program again to check live frequency and timings, then run a stability test.</li>
         </ol>
         <p>The maximum writable <strong>DRAM VDD / VDDQ</strong> is <code>1.65 V</code> on desktops and <code>1.50 V</code> on laptops. When <strong>ACPI DRAM High Voltage</strong> shows <strong>Limited</strong>, the target voltage is still written. The voltage applied after a restart depends on the memory PMIC and motherboard. If it falls short of the target, reset the motherboard BIOS (or restore the AMD Overclocking voltage settings to <code>Auto</code>), then set the voltage manually in the motherboard BIOS.</p>
         <p>If the write fails partway through, some settings may already have been written. Review <strong>Run Log</strong> and the values read back from firmware before deciding how to recover.</p>
       </section>
 
+      <section class="chapter" id="mcp" aria-labelledby="mcp-title">
+        <h2 id="mcp-title">AI tuning (MCP)</h2>
+        <p>Starting in v4.1.0, AI agents such as Claude Code, Codex, and Cursor can use <a href="https://github.com/lengmo23/RyzenPboStudio-MCP">RyzenPboStudio-MCP</a> to read the monitor, run tests, adjust CO / CS / PBO, and fill in memory targets.</p>
+
+        <h3 id="mcp-setup">Install and allow access</h3>
+        <ol>
+          <li>Send this to an AI agent that can run commands on your PC, and it installs everything itself: <code>Install RyzenPboStudio-MCP for me, following the installation guide in the repository: https://github.com/lengmo23/RyzenPboStudio-MCP</code>. You can also install it by hand with the <a href="https://github.com/lengmo23/RyzenPboStudio-MCP/blob/main/docs/installation.md">installation guide</a>.</li>
+          <li>Open <strong>Settings</strong> with the gear icon at the bottom left. Under <strong>General</strong>, turn on <strong>MCP control</strong> and confirm, then restart the agent.</li>
+          <li>Tell the agent what you want, such as “Show me the current state of my CPU”, “Overclock my CPU”, or “Overclock my memory”.</li>
+        </ol>
+
+        <h3 id="mcp-limits">Safety limits</h3>
+        <dl class="specs">
+          <div><dt>Connection</dt><dd><strong>MCP control</strong> is off by default and accepts connections from this PC only. The program remembers the switch, and you can turn it off in Settings at any time.</dd></div>
+          <div><dt>CO / CS</dt><dd>Each write lowers CO or CS by at most <code>5</code>. Voltage Alignment lowers CO step by step and can go further.</dd></div>
+          <div><dt>PBO</dt><dd>FMax, PPT, EDC, and TDC are capped.</dd></div>
+          <div><dt>Memory</dt><dd>AI can only fill in targets. You review the memory settings and write them to the BIOS yourself.</dd></div>
+        </dl>
+        <aside class="notice">
+          <strong>AI is not always right</strong>
+          <p>Its suggestions and conclusions are for reference only. Go by how stable your PC actually is in stress tests and everyday use. Save your work first, and go back to the last stable settings if you see errors, blue screens, or restarts.</p>
+        </aside>
+      </section>
+
       <section class="chapter" id="recovery" aria-labelledby="recovery-title">
         <h2 id="recovery-title">Logs and recovery</h2>
         <h3 id="logs">Find logs and configuration files</h3>
-        <p><strong>Run Log</strong> shows the full log, also mirrored on the right side of <strong>PBO Tuning</strong>. It records y-cruncher rounds, timings and speeds, failing-core mappings, CO backoffs, and BIOS writes. Starting in v4.0.5, you can export the full log from the <strong>Run Log</strong> page. <strong>Clear log</strong> clears the displayed log. Files in <code>logs\</code> remain available.</p>
+        <p><strong>Run Log</strong> shows the full log, also mirrored on the right side of <strong>PBO Tuning</strong>. It records y-cruncher rounds, timings and speeds, failing-core mappings, CO backoffs, and BIOS writes. Starting in v4.0.5, you can export the full log from the <strong>Run Log</strong> page. Starting in v4.1.0, <strong>Export PM Table</strong> samples the PM table at idle and under load and saves it as CSV. It takes about 35 seconds and helps when reporting wrong readings. <strong>Clear log</strong> clears the displayed log. Files in <code>logs\</code> remain available.</p>
         <dl class="specs">
-          <div><dt><code>logs\</code></dt><dd>Application sessions, y-cruncher output, and firmware commands and responses in <code>acpi-command-trace.jsonl</code>.</dd></div>
+          <div><dt><code>logs\</code></dt><dd>Application sessions, y-cruncher output, exported PM tables, and firmware commands and responses in <code>acpi-command-trace.jsonl</code>.</dd></div>
           <div><dt><code>profiles\</code></dt><dd>CO and CS profiles, test plans and results, write history, recovery state, program settings, and memory BIOS backups.</dd></div>
           <div><dt><code>dram\</code></dt><dd>Default folder for importing and exporting memory JSON files. Bundled presets, when included, are also stored here.</dd></div>
         </dl>
@@ -289,6 +315,7 @@
         <h3 id="resume">Resume after an unexpected restart</h3>
         <p>The program saves the test plan, stage, core scope, and CO history. After a freeze or power loss, a startup task attempts to resume testing when you sign in to Windows. It prioritizes the interrupted test, restores the recorded PBO limits and supported CS values, and backs off the CO of each enabled core by one step. If you apply CO manually after restarting, the test resumes with your manual values.</p>
         <p>In standard mode, you can cancel during the 30-second countdown before automatic resume. After 10 consecutive automatic resume attempts followed by unexpected restarts, the program requires manual intervention. Canceling preserves the recovery state, so you can resume later with <strong>Start</strong> on <strong>Stability Test</strong>. Unattended recovery requires Windows automatic sign-in.</p>
+        <p>A test started by AI does not resume on its own. You choose whether to continue it or select <strong>Let AI handle it</strong>, which drops the test and turns on <strong>MCP control</strong> so AI can restore the settings and test again.</p>
       </section>
 
       <section class="chapter" id="settings" aria-labelledby="settings-title">
@@ -296,7 +323,7 @@
         <h3 id="preferences">General, Monitor, and Data</h3>
         <p>Click the gear icon at the bottom left to open <strong>Settings</strong>.</p>
         <dl class="specs">
-          <div><dt>General</dt><dd>Choose a language and whether to confirm before exiting. <strong>Expert mode</strong> skips routine test, recovery, and startup apply prompts and unlocks <strong>Write to BIOS</strong> on <strong>Memory OC</strong>. BIOS writes still require confirmation.</dd></div>
+          <div><dt>General</dt><dd>Choose a language and whether to confirm before exiting. <strong>Expert mode</strong> skips routine test, recovery, and startup apply prompts and unlocks <strong>Write to BIOS</strong> on <strong>Memory OC</strong>. BIOS writes still require confirmation. <strong>MCP control</strong> lets AI manage this program through MCP. See <a href="#mcp">AI tuning (MCP)</a>.</dd></div>
           <div><dt>Monitor</dt><dd>Set the CPU monitor refresh interval from 100 to 10,000 ms. The default is 500 ms.</dd></div>
           <div><dt>Data</dt><dd>Open the <code>profiles</code> and <code>logs</code> folders.</dd></div>
         </dl>
@@ -329,7 +356,7 @@
         </div>
 
         <h3 id="feedback">Report a problem</h3>
-        <p>Include the software version, CPU, motherboard, BIOS version, steps to reproduce the issue, and relevant log excerpts.</p>
+        <p>Include the software version, CPU, motherboard, BIOS version, steps to reproduce the issue, and relevant log excerpts. For wrong monitor readings, attach an exported PM table.</p>
         <p><a href="https://github.com/lengmo23/RyzenPboStudio/issues">Report an issue on GitHub</a></p>
       </section>
 
@@ -354,6 +381,8 @@
         <a href="#acpi-dram-high-voltage">ACPI DRAM High Voltage</a>
         <a href="#targets">SPD &amp; target values</a>
         <a href="#write">Write memory to BIOS</a>
+        <a href="#mcp-setup">Set up AI access</a>
+        <a href="#mcp-limits">AI safety limits</a>
         <a href="#resume">Resume after a crash</a>
         <a href="#updates">Check for updates</a>
       </nav>

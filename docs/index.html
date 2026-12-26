@@ -46,6 +46,7 @@
         <a href="#pbo">PBO 调参</a>
         <a href="#testing">稳定性测试</a>
         <a href="#memory">内存超频</a>
+        <a href="#mcp">AI 调参（MCP）</a>
         <a href="#recovery">日志与恢复</a>
         <a href="#settings">设置与更新</a>
         <a href="#faq">常见问题</a>
@@ -156,6 +157,7 @@
           <div><dt>保存</dt><dd>将编辑值保存至 <code>profiles\co_profile.json</code> 或 <code>profiles\cs_state.json</code>。</dd></div>
           <div><dt>读取</dt><dd>将已保存的配置载入编辑器。需要立即生效时再点「应用」。</dd></div>
         </dl>
+        <p>从 v4.1.0 起，CO、CS 和 PBO 三个卡片可以分别在独立窗口中打开，并随时收回主窗口。单核测量或电压对齐运行时不能应用 CO、CS 和 PBO。</p>
 
         <h3 id="limits">频率、功耗、电流与 Scalar</h3>
         <p>页面底部可设置 FMax（MHz）、PPT（W）、EDC（A）、TDC（A）和 PBO Scalar（1X–10X），再点同行的「应用」。FMax 和 Scalar 依处理器及固件能力开放。测试开始时会记录当前 FMax / PPT / EDC / TDC，手动应用这些限制时也会更新记录，以便续跑恢复。</p>
@@ -259,7 +261,7 @@
         <h3 id="targets">读取 SPD，填写目标值</h3>
         <ol>
           <li>打开「内存超频」，查看内存型号、颗粒、EXPO 配置和已加载的可调项目。表格并排显示「当前」和「目标」，蓝色目标值表示待写入修改。</li>
-          <li>点击 SPD 区的 <strong>EXPO</strong>，可填入可用的内存频率、主时序、刷新时序、DRAM VDD / VDDQ、CPU VDDIO 和 Nitro 参数。再次点击同一档位可撤销这次填充。</li>
+          <li>点击 SPD 区的 <strong>EXPO</strong>，可填入可用的内存频率、主时序、刷新时序、DRAM VDD / VDDQ 和 Nitro 参数。台式机还会将 CPU VDDIO 填为 <code>1.40 V</code>，笔记本保持原目标值。再次点击同一档位可撤销这次填充。</li>
           <li>也可逐项编辑，或点「导入配置」载入本程序导出的 JSON、Cat-girl memoryOC 独立内存配置或组合配置中的内存部分。状态栏会列出未被载入的项目。「重置目标」将编辑区恢复为当前 BIOS 设置。</li>
           <li>点「导出配置」将目标值保存为 JSON，默认目录为 <code>dram\</code>。文件名按可用信息带上平台、内存频率、CL 与颗粒厂商。</li>
         </ol>
@@ -268,20 +270,44 @@
         <h3 id="write">写入 BIOS 并重启</h3>
         <ol>
           <li>打开左下角齿轮「设置」，在「常规」中开启「专家模式」。</li>
-          <li>如果 <code>CPU VDDIO</code> 目标仍是 <code>Auto</code>，先按本机配置指定目标值。程序的 CPU VDDIO 上限为 <code>1.500 V</code>。点击「写入 BIOS」，核对确认窗口列出的改动及异常值提示。</li>
+          <li>台式机修改内存频率或 DRAM VDD / VDDQ 时，请同时设置 <code>CPU VDDIO</code>，否则主板会使用默认的 <code>1.10 V</code>，超频可能失败，确认窗口也会给出醒目提醒。笔记本可以不设置。程序的 CPU VDDIO 上限为 <code>1.500 V</code>。点击「写入 BIOS」，核对确认窗口列出的改动和到达 BIOS 上限或下限的目标值。</li>
           <li>确认后，程序会核对固件接口与相关参数，保存 <code>profiles\memory_backup_&lt;时间&gt;.json</code>，再通过主板的 AMD_ACPI WMI 接口逐项写入和回读。校验或备份失败时，程序会在写入前停止。</li>
-          <li>确认写入结果后重启电脑，等待内存训练完成。回到软件查看频率、时序等实时读数，再进行稳定性测试。</li>
+          <li>确认写入结果后重启电脑，等待内存训练完成。写入并读回一致的项目会保持变色，直到关闭程序。回到软件查看频率、时序等实时读数，再进行稳定性测试。</li>
         </ol>
         <p><strong>DRAM VDD / VDDQ</strong> 写入上限为台式机 <code>1.65 V</code>、笔记本 <code>1.50 V</code>。<strong>ACPI 内存高压</strong> 显示 <strong>受限</strong> 时，目标电压仍会正常写入，重启后实际生效的电压取决于内存 PMIC 与主板。若未达到目标值，先重置主板 BIOS（或将 AMD Overclocking 电压还原为 <code>Auto</code>），再在主板 BIOS 中手动设置。</p>
         <p>若中途报错，之前的部分项目可能已写入。先根据「运行日志」和回读结果确认状态，再决定如何恢复。</p>
       </section>
 
+      <section class="chapter" id="mcp" aria-labelledby="mcp-title">
+        <h2 id="mcp-title">AI 调参（MCP）</h2>
+        <p>从 v4.1.0 起，Claude Code、Codex、Cursor 等 AI 助手可以通过 <a href="https://github.com/lengmo23/RyzenPboStudio-MCP">RyzenPboStudio-MCP</a> 读取监控、运行测试、调整 CO / CS / PBO，并填写内存目标值。</p>
+
+        <h3 id="mcp-setup">安装与授权</h3>
+        <ol>
+          <li>把这句话发给能在电脑上执行命令的 AI 助手，由它完成安装：<code>帮我安装 RyzenPboStudio-MCP，按照仓库里的安装说明操作: https://github.com/lengmo23/RyzenPboStudio-MCP</code>。也可以按照<a href="https://github.com/lengmo23/RyzenPboStudio-MCP/blob/main/README.zh-CN.md">中文说明</a>手动安装。</li>
+          <li>点左下角齿轮打开「设置」，在「常规」中打开「MCP 控制」并确认，然后重启 AI 助手。</li>
+          <li>告诉 AI 你想做什么，例如「看看 CPU 现在的状态」「帮我超频 CPU」「帮我超内存」。</li>
+        </ol>
+
+        <h3 id="mcp-limits">安全限制</h3>
+        <dl class="specs">
+          <div><dt>连接</dt><dd>「MCP 控制」默认关闭，只接受本机连接。打开后会记住，可随时在设置中关闭。</dd></div>
+          <div><dt>CO / CS</dt><dd>AI 每次写入最多将 CO 或 CS 降低 <code>5</code>。电压对齐会自动逐步降低 CO，降幅可能更大。</dd></div>
+          <div><dt>PBO</dt><dd>FMax、PPT、EDC 和 TDC 有上限。</dd></div>
+          <div><dt>内存</dt><dd>AI 只能填写目标值。内存设置由你核对后亲自写入 BIOS。</dd></div>
+        </dl>
+        <aside class="notice">
+          <strong>AI 并非绝对正确</strong>
+          <p>AI 给出的参数和结论仅供参考，请以压力测试和日常使用中的实际稳定性为准。使用前先保存工作，出现报错、蓝屏或重启时，请退回上一组稳定的参数。</p>
+        </aside>
+      </section>
+
       <section class="chapter" id="recovery" aria-labelledby="recovery-title">
         <h2 id="recovery-title">日志与恢复</h2>
         <h3 id="logs">查看日志和配置文件</h3>
-        <p>「运行日志」提供完整日志，「PBO 调参」页右侧同步显示。日志记录 y-cruncher 的轮次、耗时与速度、出错核心映射、CO 回退和 BIOS 写入结果。从 v4.0.5 起，可在「运行日志」页导出当前页面的完整日志。「清除日志」只清空界面显示，磁盘日志仍可在 <code>logs\</code> 中查看。</p>
+        <p>「运行日志」提供完整日志，「PBO 调参」页右侧同步显示。日志记录 y-cruncher 的轮次、耗时与速度、出错核心映射、CO 回退和 BIOS 写入结果。从 v4.0.5 起，可在「运行日志」页导出当前页面的完整日志。从 v4.1.0 起，「导出 PM Table」可采样空闲和负载下的 PM Table 并保存为 CSV，约需 35 秒，便于反馈读数问题。「清除日志」只清空界面显示，磁盘日志仍可在 <code>logs\</code> 中查看。</p>
         <dl class="specs">
-          <div><dt><code>logs\</code></dt><dd>程序会话、y-cruncher 输出，以及 <code>acpi-command-trace.jsonl</code> 中的固件命令和返回结果。</dd></div>
+          <div><dt><code>logs\</code></dt><dd>程序会话、y-cruncher 输出，导出的 PM Table，以及 <code>acpi-command-trace.jsonl</code> 中的固件命令和返回结果。</dd></div>
           <div><dt><code>profiles\</code></dt><dd>CO 与 CS 配置、测试计划和最终结果、写入历史、恢复点、程序设置及内存 BIOS 备份。</dd></div>
           <div><dt><code>dram\</code></dt><dd>内存 JSON 的默认导入与导出目录。若软件包带预设，也在此目录。</dd></div>
         </dl>
@@ -289,6 +315,7 @@
         <h3 id="resume">异常重启后继续测试</h3>
         <p>程序会保存测试计划、阶段、核心范围和 CO 历史。遇到死机或断电，登录 Windows 后，启动任务会尝试恢复测试。程序优先处理未完成的测试，恢复中断阶段、已记录的 PBO 限制与支持的 CS，并将启用核心的 CO 各回退一步。如果重启后手动应用过 CO，再续跑会沿用手动值。</p>
         <p>常规模式下，自动恢复前有 30 秒倒计时，可以取消。连续自动续跑 10 次仍异常重启后，需要手动处理。取消续跑会保留恢复点，也可以在「稳定性测试」点「开始测试」继续。无人值守续跑需要 Windows 能自动登录。</p>
+        <p>AI 启动的测试中断后不会自动续跑，由你选择继续测试或「交给 AI」。交给 AI 会放弃本次测试并打开「MCP 控制」，由 AI 恢复参数后重测。</p>
       </section>
 
       <section class="chapter" id="settings" aria-labelledby="settings-title">
@@ -296,7 +323,7 @@
         <h3 id="preferences">常规、监控与数据</h3>
         <p>点左下角齿轮打开「设置」。</p>
         <dl class="specs">
-          <div><dt>常规</dt><dd>选择界面语言和退出前确认。专家模式会跳过常规测试、恢复和开机应用提示，并解锁内存页的「写入 BIOS」。写入确认仍会显示。</dd></div>
+          <div><dt>常规</dt><dd>选择界面语言和退出前确认。专家模式会跳过常规测试、恢复和开机应用提示，并解锁内存页的「写入 BIOS」。写入确认仍会显示。「MCP 控制」允许 AI 通过 MCP 管理本程序，见 <a href="#mcp">AI 调参（MCP）</a>。</dd></div>
           <div><dt>监控</dt><dd>设置 CPU 监控刷新间隔，范围 100–10,000 ms，默认 500 ms。</dd></div>
           <div><dt>数据</dt><dd>快捷打开 <code>profiles</code> 与 <code>logs</code> 文件夹。</dd></div>
         </dl>
@@ -329,7 +356,7 @@
         </div>
 
         <h3 id="feedback">反馈问题</h3>
-        <p>反馈时请提供软件版本、CPU、主板、BIOS 版本、复现步骤及相关日志片段。</p>
+        <p>反馈时请提供软件版本、CPU、主板、BIOS 版本、复现步骤及相关日志片段。反馈监控读数问题时，请附上导出的 PM Table。</p>
         <p><a href="https://github.com/lengmo23/RyzenPboStudio/issues">在 GitHub Issues 反馈</a></p>
       </section>
 
@@ -354,6 +381,8 @@
         <a href="#acpi-dram-high-voltage">ACPI 内存高压</a>
         <a href="#targets">读取 SPD 与填写目标</a>
         <a href="#write">内存写入 BIOS</a>
+        <a href="#mcp-setup">AI 安装与授权</a>
+        <a href="#mcp-limits">AI 安全限制</a>
         <a href="#resume">异常重启后继续测试</a>
         <a href="#updates">检查更新</a>
       </nav>
