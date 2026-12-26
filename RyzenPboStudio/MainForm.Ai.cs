@@ -5,8 +5,8 @@ namespace RyzenPboStudio;
 /// <summary>MCP control: runs the requests of the pipe clients while the user has it switched on in Settings.</summary>
 internal sealed partial class MainForm : IAiHost
 {
-    private volatile bool _aiEnabled;            // Not saved: every start begins with MCP control off.
-    private volatile PboValues? _aiPboCeiling;   // Highest PBO values AI may write, set when the user switches MCP control on.
+    private volatile bool _aiEnabled;            // Follows AppSettings.McpControl once the startup writes are done.
+    private volatile PboValues? _aiPboCeiling;   // Highest PBO values AI may write, read whenever MCP control goes on, also at startup.
     private AiPipeServer? _aiServer;
     private int _aiClients;
     private readonly AiLogBuffer _aiLog = new();
@@ -21,26 +21,23 @@ internal sealed partial class MainForm : IAiHost
     public bool AiEnabled => _aiEnabled;
     public string AiAppVersion => HeaderBar.DisplayVersion;
 
-    /// <summary>Switches MCP control; switching it on asks first.</summary>
+    /// <summary>Switches MCP control and saves the switch. Switching it on asks first, unless it is saved as on.</summary>
     private async Task SetAiEnabledAsync(Form owner, bool on)
     {
+        var settings = AppSettings.Current;
         if (on)
         {
+            if (!settings.McpControl && !McpControlDialog.Ask(owner)) return;
             var ceiling = await Task.Run(() => AiGuard.PboCeiling(ReadPboValues(), SystemInfo.IsLaptop(), CoreTopology.CcdCount));
             if (owner.IsDisposed) return;
-            string limits = DescribePbo(ToSnapshot(ceiling)) + (ceiling.Scalar is { } s ? $" / Scalar {s}X" : "");
-            if (!ThemedDialog.Ask(owner,
-                    L.F("While this is on, AI can do the following without asking each time:\n\n" +
-                        "• Start and stop tests, including yours\n• Write CO and Curve Shaper, lowered by at most {0} per write\n" +
-                        "• Run Voltage Alignment, which lowers CO step by step on its own, possibly much further\n• Write PBO up to {1}, and limit CCD frequency\n" +
-                        "• Save and load profiles, and switch the startup apply\n• Fill in memory targets; only you can write them to the BIOS\n\n" +
-                        "It switches off when the program closes.", AiGuard.MaxDecrease, limits),
-                    L.T("MCP control"), L.T("Turn on"), L.T("Cancel"),
-                    L.T("Unstable values can crash or restart the PC. Save your work first.")))
-                return;
             _aiPboCeiling = ceiling;
         }
         _aiEnabled = on;
+        if (settings.McpControl != on)
+        {
+            settings.McpControl = on;
+            settings.Save();
+        }
         Log.Write(on ? L.T("MCP control on") : L.T("MCP control off"));
         SyncAiServer();
     }

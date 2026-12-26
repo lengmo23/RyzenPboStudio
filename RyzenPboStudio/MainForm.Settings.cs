@@ -182,7 +182,7 @@ internal sealed partial class MainForm
             mcp.Checked = _aiEnabled;
             mcp.Enabled = true;
         };
-        tips.SetToolTip(mcp, L.T("Lets AI on this PC read data, run tests and write settings through the MCP server"));
+        tips.SetToolTip(mcp, L.T("Lets AI manage this program through MCP"));
         Row(general, L.T("MCP control"), mcp);
 
         // Updates

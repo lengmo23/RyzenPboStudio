@@ -135,7 +135,10 @@ internal sealed partial class MainForm
         if (_autostartLaunch && AutoStart.LimitApplyEnabled && !IsDisposed)
             await BootApplyFreqLimit();
         _bootSequenceDone = true;
-        if (resume)
+        // After the startup writes, so the PBO ceiling covers them.
+        if (AppSettings.Current.McpControl && !_aiEnabled && !IsDisposed)
+            await SetAiEnabledAsync(this, true);
+        if (resume && !IsDisposed)
             await OfferResumeAsync();
         if (IsDisposed) return;
         // Also re-registers the task if the app folder was moved

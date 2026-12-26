@@ -16,6 +16,8 @@ internal sealed class AppSettings
     [JsonPropertyName("background_start")] public bool BackgroundStart { get; set; }
     /// <summary>Test, recovery and boot-apply prompts are logged instead of shown, and their questions take a fixed answer.</summary>
     [JsonPropertyName("expert_mode")] public bool ExpertMode { get; set; }
+    /// <summary>MCP control stays as the user left it. Switching it on asks for consent, so a saved true is that consent.</summary>
+    [JsonPropertyName("mcp_control")] public bool McpControl { get; set; }
     /// <summary>Hidden easter egg: reveals the PBO page Write to BIOS button after the two-stage unlock.</summary>
     [JsonPropertyName("pbo_bios_unlocked"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool PboBiosUnlocked { get; set; }
