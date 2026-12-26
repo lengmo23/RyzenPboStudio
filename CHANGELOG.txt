@@ -1,6 +1,85 @@
 AMD Ryzen PBO Studio 更新日志 / Changelog
 
 
+# v4.1.0
+
+<!-- lang:zh -->
+## **新增 AI 调参（MCP）**
+
+Claude Code、Codex 等 AI 助手可通过 MCP 读取监控、运行测试、调整 CO / CS / PBO 并填写内存目标值，在「设置」中打开「MCP 控制」后可用，安装方法见 README。
+
+## **AI 测试中断后可交给 AI**
+
+AI 启动的测试因死机中断后不会自动续跑，可选择继续测试或交给 AI 处理。
+
+## **CO / CS / PBO 卡片可独立显示**
+
+三个卡片都可以在独立窗口中打开，并随时收回主窗口。
+
+## **新增导出 PM Table**
+
+「运行日志」页可将空闲和负载下的 PM Table 导出为 CSV，便于反馈读数问题。
+
+## **调整内存预设电压**
+
+调整了内存预设的电压设置，台式机预设的 CPU VDDIO 统一为 1.4 V。现在笔记本 VDDIO 不要求强制写入。
+
+## **优化内存写入**
+
+写入成功的内存设置会保持变色，提示文字更精简。
+
+## **优化显示缩放**
+
+窗口和对话框适配各种显示缩放比例，在不同缩放的屏幕间移动时不再错位或被裁切。
+
+## **修复部分处理器的频率限制读数**
+
+修复了部分处理器 Freq Limit 和 HTFmax 的读数错误问题。
+
+## **测量期间不能应用参数**
+
+单核测量或电压对齐运行时不能应用 CO、CS 和 PBO，避免影响测量结果。
+
+---
+
+<!-- lang:en -->
+## **New AI tuning over MCP**
+
+AI agents such as Claude Code and Codex can read the monitor, run tests, adjust CO / CS / PBO and fill in memory targets over MCP once MCP control is turned on in Settings. See the README for installation.
+
+## **Hand an interrupted AI test back to AI**
+
+A test started by AI no longer resumes on its own after a freeze; you choose whether to continue it or let AI handle it.
+
+## **CO / CS / PBO cards in their own windows**
+
+Each of the three cards can be opened in a separate window and put back at any time.
+
+## **New PM Table export**
+
+The Run Log page can export the PM Table at idle and under load as CSV, which helps when reporting wrong readings.
+
+## **Adjusted memory preset voltages**
+
+The voltages in the memory presets have been adjusted, and all desktop presets now set CPU VDDIO to 1.4 V. Laptops no longer have to write VDDIO.
+
+## **Improved memory writes**
+
+Memory settings that were written successfully stay highlighted, and the messages are shorter.
+
+## **Better display scaling**
+
+Windows and dialogs fit any display scale and are no longer misplaced or cut off when moved between screens with different scales.
+
+## **Fixed the frequency limit reading on some processors**
+
+Fixed wrong Freq Limit and HTFmax readings on some processors.
+
+## **No parameter changes during measurements**
+
+CO, CS and PBO can no longer be applied while a single-core measurement or Voltage Alignment is running, so results are not affected.
+
+
 # v4.0.5
 
 <!-- lang:zh -->
