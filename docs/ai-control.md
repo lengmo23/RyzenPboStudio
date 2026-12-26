@@ -25,7 +25,7 @@
 
 | 方法 | 参数 | 结果 |
 | --- | --- | --- |
-| `get_status` | 无 | 版本、CPU 与核心（`laptop` 表示笔记本，`stock_fmax_mhz` 是原厂 FMax，目前只有 Ryzen 7000 / 9000 台式机能读到，其他为 `null`，`cppc` 越高，系统越优先使用该核心）、正在运行的任务 `running`、`last_id`、中断的测试 `interrupted_test`、用户交给 AI 的中断测试 `handed_over_test`（字段与 `interrupted_test` 相同，下次测试开始或软件关闭后清空）、最近一次 CO 写入 `last_co_write`、回退步进 `co_backoff_step`、两个开机应用开关 `startup`、设置开关 `options`。`blocked_by` 说明当前为何不能开始测试或写入，`null` 表示可以 |
+| `get_status` | 无 | 版本、界面语言 `lang`（已解析 `auto`）、当前语言文件的完整路径 `lang_file`、常用界面名称 `labels`（英文名对应界面上显示的名称；英文界面时 `lang_file` 为 `null`，`labels` 为空）、CPU 与核心（`laptop` 表示笔记本，`stock_fmax_mhz` 是原厂 FMax，目前只有 Ryzen 7000 / 9000 台式机能读到，其他为 `null`，`cppc` 越高，系统越优先使用该核心）、正在运行的任务 `running`（用户导出 PM Table 时 `kind` 为 `pm_table`，没有可查询的结果）、`last_id`、中断的测试 `interrupted_test`、用户交给 AI 的中断测试 `handed_over_test`（字段与 `interrupted_test` 相同，下次测试开始或软件关闭后清空）、最近一次 CO 写入 `last_co_write`、回退步进 `co_backoff_step`、两个开机应用开关 `startup`、设置开关 `options`。`blocked_by` 说明当前为何不能开始测试或写入，`null` 表示可以 |
 | `get_monitor` | 无 | 软件最近一次采样，不额外访问硬件。窗口隐藏时停止采样，`stale` 为 `true` 表示数据已过时。`htf_limited` 为 `true` 表示正被 HTFmax 限频，`htf_cap_mhz` 是当前温度下的 HTFmax 上限，`null` 表示读不到。`bclk_mhz` 是核心实际外频（界面上的 BCLK2），`fmax_mhz` 以 100 MHz 外频为基准 |
 | `get_tuning` | 无 | 从 CPU 读取的 CO / PBO / CS、各 CCD 的频率限制 `ccd_limits`（不支持时为 `null`）和各项可写范围 `limits`。`null` 表示读不到，不等于 0 |
 | `get_log` | `after`、`limit`（默认 100，最多 500） | 运行日志。下次把 `next_after` 作为 `after` 传入即可只取新内容 |

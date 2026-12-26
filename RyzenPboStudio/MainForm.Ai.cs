@@ -148,6 +148,9 @@ internal sealed partial class MainForm : IAiHost
         return new
         {
             app_version = AiAppVersion,
+            lang = L.Code,
+            lang_file = L.FilePath,
+            labels = AiUiLabels.Current(),
             blocked_by = AiBlocker(),
             cpu = new
             {

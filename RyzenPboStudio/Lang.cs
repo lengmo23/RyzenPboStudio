@@ -16,6 +16,9 @@ internal static class L
 
     public static string Code { get; private set; } = English;
 
+    /// <summary>The language file in use, null in English.</summary>
+    public static string? FilePath => _table == null ? null : Path.Combine(LangDir, Code + ".ini");
+
     private static string LangDir => Path.Combine(AppContext.BaseDirectory, "lang");
 
     public static void Init(string setting)

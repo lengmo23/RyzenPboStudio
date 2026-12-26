@@ -17,6 +17,9 @@
     <Compile Include="..\..\RyzenPboStudio\TestStats.cs" />
     <Compile Include="..\..\RyzenPboStudio\FvAnalysis.cs" />
     <Compile Include="..\..\RyzenPboStudio\MemConfigReader.cs" />
+    <Compile Include="..\..\RyzenPboStudio\Lang.cs" />
+    <Compile Include="..\..\RyzenPboStudio\AiUiLabels.cs" />
+    <None Include="..\..\RyzenPboStudio\lang\*.ini" LinkBase="lang" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

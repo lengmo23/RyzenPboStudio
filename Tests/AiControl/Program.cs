@@ -38,6 +38,22 @@ Throws("co unread", "read_failed", () => Co("""{"cores":[{"core":0,"co":-11}]}""
 Throws("co misspelled", "invalid_params", () => Co("""{"cores":[{"core":0,"offset":-11}]}"""));
 Throws("co fraction", "invalid_params", () => Co("""{"cores":[{"core":0,"co":-10.5}]}"""));
 
+// UI names for AI
+L.Init(L.English);
+Check("labels english", L.Code == "en" && L.FilePath == null && AiUiLabels.Current().Count == 0);
+L.Init("no-such");
+Check("labels missing file", L.Code == "en" && L.FilePath == null && AiUiLabels.Current().Count == 0);
+foreach (var (code, _) in L.Available().Where(l => l.Code != L.English))
+{
+    L.Init(code);
+    var lines = File.ReadAllLines(L.FilePath!);
+    var names = AiUiLabels.Current();
+    Check($"labels {code}", names.Count == 15 && names.All(n => lines.Contains($"{n.Key}={n.Value}")), string.Join(", ", names.Where(n => !lines.Contains($"{n.Key}={n.Value}")).Select(n => n.Key)));
+}
+L.Init("zh-Hans");
+Check("labels value", AiUiLabels.Current()["Let AI handle it"] == "交给 AI" && Path.IsPathFullyQualified(L.FilePath!));
+L.Init(L.English);
+
 // PBO
 var now = new PboValues(5700, 200, 225, 160, 1);
 PboValues Pbo(string json, PboValues? cur = null, PboValues? ceil = null) => AiGuard.PlanPbo(P<PboValues>(json), cur ?? now, ceil ?? now, 4300);
