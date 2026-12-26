@@ -47,7 +47,7 @@ AMD Ryzen PBO Studio 将 PBO 调参、实时监控和稳定性测试集中在一
 
 从 4.1.0 起，本软件支持通过 MCP 让 AI 控制超频。配合 [RyzenPboStudio-MCP](https://github.com/lengmo23/RyzenPboStudio-MCP)，Claude Code、Codex、Cursor 等 AI 助手可以读取监控数据、运行稳定性测试、调整 CO / CS / PBO，并替你填写内存目标值。
 
-1. **安装**：把下面这句话发给能在电脑上执行命令的 AI 助手，它会自己完成安装。想手动安装时，从 [Releases](https://github.com/lengmo23/RyzenPboStudio-MCP/releases/latest) 下载安装包，按照[中文说明](https://github.com/lengmo23/RyzenPboStudio-MCP/blob/main/README.zh-CN.md)操作。
+1. **安装**：把下面这句话发给能在电脑上执行命令的 AI 助手，它会自己完成安装。想手动安装时，从 [Releases](https://github.com/lengmo23/RyzenPboStudio-MCP/releases/latest) 下载安装包，按照[中文说明](https://github.com/lengmo23/RyzenPboStudio-MCP/blob/main/docs/zh-CN/installation.md)操作。
 
    ```text
    帮我安装 RyzenPboStudio-MCP，按照仓库里的安装说明操作: https://github.com/lengmo23/RyzenPboStudio-MCP
