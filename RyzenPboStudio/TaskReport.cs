@@ -94,7 +94,8 @@ internal sealed record HtfPoint(int TempC, double FreqLimitMhz, double? HtfmaxMh
 internal sealed record HtfResult(int? OnsetC, double FmaxMhz, double MaxTempC, List<HtfPoint> Points);
 
 /// <summary>Progress and rows of one measurement, written by the measuring thread and read from any thread. Kind is measure
-/// (Single Core Boost), align (Voltage Alignment, with the final CO), limit (CCD frequency limit) or htfmax (HTFmax test).</summary>
+/// (Single Core Boost), align (Voltage Alignment, with the final CO), limit (CCD frequency limit), htfmax (HTFmax test)
+/// or pm_table (PM table export).</summary>
 internal sealed class MeasureReport(string source, string kind)
 {
     private readonly object _lock = new();

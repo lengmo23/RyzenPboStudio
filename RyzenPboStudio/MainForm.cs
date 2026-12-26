@@ -2215,7 +2215,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
     }
 
     /// <summary>Builds a log card for either page; separate textboxes mirror the same log
-    /// because one control cannot belong to two parents. <paramref name="withActions"/> adds the export and clear buttons.</summary>
+    /// because one control cannot belong to two parents. <paramref name="withActions"/> adds the PM table, export and clear buttons.</summary>
     private Control BuildLogCard(TextBox box, string titleText, bool withActions)
     {
         var card = NewCard();
@@ -2226,12 +2226,13 @@ internal sealed partial class MainForm : Form, IMessageFilter
         {
             Dock = DockStyle.Top,
             Height = withActions ? 38 : 32,
-            ColumnCount = 3,
+            ColumnCount = 4,
             RowCount = 1,
             BackColor = Theme.Surface,
             Margin = new Padding(0, 0, 0, 6),
         };
         header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        header.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         header.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         header.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         header.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
@@ -2249,13 +2250,21 @@ internal sealed partial class MainForm : Form, IMessageFilter
 
         if (withActions)
         {
+            _pmTableBtn = LogActionBtn(L.T("Export PM Table"), PillIcon.Export, OnPmTableExport);
+            _pmTableBtn.Normal = Theme.SurfaceAlt;
+            _pmTableBtn.Hover = Theme.AccentSoft;
+            _pmTableBtn.Outline = Theme.SpinBorder;
+            _pmTableBtn.ForeColor = Theme.TextMid;
+            _tips.SetToolTip(_pmTableBtn, L.T("Samples the PM table at idle and under load and saves it as CSV"));
+            header.Controls.Add(_pmTableBtn, 1, 0);
+
             var exportBtn = LogActionBtn(L.T("Export full log"), PillIcon.Export, ExportLog);
             exportBtn.Normal = Theme.TelemetrySoft;
             exportBtn.Hover = Color.FromArgb(0x1C, 0x38, 0x52);
             exportBtn.Outline = Color.FromArgb(0x24, 0x4B, 0x6E);
             exportBtn.ForeColor = Theme.Telemetry;
             _tips.SetToolTip(exportBtn, L.T("Exports the full log since the program started"));
-            header.Controls.Add(exportBtn, 1, 0);
+            header.Controls.Add(exportBtn, 2, 0);
 
             // Clearing the display does not remove the session log on disk.
             var clearBtn = LogActionBtn(L.T("Clear log"), PillIcon.Trash, ClearLog);
@@ -2265,7 +2274,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
             clearBtn.ForeColor = Theme.TextMid;
             clearBtn.HoverText = Theme.Danger;
             _tips.SetToolTip(clearBtn, L.T("Clears the displayed log; the log file on disk is unaffected"));
-            header.Controls.Add(clearBtn, 2, 0);
+            header.Controls.Add(clearBtn, 3, 0);
         }
 
         box.Multiline = true;
@@ -4289,6 +4298,69 @@ internal sealed partial class MainForm : Form, IMessageFilter
         {
             ThemedDialog.Show(this, L.F("Cannot export the log: {0}", e.Message), L.T("Export full log"));
         }
+    }
+
+    private PillButton _pmTableBtn = null!;
+    private bool _pmTableExporting;
+
+    /// <summary>Exports the PM table in the background; clicking again stops it. It runs as the measurement task, so
+    /// stress tests, BIOS writes, updates and exit already wait for it or cancel it.</summary>
+    private void OnPmTableExport()
+    {
+        if (_pmTableExporting)
+        {
+            _pmTableBtn.Enabled = false;
+            StopTest(this, EventArgs.Empty);
+            return;
+        }
+
+        string title = L.T("Export PM Table");
+        if (_testActive || _measureTask is { IsCompleted: false } || (_memOcPage?.IsWriting ?? false) || _pboBiosWriting
+            || _coApplying || _pboApplying || _csApplying)
+        {
+            ThemedDialog.Show(this, L.T("Cannot export the PM table while a test, measurement or write is running."), title);
+            return;
+        }
+        if (!ThemedDialog.Ask(this, L.T("Takes about 35 seconds and loads the CPU briefly. Close other programs first."),
+                title, title, L.T("Cancel")))
+            return;
+
+        var cts = new CancellationTokenSource();
+        _measureCts = cts;
+        var report = new MeasureReport("user", "pm_table");
+        _measureReport = report;
+        _pmTableExporting = true;
+        _pmTableBtn.Text = L.T("Stop");
+        SetControlsEnabled(false);
+        _stopBtn.Enabled = true;
+        SetStatus(L.F("{0} running", title), Theme.Warn);
+
+        _measureTask = Task.Run(() =>
+        {
+            string? path = null;
+            try
+            {
+                path = PmTableExport.Run(_monitorView, cts.Token);
+                Log.Write(L.F("PM table exported: {0}", Path.GetFileName(path)));
+            }
+            catch (OperationCanceledException) { Log.Write(L.F("{0} cancelled", title), "WARN"); }
+            catch (Exception e) { Log.Write(L.F("{0} error: {1}", title, e.Message), "ERROR"); }
+            finally
+            {
+                report.Finish(path != null ? MeasureOutcome.Done : cts.IsCancellationRequested ? MeasureOutcome.Stopped : MeasureOutcome.Failed);
+                Ui(() =>
+                {
+                    _pmTableExporting = false;
+                    _pmTableBtn.Text = title;
+                    _pmTableBtn.Enabled = true;
+                    SetControlsEnabled(true);
+                    _stopBtn.Enabled = false;
+                    SetStatus(L.T("Ready"), Theme.Success);
+                    if (path == null) return;
+                    try { System.Diagnostics.Process.Start("explorer.exe", $"/select,\"{path}\""); } catch { }
+                });
+            }
+        });
     }
 
     /// <summary>Dispatches an action to the UI thread when the window is available.</summary>
