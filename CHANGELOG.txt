@@ -1,6 +1,69 @@
 AMD Ryzen PBO Studio 更新日志 / Changelog
 
 
+# v4.1.1
+
+<!-- lang:zh -->
+## **电压对齐新增电压复调**
+
+新增加了一步电压复调对齐。
+
+## **电压对齐加大了 CO 调整策略**
+
+略微加大了 CO 调整策略。
+
+## **电压对齐结果优化**
+
+结果表格优化显示。
+
+## **睡眠或休眠后重新应用参数**
+
+打开「开机自动应用PBO」后，电脑从睡眠或休眠恢复时，如果 CO / CS / PBO 被重置，会自动重新应用。
+
+## **测试期间不再自动睡眠**
+
+测试和测量时电脑不会自动睡眠。手动睡眠会停止测试，并在恢复后提示。
+
+## **收到托盘后测试监控不中断**
+
+测试和测量期间关闭主界面时，会提醒你保持主界面打开。窗口收到托盘后仍会继续监控。
+
+## **调整金银核心标记**
+
+CPPC 排名第一的核心显示金色标记，第二显示银色标记，与 Ryzen Master 的显示保持一致。
+
+---
+
+<!-- lang:en -->
+## **New voltage re-alignment step**
+
+Voltage Alignment has an additional step that aligns the voltages again.
+
+## **Stronger CO adjustment in Voltage Alignment**
+
+Voltage Alignment now adjusts CO slightly further.
+
+## **Improved Voltage Alignment results**
+
+The result table is easier to read.
+
+## **Settings applied again after sleep or hibernation**
+
+With "Apply PBO at startup" on, CO / CS / PBO values that were reset during sleep or hibernation are applied again automatically.
+
+## **No automatic sleep during tests**
+
+The PC no longer goes to sleep by itself during tests and measurements. Putting it to sleep manually stops the test and shows a notice after it wakes up.
+
+## **Monitoring continues in the tray during tests**
+
+Closing the main window during a test or measurement reminds you to keep it open. Monitoring continues after the window goes to the tray.
+
+## **Adjusted gold and silver core markers**
+
+The core ranked first by CPPC has the gold marker and the second has the silver one, matching Ryzen Master.
+
+
 # v4.1.0
 
 <!-- lang:zh -->
