@@ -117,7 +117,7 @@
         <dl class="specs">
           <div><dt>Power, current, and temperature</dt><dd>Current readings and limits for PPT (package power), TDC (sustained current), EDC (peak current), and THM (temperature).</dd></div>
           <div><dt>Voltage and frequency</dt><dd>TEL, VID, Vdroop, FMax, <strong>Freq Limit</strong>, and BCLK. Systems with asynchronous base clocks show BCLK and BCLK2 separately. <strong>Freq Limit</strong> shows the current global frequency limit reported by the SMU, based on a 100 MHz BCLK. When HTFmax (High-Temperature Fmax) is active, the column is labeled <strong>HTFmax</strong> in amber.</dd></div>
-          <div><dt>CCD and per-core readings</dt><dd>Each CCD shows average utilization and hotspot temperature. Each core shows its CPPC rank (with gold and silver markers), frequency, effective frequency (EFF), CO, and Core VID.</dd></div>
+          <div><dt>CCD and per-core readings</dt><dd>Each CCD shows average utilization and hotspot temperature. Each core shows its CPPC rank (gold marker for first, silver for second), frequency, effective frequency (EFF), CO, and Core VID.</dd></div>
         </dl>
         <p>Use <strong>EFF</strong> to see a core's effective frequency during a test. If CPPC rankings are blank on Ryzen 5000, check whether CPPC is enabled in BIOS.</p>
 
@@ -164,6 +164,7 @@
 
         <h3 id="boot-apply">Apply PBO at startup</h3>
         <p>After passing a stability test, save a CO profile matching the current CPU's core count and save a CS profile if needed. Then turn on <strong>Apply PBO at startup</strong> in the sidebar. At each Windows sign-in, the program applies the saved CO and supported CS values, along with the last FMax, PPT, EDC, and TDC limits applied on the PBO page. It writes only limits that differ from the current values and retains the firmware's Scalar setting.</p>
+        <p>Starting in v4.1.1, <strong>Apply PBO at startup</strong> also covers sleep and hibernation. If CO, CS, or PBO values were reset when the PC wakes up, the program applies them again.</p>
         <p>If the system restarts unexpectedly soon after applying settings at startup, the program skips the next startup apply. Check <strong>Run Log</strong> for the reason and review your saved settings.</p>
 
         <h3 id="pbo-bios">Write PBO settings to BIOS</h3>
@@ -187,6 +188,7 @@
           <div><dt>Combined</dt><dd>Run each selected test in turn within every round. The default rotates VT3, BKT, and SVT for 10 rounds. You can change the tests, total rounds, and the common duration per round.</dd></div>
         </dl>
         <p>Choose <strong>All cores</strong> or select individual physical cores under <strong>Custom</strong>. On a multi-CCD processor, select one CCD or use <strong>Each CCD</strong> to run the full test on each CCD in turn. The multi-test plan and the CO backoff step have separate settings buttons. Click <strong>Stop</strong> to end a run.</p>
+        <p>Starting in v4.1.1, the PC does not go to sleep by itself during tests and measurements. Putting it to sleep manually stops the test and shows a notice after it wakes up. Keep the main window open while testing. Monitoring continues if the window is closed to the tray.</p>
 
         <h3 id="co">Automatic and manual CO adjustment</h3>
         <p>Apply the CO values you want to validate in <strong>PBO Tuning</strong>, then open <strong>Stability Test</strong>.</p>
@@ -200,9 +202,18 @@
         <p>Both tools are on the right side of <strong>Stability Test</strong> and require AVX2 and FMA. Stop any running stress test before starting a measurement.</p>
         <dl class="specs">
           <div><dt>Single Core Boost</dt><dd>Loads one core at a time with the current CO and records its frequency, effective frequency, VID, and Core VID. Your tuning settings stay in effect.</dd></div>
-          <div><dt>Voltage Alignment</dt><dd>Starts each core at the same CO, then picks a reference core for each CCD. It adjusts other cores toward similar voltages at the same frequency and looks for the CCD's single-core frequency plateau. Cores that produce computation errors are backed off. The program applies CO changes during the run and fills the editor with the resulting values. Stress-test the result before saving it manually.</dd></div>
+          <div><dt>Voltage Alignment</dt><dd>Adjusts CO core by core so that all cores run at similar voltages at the same frequency. The steps are listed below. The program applies CO changes during the run and fills the editor with the resulting values. Stress-test the result before saving it manually.</dd></div>
         </dl>
-        <p>Starting in v4.0.5, you can set a custom starting CO in the Voltage Alignment window even at the standard CPU base clock. The result table and log show per-core measurements and alignment status. Click <strong>Stop</strong> to end the run.</p>
+        <p>Starting in v4.0.5, you can set a custom starting CO in the Voltage Alignment window even at the standard CPU base clock. The result table and log show per-core measurements and alignment status, and starting in v4.1.1 also the frequencies before and after alignment. Click <strong>Stop</strong> to end the run.</p>
+        <h4 id="align-steps">The five steps of Voltage Alignment</h4>
+        <ol>
+          <li><strong>Same starting CO</strong> Sets every core to the same starting CO. CS stays unchanged.</li>
+          <li><strong>Single-core measurement</strong> Measures the frequency and voltage of each core. Among the cores with the highest CPPC rank in each CCD, the one with the lowest voltage at the same frequency becomes the reference core.</li>
+          <li><strong>Voltage alignment</strong> Lowers CO step by step on cores more than 5 mV above the reference core at the same frequency, and measures the CCD again after each round, up to 8 rounds.</li>
+          <li><strong>Frequency alignment</strong> Lowers CO for the whole CCD, 4 at a time, until the frequency stops rising. If FMax is reached first, it is lowered for 3 more rounds to reduce the voltage. CO is then raised by 2 from the lowest value that measured correctly, and cores with a lower frequency are fine-tuned.</li>
+          <li><strong>Voltage re-alignment</strong> Aligns the voltages again at the lowered CO, up to 4 rounds per CCD.</li>
+        </ol>
+        <p>The 3 extra rounds in step 4 and all of step 5 are available starting in v4.1.1. A core with computation errors returns to its last CO that measured correctly and is not lowered further. Always run a stress test afterwards.</p>
 
         <h3 id="memory-test">YC018 and memory validation</h3>
         <p>YC018 is a memory-intensive Pi benchmark available as a single test. It selects 2.5, 5, or 10 billion digits based on installed memory and uses all cores. The round count sets the number of runs. YC018 ignores the duration and core scope settings. To isolate memory changes, keep CO fixed, choose <strong>Manual</strong>, confirm the live frequency and timings after restarting, then validate with suitable memory stability tests.</p>
