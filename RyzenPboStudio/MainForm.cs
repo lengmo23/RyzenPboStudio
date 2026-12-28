@@ -3968,8 +3968,9 @@ internal sealed partial class MainForm : Form, IMessageFilter
             if (cs != null)
             {
                 string[] tiers = { "MIN", "LOW", "MED", "HIGH", "MAX" };
-                Log.Write($"{"Curve Shaper",-12}{"LOW",5}{"MED",5}{"HIGH",5}" + string.Concat(
-                    Enumerable.Range(0, 5).Select(t => $"\n{tiers[t],-12}{cs[t, 0],5}{cs[t, 1],5}{cs[t, 2],5}")));
+                // The timestamp shifts the first line, so the column header goes on its own line
+                Log.Write($"Curve Shaper\n{"",-6}{"LOW",6}{"MED",6}{"HIGH",6}" + string.Concat(
+                    Enumerable.Range(0, 5).Select(t => $"\n{tiers[t],-6}{cs[t, 0],6}{cs[t, 1],6}{cs[t, 2],6}")));
             }
         }
 
