@@ -38,7 +38,7 @@ Open [GitHub Releases](https://github.com/lengmo23/RyzenPboStudio/releases/lates
 
 1. **Extract the entire archive** and run `AMD Ryzen PBO Studio.exe` as administrator.
 2. If prompted, approve installation of the bundled [PawnIO](https://pawnio.eu) driver. In **PBO Tuning**, check per-core frequencies, CO and power readings.
-3. Before your first run, note down your current CO / CS and FMax values. Switch to **Stability Test**, optionally click **Voltage Alignment** to generate initial per-core CO values, then adjust your CO / CS settings, choose **Manual** and **All cores**, select the tests and click **Start test**.
+3. Before your first run, note down your current CO / CS and Fmax values. Switch to **Stability Test**, optionally click **Voltage Alignment** to generate initial per-core CO values, then adjust your CO / CS settings, choose **Manual** and **All cores**, select the tests and click **Start test**.
 4. Check each round in **Run Log**. Once all tests pass, find the final CO values in `profiles\final_offsets.txt`. A pass covers only the selected workloads. Try everyday applications before enabling automatic PBO application at startup.
 
 <a id="mcp"></a>
@@ -65,7 +65,7 @@ MCP control is off by default and accepts connections from this PC only. Each wr
 
 ### Per-core tuning and monitoring
 
-- **PBO tuning** — Edit CO per core and adjust PPT, TDC, EDC and FMax where supported. Ryzen 9000 also offers Curve Shaper (CS) offsets across five frequency bands and three temperature ranges. Each of the CO, CS and PBO cards can be opened in its own window.
+- **PBO tuning** — Edit CO per core and adjust PPT, TDC, EDC and Fmax where supported. Ryzen 9000 also offers Curve Shaper (CS) offsets across five frequency bands and three temperature ranges. Each of the CO, CS and PBO cards can be opened in its own window.
 - **Single-core measurement** — Read frequency, effective frequency and Core VID on each core in turn.
 - **Voltage alignment** — **Core feature.** Compare voltages at equal frequencies against a reference core in each CCD and fill suggested CO values into the editor. Results are not saved automatically; always stress-test after voltage alignment to verify CO stability.
 - **HTFmax test and per-core limits** — Track the frequency ceiling as temperature rises and cap individual cores.
@@ -84,7 +84,7 @@ Click **Voltage Align** and choose a start CO. The program then runs five steps:
 1. **Set the start CO**: Every core is set to the same start CO. CS stays unchanged.
 2. **Measure each core**: Single Core Boost records the frequency and voltage of each core. In each CCD, the top CPPC-ranked core that needs the least voltage at the same frequency becomes the reference core.
 3. **Voltage alignment**: Voltages are compared at equal frequency. Cores more than 5 mV above the reference core get a lower CO step by step, and the CCD is measured again after each round, up to 8 rounds.
-4. **Frequency alignment**: CO is lowered for the whole CCD 4 at a time, until the frequency stops rising. If FMax is reached first, it is lowered for 3 more rounds to reduce the voltage. It is then raised by 2 from the lowest value that measured correctly. All cores are measured again, and cores more than 15 MHz below the fastest one are fine-tuned. Changes that bring no gain are undone.
+4. **Frequency alignment**: CO is lowered for the whole CCD 4 at a time, until the frequency stops rising. If Fmax is reached first, it is lowered for 3 more rounds to reduce the voltage. It is then raised by 2 from the lowest value that measured correctly. All cores are measured again, and cores more than 15 MHz below the fastest one are fine-tuned. Changes that bring no gain are undone.
 5. **Voltage re-alignment**: One CO step changes the voltage by a different amount on each core, so step 4 spreads the voltages again. Step 3 is repeated at the lowered CO, up to 4 rounds per CCD.
 
 A core with a computation error returns to its last error-free CO and is not lowered further. If you stop the run, the CO at that moment is kept.
@@ -161,7 +161,7 @@ PM Tables for most mainstream Ryzen 5000 / 7000 / 9000 processors are supported.
 | Feature | Ryzen 5000 · Zen 3 | Ryzen 7000 · Zen 4 | Ryzen 9000 · Zen 5 |
 | --- | :---: | :---: | :---: |
 | Per-core CO, PPT / TDC / EDC | Yes | Yes | Yes |
-| Change FMax | — | Yes | Yes |
+| Change Fmax | — | Yes | Yes |
 | Curve Shaper | — | — | Yes |
 | CPPC core ranking | Enable CPPC in BIOS | Yes | Yes |
 

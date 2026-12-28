@@ -38,7 +38,7 @@ Ouvrez [GitHub Releases](https://github.com/lengmo23/RyzenPboStudio/releases/lat
 
 1. **Extrayez toute l’archive** et lancez `AMD Ryzen PBO Studio.exe` en tant qu’administrateur.
 2. Si nécessaire, acceptez l’installation du pilote [PawnIO](https://pawnio.eu) fourni. Dans les réglages PBO, vérifiez les fréquences par cœur, le CO et la consommation.
-3. Avant le premier test, notez vos valeurs actuelles de CO / CS et FMax. Passez à **Test de stabilité**, utilisez **Alignement des tensions** si besoin pour générer des valeurs initiales de CO par cœur, ajustez CO / CS, choisissez le mode manuel et tous les cœurs, sélectionnez les tests et lancez-les.
+3. Avant le premier test, notez vos valeurs actuelles de CO / CS et Fmax. Passez à **Test de stabilité**, utilisez **Alignement des tensions** si besoin pour générer des valeurs initiales de CO par cœur, ajustez CO / CS, choisissez le mode manuel et tous les cœurs, sélectionnez les tests et lancez-les.
 4. Consultez chaque tour dans le journal. Après réussite de tous les tests, les CO finaux figurent dans `profiles\final_offsets.txt`. Seules les charges choisies ont été vérifiées. Essayez vos applications habituelles avant d’activer le PBO automatique au démarrage.
 
 <a id="mcp"></a>
@@ -65,7 +65,7 @@ Le contrôle MCP est désactivé par défaut et n’accepte que les connexions d
 
 ### Réglage et suivi par cœur
 
-- **Réglage PBO** — Modifiez le CO par cœur, PPT, TDC, EDC et FMax si disponible. Sur Ryzen 9000, Curve Shaper (CS) propose cinq plages de fréquences et trois plages de températures. Les cartes CO, CS et PBO peuvent chacune s’ouvrir dans une fenêtre séparée.
+- **Réglage PBO** — Modifiez le CO par cœur, PPT, TDC, EDC et Fmax si disponible. Sur Ryzen 9000, Curve Shaper (CS) propose cinq plages de fréquences et trois plages de températures. Les cartes CO, CS et PBO peuvent chacune s’ouvrir dans une fenêtre séparée.
 - **Mesure individuelle** — Relevez la fréquence, la fréquence effective et le Core VID de chaque cœur.
 - **Alignement des tensions** — **Fonctionnalité clé.** Compare les tensions à fréquence égale avec un cœur de référence par CCD et renseigne des valeurs de CO suggérées dans l’éditeur. Les résultats ne sont pas enregistrés automatiquement ; validez toujours la stabilité du CO par un test de charge après l’alignement.
 - **Test HTFmax et limites par cœur** — Suivez le plafond de fréquence quand la température monte et limitez chaque cœur séparément.
@@ -84,7 +84,7 @@ Après un clic sur le bouton d’alignement des tensions et le choix du CO de d�
 1. **Fixer le CO de départ**: Tous les cœurs reçoivent le même CO de départ. CS reste inchangé.
 2. **Mesure monocœur**: La fréquence et la tension de chaque cœur sont mesurées. Dans chaque CCD, parmi les meilleurs cœurs CPPC, celui qui demande la tension la plus basse à fréquence égale devient le cœur de référence.
 3. **Alignement de tension**: Les tensions sont comparées à fréquence égale. Sur les cœurs dépassant la référence de plus de 5 mV, le CO est abaissé par paliers et le CCD est remesuré après chaque tour, jusqu’à 8 tours.
-4. **Alignement de fréquence**: Le CO de tout le CCD est abaissé par tours de 4 crans jusqu’à ce que la fréquence ne monte plus. Si FMax est atteinte avant, 3 tours de plus réduisent la tension. Le CO est ensuite remonté de 2 crans depuis la valeur la plus basse mesurée correctement. Tous les cœurs sont remesurés, et ceux situés à plus de 15 MHz sous le plus rapide sont affinés. Les changements sans gain sont annulés.
+4. **Alignement de fréquence**: Le CO de tout le CCD est abaissé par tours de 4 crans jusqu’à ce que la fréquence ne monte plus. Si Fmax est atteinte avant, 3 tours de plus réduisent la tension. Le CO est ensuite remonté de 2 crans depuis la valeur la plus basse mesurée correctement. Tous les cœurs sont remesurés, et ceux situés à plus de 15 MHz sous le plus rapide sont affinés. Les changements sans gain sont annulés.
 5. **Réalignement de tension**: Un cran de CO ne modifie pas la tension de la même façon sur chaque cœur ; les tensions s’écartent donc de nouveau après l’étape 4. L’étape 3 est répétée avec le CO abaissé, jusqu’à 4 tours par CCD.
 
 Un cœur en erreur de calcul revient à son dernier CO sans erreur et n’est plus abaissé. En cas d’arrêt, le CO du moment est conservé.
@@ -161,7 +161,7 @@ Les tables PM Table de la plupart des processeurs Ryzen 5000 / 7000 / 9000 coura
 | Fonction | Ryzen 5000 · Zen 3 | Ryzen 7000 · Zen 4 | Ryzen 9000 · Zen 5 |
 | --- | :---: | :---: | :---: |
 | CO par cœur, PPT / TDC / EDC | Oui | Oui | Oui |
-| Modifier FMax | — | Oui | Oui |
+| Modifier Fmax | — | Oui | Oui |
 | Curve Shaper | — | — | Oui |
 | Classement CPPC | Activer CPPC dans le BIOS | Oui | Oui |
 

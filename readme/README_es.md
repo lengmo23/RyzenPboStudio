@@ -38,7 +38,7 @@ Abre [GitHub Releases](https://github.com/lengmo23/RyzenPboStudio/releases/lates
 
 1. **Extrae todo el archivo** y ejecuta `AMD Ryzen PBO Studio.exe` como administrador.
 2. Si se solicita, acepta instalar el controlador [PawnIO](https://pawnio.eu) incluido. En los ajustes de PBO, comprueba frecuencias por núcleo, CO y consumo.
-3. Antes de la primera prueba, anota tus valores actuales de CO / CS y FMax. Cambia a **Prueba de estabilidad**, usa **Alineación de voltaje** si deseas generar valores iniciales de CO por núcleo, ajusta CO / CS, selecciona el modo manual y todos los núcleos, elige las pruebas e inicia el proceso.
+3. Antes de la primera prueba, anota tus valores actuales de CO / CS y Fmax. Cambia a **Prueba de estabilidad**, usa **Alineación de voltaje** si deseas generar valores iniciales de CO por núcleo, ajusta CO / CS, selecciona el modo manual y todos los núcleos, elige las pruebas e inicia el proceso.
 4. Consulta cada ronda en el registro. Al superar todas las pruebas encontrarás los valores finales de CO en `profiles\final_offsets.txt`. El resultado solo cubre las cargas elegidas. Prueba también tus aplicaciones habituales antes de aplicar PBO automáticamente al inicio.
 
 <a id="mcp"></a>
@@ -65,7 +65,7 @@ El control MCP está desactivado de forma predeterminada y solo acepta conexione
 
 ### Ajuste y monitorización por núcleo
 
-- **PBO** — Ajusta CO por núcleo, PPT, TDC, EDC y FMax si está disponible. En Ryzen 9000, Curve Shaper (CS) admite cinco bandas de frecuencia y tres intervalos de temperatura. Las tarjetas de CO, CS y PBO se pueden abrir cada una en su propia ventana.
+- **PBO** — Ajusta CO por núcleo, PPT, TDC, EDC y Fmax si está disponible. En Ryzen 9000, Curve Shaper (CS) admite cinco bandas de frecuencia y tres intervalos de temperatura. Las tarjetas de CO, CS y PBO se pueden abrir cada una en su propia ventana.
 - **Medición individual** — Consulta frecuencia, frecuencia efectiva y Core VID de cada núcleo.
 - **Alineación de voltaje** — **Función principal.** Compara el voltaje a igual frecuencia con un núcleo de referencia por CCD y rellena valores sugeridos de CO en el editor. No se guarda automáticamente; valida siempre la estabilidad del CO mediante pruebas de estrés tras alinear el voltaje.
 - **Prueba HTFmax y límites por núcleo** — Observa cómo varía el límite de frecuencia con la temperatura y fija máximos individuales.
@@ -84,7 +84,7 @@ Tras pulsar el botón de alineación de voltaje y elegir el CO inicial, el progr
 1. **Fijar el CO inicial**: Todos los núcleos reciben el mismo CO inicial. CS no cambia.
 2. **Medición mononúcleo**: Se miden la frecuencia y el voltaje de cada núcleo. En cada CCD, entre los núcleos con mayor CPPC, el que necesita menos voltaje a igual frecuencia pasa a ser el núcleo de referencia.
 3. **Alineación de voltaje**: Los voltajes se comparan a igual frecuencia. En los núcleos que superan al de referencia en más de 5 mV, el CO se reduce paso a paso y el CCD se vuelve a medir tras cada ronda, hasta 8 rondas.
-4. **Alineación de frecuencia**: El CO se reduce en todo el CCD en rondas de 4 pasos hasta que la frecuencia deja de subir. Si antes se alcanza FMax, se hacen 3 rondas más para bajar el voltaje. Después se sube 2 pasos desde el valor más bajo medido correctamente. Se vuelven a medir todos los núcleos y se ajustan los que quedan más de 15 MHz por debajo del más rápido. Los cambios sin mejora se deshacen.
+4. **Alineación de frecuencia**: El CO se reduce en todo el CCD en rondas de 4 pasos hasta que la frecuencia deja de subir. Si antes se alcanza Fmax, se hacen 3 rondas más para bajar el voltaje. Después se sube 2 pasos desde el valor más bajo medido correctamente. Se vuelven a medir todos los núcleos y se ajustan los que quedan más de 15 MHz por debajo del más rápido. Los cambios sin mejora se deshacen.
 5. **Realineación de voltaje**: Cada paso de CO cambia el voltaje de forma distinta en cada núcleo, por lo que los voltajes vuelven a separarse tras el paso 4. El paso 3 se repite con el CO reducido, hasta 4 rondas por CCD.
 
 Un núcleo con error de cálculo vuelve a su último CO sin errores y deja de reducirse. Si detienes el proceso, se conserva el CO de ese momento.
@@ -161,7 +161,7 @@ Las tablas PM Table de la mayoría de los procesadores Ryzen 5000 / 7000 / 9000 
 | Función | Ryzen 5000 · Zen 3 | Ryzen 7000 · Zen 4 | Ryzen 9000 · Zen 5 |
 | --- | :---: | :---: | :---: |
 | CO por núcleo, PPT / TDC / EDC | Sí | Sí | Sí |
-| Modificar FMax | — | Sí | Sí |
+| Modificar Fmax | — | Sí | Sí |
 | Curve Shaper | — | — | Sí |
 | Clasificación CPPC | Activar CPPC en la BIOS | Sí | Sí |
 

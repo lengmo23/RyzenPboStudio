@@ -38,7 +38,7 @@ Du kannst auch einen KI-Agenten wie Claude Code oder Codex verbinden und ihn tes
 
 1. **Entpacke das gesamte Archiv** und starte `AMD Ryzen PBO Studio.exe` als Administrator.
 2. Bestätige bei Bedarf die Installation des mitgelieferten [PawnIO](https://pawnio.eu)-Treibers. Prüfe unter **PBO-Tuning** Kerntakte, CO und Leistungsaufnahme.
-3. Notiere dir vor dem ersten Test deine aktuellen CO-/CS- und FMax-Werte. Wechsle zu **Stabilitätstest**, klicke bei Bedarf auf **Spannungsabgleich**, um erste CO-Startwerte je Kern zu erzeugen, stelle CO/CS ein, wähle **Manuell** und **Alle Kerne**, markiere die Tests und klicke auf **Test starten**.
+3. Notiere dir vor dem ersten Test deine aktuellen CO-/CS- und Fmax-Werte. Wechsle zu **Stabilitätstest**, klicke bei Bedarf auf **Spannungsabgleich**, um erste CO-Startwerte je Kern zu erzeugen, stelle CO/CS ein, wähle **Manuell** und **Alle Kerne**, markiere die Tests und klicke auf **Test starten**.
 4. Prüfe die Runden im **Laufprotokoll**. Nach erfolgreichem Abschluss stehen die CO-Werte in `profiles\final_offsets.txt`. Das Ergebnis gilt nur für die getesteten Lasten. Prüfe auch Alltagsanwendungen, bevor du PBO beim Start automatisch anwendest.
 
 <a id="mcp"></a>
@@ -65,7 +65,7 @@ Die MCP-Steuerung ist standardmäßig ausgeschaltet und nimmt nur Verbindungen v
 
 ### Abstimmung und Überwachung pro Kern
 
-- **PBO-Tuning** — Ändere CO je Kern sowie PPT, TDC, EDC und bei Unterstützung FMax. Ryzen 9000 bietet mit Curve Shaper (CS) fünf Frequenz- und drei Temperaturbereiche. Die Karten für CO, CS und PBO lassen sich jeweils in einem eigenen Fenster öffnen.
+- **PBO-Tuning** — Ändere CO je Kern sowie PPT, TDC, EDC und bei Unterstützung Fmax. Ryzen 9000 bietet mit Curve Shaper (CS) fünf Frequenz- und drei Temperaturbereiche. Die Karten für CO, CS und PBO lassen sich jeweils in einem eigenen Fenster öffnen.
 - **Einzelkernmessung** — Lies Takt, effektiven Takt und Core VID nacheinander je Kern aus.
 - **Spannungsabgleich** — **Kernfunktion.** Vergleicht Spannungen bei gleichem Takt mit einem Referenzkern je CCD und trägt CO-Vorschläge in den Editor ein. Die Werte werden nicht automatisch gespeichert; prüfe die CO-Stabilität danach unbedingt im Stresstest.
 - **HTFmax-Test und Kerntaktlimits** — Beobachte die Taktgrenze bei steigender Temperatur und begrenze den Maximaltakt einzelner Kerne.
@@ -84,7 +84,7 @@ Nach dem Klick auf **Spannungsabgleich** und der Wahl des Start-CO führt das Pr
 1. **Start-CO setzen**: Alle Kerne erhalten denselben Start-CO. CS bleibt unverändert.
 2. **Einzelkern-Messung**: Takt und Spannung jedes Kerns werden gemessen. Je CCD wird unter den CPPC-Top-Kernen derjenige mit der niedrigsten Spannung bei gleichem Takt zum Referenzkern.
 3. **Spannungsabgleich**: Die Spannungen werden bei gleichem Takt verglichen. Bei Kernen, die mehr als 5 mV über dem Referenzkern liegen, wird CO schrittweise abgesenkt und der CCD nach jeder Runde neu gemessen, bis zu 8 Runden.
-4. **Taktabgleich**: CO wird für den ganzen CCD in Runden zu je 4 Stufen abgesenkt, bis der Takt nicht mehr steigt. Wird vorher FMax erreicht, folgen 3 weitere Runden, um die Spannung zu senken. Danach wird CO vom niedrigsten fehlerfrei gemessenen Wert um 2 angehoben. Danach werden alle Kerne neu gemessen und Kerne, die mehr als 15 MHz unter dem schnellsten liegen, einzeln feinjustiert. Änderungen ohne Gewinn werden zurückgenommen.
+4. **Taktabgleich**: CO wird für den ganzen CCD in Runden zu je 4 Stufen abgesenkt, bis der Takt nicht mehr steigt. Wird vorher Fmax erreicht, folgen 3 weitere Runden, um die Spannung zu senken. Danach wird CO vom niedrigsten fehlerfrei gemessenen Wert um 2 angehoben. Danach werden alle Kerne neu gemessen und Kerne, die mehr als 15 MHz unter dem schnellsten liegen, einzeln feinjustiert. Änderungen ohne Gewinn werden zurückgenommen.
 5. **Erneuter Spannungsabgleich**: Eine CO-Stufe verändert die Spannung je Kern unterschiedlich stark, daher gehen die Spannungen nach Schritt 4 wieder auseinander. Schritt 3 wird mit dem abgesenkten CO wiederholt, bis zu 4 Runden je CCD.
 
 Ein Kern mit Rechenfehler kehrt zum letzten fehlerfreien CO zurück und wird nicht weiter abgesenkt. Bei einem Abbruch bleibt der aktuelle CO erhalten.
@@ -161,7 +161,7 @@ PM Tables der meisten gängigen Ryzen-5000-, 7000- und 9000-Prozessoren werden u
 | Funktion | Ryzen 5000 · Zen 3 | Ryzen 7000 · Zen 4 | Ryzen 9000 · Zen 5 |
 | --- | :---: | :---: | :---: |
 | CO je Kern, PPT / TDC / EDC | Ja | Ja | Ja |
-| FMax ändern | — | Ja | Ja |
+| Fmax ändern | — | Ja | Ja |
 | Curve Shaper | — | — | Ja |
 | CPPC-Kernrangfolge | CPPC im BIOS aktivieren | Ja | Ja |
 

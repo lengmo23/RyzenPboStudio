@@ -38,7 +38,7 @@ Abra [GitHub Releases](https://github.com/lengmo23/RyzenPboStudio/releases/lates
 
 1. **Extraia todo o arquivo** e execute `AMD Ryzen PBO Studio.exe` como administrador.
 2. Se solicitado, aceite instalar o driver [PawnIO](https://pawnio.eu) incluído. Nos ajustes do PBO, confira frequências por núcleo, CO e consumo.
-3. Antes do primeiro teste, anote seus valores atuais de CO / CS e FMax. Vá para **Teste de estabilidade**, clique em **Alinhamento de tensão** se quiser gerar valores iniciais de CO por núcleo, ajuste CO / CS, selecione o modo manual e todos os núcleos, escolha os testes e inicie a execução.
+3. Antes do primeiro teste, anote seus valores atuais de CO / CS e Fmax. Vá para **Teste de estabilidade**, clique em **Alinhamento de tensão** se quiser gerar valores iniciais de CO por núcleo, ajuste CO / CS, selecione o modo manual e todos os núcleos, escolha os testes e inicie a execução.
 4. Confira as rodadas no registro. Após aprovação em todos os testes, consulte os valores finais de CO em `profiles\final_offsets.txt`. O resultado vale apenas para as cargas escolhidas. Teste seus aplicativos de uso diário antes de aplicar o PBO automaticamente na inicialização.
 
 <a id="mcp"></a>
@@ -65,7 +65,7 @@ O controle MCP vem desativado por padrão e só aceita conexões deste PC. Cada 
 
 ### Ajustes e monitoramento por núcleo
 
-- **Ajustes do PBO** — Edite o CO por núcleo, PPT, TDC, EDC e FMax quando disponível. No Ryzen 9000, o Curve Shaper (CS) oferece cinco faixas de frequência e três de temperatura. Os cartões de CO, CS e PBO podem ser abertos cada um em sua própria janela.
+- **Ajustes do PBO** — Edite o CO por núcleo, PPT, TDC, EDC e Fmax quando disponível. No Ryzen 9000, o Curve Shaper (CS) oferece cinco faixas de frequência e três de temperatura. Os cartões de CO, CS e PBO podem ser abertos cada um em sua própria janela.
 - **Medição individual** — Leia frequência, frequência efetiva e Core VID de cada núcleo.
 - **Alinhamento de tensão** — **Recurso principal.** Compara tensões na mesma frequência com um núcleo de referência por CCD e preenche sugestões de CO no editor. Os valores não são salvos automaticamente; valide sempre a estabilidade do CO em testes de estresse após o alinhamento.
 - **Teste HTFmax e limites por núcleo** — Acompanhe o teto de frequência com o aumento da temperatura e limite cada núcleo separadamente.
@@ -84,7 +84,7 @@ Depois de clicar no botão de alinhamento de tensão e escolher o CO inicial, o 
 1. **Definir o CO inicial**: Todos os núcleos recebem o mesmo CO inicial. O CS não muda.
 2. **Medição single-core**: A frequência e a tensão de cada núcleo são medidas. Em cada CCD, entre os núcleos de maior CPPC, o que precisa de menos tensão na mesma frequência vira o núcleo de referência.
 3. **Alinhamento de tensão**: As tensões são comparadas na mesma frequência. Nos núcleos mais de 5 mV acima da referência, o CO é reduzido passo a passo e o CCD é medido de novo após cada rodada, até 8 rodadas.
-4. **Alinhamento de frequência**: O CO de todo o CCD é reduzido em rodadas de 4 passos até a frequência parar de subir. Se o FMax for atingido antes, são feitas mais 3 rodadas para baixar a tensão. Depois o CO sobe 2 passos a partir do menor valor medido corretamente. Todos os núcleos são medidos de novo, e os que ficam mais de 15 MHz abaixo do mais rápido recebem ajuste fino. Mudanças sem ganho são desfeitas.
+4. **Alinhamento de frequência**: O CO de todo o CCD é reduzido em rodadas de 4 passos até a frequência parar de subir. Se o Fmax for atingido antes, são feitas mais 3 rodadas para baixar a tensão. Depois o CO sobe 2 passos a partir do menor valor medido corretamente. Todos os núcleos são medidos de novo, e os que ficam mais de 15 MHz abaixo do mais rápido recebem ajuste fino. Mudanças sem ganho são desfeitas.
 5. **Realinhamento de tensão**: Cada passo de CO altera a tensão de forma diferente em cada núcleo, por isso as tensões voltam a se afastar após a etapa 4. A etapa 3 é repetida com o CO reduzido, até 4 rodadas por CCD.
 
 Um núcleo com erro de cálculo volta ao último CO sem erros e deixa de ser reduzido. Se você interromper o processo, o CO daquele momento é mantido.
@@ -161,7 +161,7 @@ As PM Tables da maioria dos processadores Ryzen 5000 / 7000 / 9000 convencionais
 | Recurso | Ryzen 5000 · Zen 3 | Ryzen 7000 · Zen 4 | Ryzen 9000 · Zen 5 |
 | --- | :---: | :---: | :---: |
 | CO por núcleo, PPT / TDC / EDC | Sim | Sim | Sim |
-| Alterar FMax | — | Sim | Sim |
+| Alterar Fmax | — | Sim | Sim |
 | Curve Shaper | — | — | Sim |
 | Classificação CPPC | Ativar CPPC na BIOS | Sim | Sim |
 
