@@ -5,13 +5,16 @@ using ZenStates.Core;
 namespace RyzenPboStudio;
 
 /// <summary>Aligns each CCD's cores to its highest-ranked, lowest-voltage core at a common frequency.
-/// The target stays at the start CO during voltage alignment; frequency probing then shifts the CCD together.
+/// The target stays at the start CO during voltage alignment; frequency probing then shifts the CCD together, which
+/// spreads the voltages again, so each CCD is aligned once more afterwards.
 /// All CO writes go through Tuning.Apply.</summary>
 internal static class VoltageAlign
 {
     private const int MaxIterations = 8;
     private const int MaxStepPerIteration = 10;   // negative CO counts per core per iteration
     private const int MaxStepPerIterationPositive = 4;  // a positive start means the margin below it is thin
+    private const int MaxRealignIterations = 4;   // per CCD, after the frequency phase changed its CO
+    private const int MaxStepPerRealignIteration = 4;   // CO is already deep there
     private const double OcBclkMHz = 100.2;       // CPU BCLK above this counts as raised; leaves room for 100.05 readings
     private const int MaxStartCo = 30;            // same ceiling as the CO editor
     private const int CautionStartCo = -20;          // a start below this is shown in yellow
@@ -78,7 +81,7 @@ internal static class VoltageAlign
     {
         int cores = Enumerable.Range(0, RyzenSmu.SlotCount).Count(s => !RyzenSmu.IsSlotDisabled(s));
         int ccdCount = CoreTopology.CcdCount; // OS L3 groups, so a BIOS-disabled CCD is not counted
-        return (cores * (2 + MaxIterations + MaxFreqAlignRounds) + ccdCount * 3 * (1 + MaxCoarseRounds + 3)) * SingleCoreBoost.SecondsPerCore;
+        return (cores * (2 + MaxIterations + MaxFreqAlignRounds + MaxRealignIterations) + ccdCount * 3 * (1 + MaxCoarseRounds + 3)) * SingleCoreBoost.SecondsPerCore;
     }
 
     /// <summary>Confirmation dialog; the target core is chosen from the starting measurement, not by the user.
@@ -280,6 +283,7 @@ internal static class VoltageAlign
                 L.T("2. Run Single Core Boost to record each core's frequency and voltage, and pick a reference core per CCD;\n"),
                 L.F("3. Voltage alignment: lower CO step by step on cores above the reference core until they converge to it (up to {0} rounds);\n", MaxIterations),
                 L.T("4. Frequency alignment: lower CO per CCD to find the single-core frequency plateau, re-measure all cores, then fine-tune cores that run low.\n"),
+                L.F("5. Voltage re-alignment: repeat step 3 at the lowered CO (up to {0} rounds per CCD).\n", MaxRealignIterations),
             };
             var stepsGrid = new TableLayoutPanel
             {
@@ -594,34 +598,71 @@ internal static class VoltageAlign
         var k = slots.ToDictionary(s => s, _ => InitialK);
         var latest = new Dictionary<int, ScbRow>(baseline);
         var clamped = new HashSet<int>();
+
+        foreach (var (s, r) in baseline)
+            if (r.Valid && r.Errors > 0 && stopped.Add(s))
+                Log.Write(L.F("Core {0}: computation error at the start CO {1}, not lowered", $"{s:D2}", CoLabel(startCo)), "WARN");
+
+        int iterations = AlignVoltages(scb, ccds, targets, slope, k, offsets, latest, clamped, stopped, coMin, maxStep, MaxIterations,
+                                       i => L.F("Alignment round {0}", i), i => L.F("Voltage alignment round {0}", i),
+                                       i => L.F("Alignment round {0} error back-off", i), win, ct);
+        if (iterations < 0) return null;
+
+        var lowOk = slots.Where(s => offsets[s] == startCo).ToHashSet();
+        var frequencyNotes = new List<string>();
+        bool Realign(int ccd) => RealignCcd(scb, ccd, ccds[ccd], targets, slope, k, offsets, latest, clamped, stopped, coMin, win, ct, frequencyNotes);
+        if (!ct.IsCancellationRequested && !ProbeFrequencyPlatforms(scb, ccds, offsets, latest, coMin, win, ct, frequencyNotes, lowOk, Realign))
+            return null;
+        if (!ct.IsCancellationRequested) LastRef = new AlignRef(targets, slope, lowOk, stopped);
+
+        foreach (var r in latest.Values.OrderBy(r => r.Slot)) onFinalRow(r);
+        return Finish(scb, offsets, baseline, latest, targets, slope, coMin, clamped, stopped, startCo, win,
+                      ct.IsCancellationRequested, iterations, frequencyNotes);
+    }
+
+    /// <summary>Lowers CO round by round on cores above their CCD's reference core until every difference is within the
+    /// noise floor. Works on offsets and latest in place and never raises a core above the CO it came in with. A core with
+    /// a computation error returns to the last CO it measured clean at and joins <paramref name="stopped"/>.
+    /// Returns the rounds run, or -1 when a CO write fails.</summary>
+    private static int AlignVoltages(SingleCoreBoost scb, IReadOnlyDictionary<int, List<int>> ccds, IReadOnlyDictionary<int, int> targets,
+                                     double slope, Dictionary<int, double> k, List<int> offsets, Dictionary<int, ScbRow> latest,
+                                     HashSet<int> clamped, HashSet<int> stopped, int coMin, int maxStep, int maxRounds,
+                                     Func<int, string> applyTag, Func<int, string> measureTag, Func<int, string> backoffTag,
+                                     ResultsPanel win, CancellationToken ct)
+    {
+        var ceiling = new List<int>(offsets);
         int iterations = 0;
+
+        bool Write(List<int> next, string what)
+        {
+            if (!Apply(next, what)) return false;
+            for (int i = 0; i < offsets.Count; i++) offsets[i] = next[i];
+            return true;
+        }
 
         // Last CO each core measured without computation errors, with that measurement
         var lastGood = new Dictionary<int, (int Co, ScbRow Row)>();
-        foreach (var (s, r) in baseline)
-        {
-            if (!r.Valid) continue;
-            if (r.Errors == 0) lastGood[s] = (startCo, r);
-            else if (stopped.Add(s)) Log.Write(L.F("Core {0}: computation error at the start CO {1}, not lowered", $"{s:D2}", CoLabel(startCo)), "WARN");
-        }
+        foreach (var (s, r) in latest)
+            if (ccds.ContainsKey(scb.CcdOf(s)) && r.Valid && r.Errors == 0) lastGood[s] = (offsets[s], r);
 
-        for (int iter = 1; iter <= MaxIterations && !ct.IsCancellationRequested; iter++)
+        for (int iter = 1; iter <= maxRounds && !ct.IsCancellationRequested; iter++)
         {
             var next = new List<int>(offsets);
             var usedDv = new Dictionary<int, double>();
-            foreach (var (ccd, t) in targets)
+            foreach (var (ccd, cores) in ccds)
             {
+                if (!targets.TryGetValue(ccd, out int t)) continue;
                 if (!latest.TryGetValue(t, out var tr) || !tr.Valid)
                 {
                     Log.Write(L.F("CCD{0}: reference Core {1} measurement invalid, round skipped", ccd, $"{t:D2}"), "WARN");
                     continue;
                 }
-                foreach (int s in ccds[ccd])
+                foreach (int s in cores)
                 {
                     if (s == t || stopped.Contains(s) || !latest.TryGetValue(s, out var r) || !r.Valid) continue;
                     double dv = FvAnalysis.DeltaV(r, tr, slope);
-                    // Overshot below the target: back off one count per round, never above the start
-                    if (dv < -FvAnalysis.NoiseFloor && offsets[s] < startCo)
+                    // Overshot below the target: back off one count per round
+                    if (dv < -FvAnalysis.NoiseFloor && offsets[s] < ceiling[s])
                     {
                         next[s] = offsets[s] + OvershootBackoff;
                         clamped.Remove(s);
@@ -640,14 +681,12 @@ internal static class VoltageAlign
             if (usedDv.Count == 0) break;
 
             iterations = iter;
-            var before = offsets;
-            if (!Apply(next, L.F("Alignment round {0}", iter)))
-                return null;
-            offsets = next;
+            var before = new List<int>(offsets);
+            if (!Write(next, applyTag(iter))) return -1;
 
             // Re-measure every core of the touched CCDs, target included, so drift between passes cancels out
             var touched = usedDv.Keys.Select(scb.CcdOf).Distinct().OrderBy(c => c).SelectMany(c => ccds[c]).ToList();
-            var pass = MeasurePass(scb, touched, L.F("Voltage alignment round {0}", iter), win, ct);
+            var pass = MeasurePass(scb, touched, measureTag(iter), win, ct);
             foreach (var (s, r) in pass) latest[s] = r;
             if (ct.IsCancellationRequested) break;
 
@@ -682,28 +721,54 @@ internal static class VoltageAlign
                 }
                 else Log.Write(L.F("Core {0}: computation error, no further lowering", $"{s:D2}"), "WARN");
             }
-            if (anyReverted)
-            {
-                if (!Apply(reverted, L.F("Alignment round {0} error back-off", iter))) return null;
-                offsets = reverted;
-            }
+            if (anyReverted && !Write(reverted, backoffTag(iter))) return -1;
         }
-
-        var lowOk = slots.Where(s => offsets[s] == startCo).ToHashSet();
-        var frequencyNotes = new List<string>();
-        if (!ct.IsCancellationRequested && !ProbeFrequencyPlatforms(scb, ccds, offsets, latest, coMin, win, ct, frequencyNotes, lowOk))
-            return null;
-        if (!ct.IsCancellationRequested) LastRef = new AlignRef(targets, slope, lowOk, stopped);
-
-        foreach (var r in latest.Values.OrderBy(r => r.Slot)) onFinalRow(r);
-        return Finish(scb, offsets, baseline, latest, targets, slope, coMin, clamped, stopped, startCo, win,
-                      ct.IsCancellationRequested, iterations, frequencyNotes);
+        return iterations;
     }
 
-    /// <summary>Finds each CCD's frequency plateau with a short representative-core probe, then checks every core.</summary>
+    /// <summary>Aligns the voltages of one CCD again after the frequency phase, since a CO count is worth a different
+    /// voltage on each core. Returns false only when a CO write fails.</summary>
+    private static bool RealignCcd(SingleCoreBoost scb, int ccd, List<int> cores, IReadOnlyDictionary<int, int> targets, double slope,
+                                   Dictionary<int, double> k, List<int> offsets, Dictionary<int, ScbRow> latest,
+                                   HashSet<int> clamped, HashSet<int> stopped, int coMin, ResultsPanel win,
+                                   CancellationToken ct, List<string> notes)
+    {
+        if (!targets.ContainsKey(ccd)) return true;
+        var before = new List<int>(offsets);
+        var rows = new Dictionary<int, ScbRow>(latest);
+        string Round(int i) => L.F("CCD{0} voltage re-alignment round {1}", ccd, i);
+        if (AlignVoltages(scb, new Dictionary<int, List<int>> { [ccd] = cores }, targets, slope, k, offsets, latest, clamped, stopped,
+                          coMin, MaxStepPerRealignIteration, MaxRealignIterations, Round, Round, _ => L.F("CCD{0} back-off", ccd), win, ct) < 0)
+            return false;
+
+        // Nothing re-measures the CCD after this, so a lowered core without a valid measurement goes back
+        var unverified = ct.IsCancellationRequested ? new List<int>() : cores.Where(s => offsets[s] != before[s] && !latest[s].Valid).ToList();
+        if (unverified.Count > 0)
+        {
+            var back = new List<int>(offsets);
+            foreach (int s in unverified)
+            {
+                back[s] = before[s];
+                Log.Write(L.F("CCD{0} Core {1}: invalid measurement, back to {2}", ccd, $"{s:D2}", before[s]), "WARN");
+            }
+            if (!Apply(back, L.F("CCD{0} back-off", ccd))) return false;
+            foreach (int s in unverified) (offsets[s], latest[s]) = (before[s], rows[s]);
+        }
+
+        var changed = cores.Where(s => offsets[s] != before[s]).ToList();
+        string note = changed.Count == 0 ? L.F("CCD{0} voltage re-alignment: no changes", ccd)
+            : L.F("CCD{0} voltage re-alignment:", ccd) + string.Concat(changed.Select(s => $"\nCore {s:D2}  {before[s],3} → {offsets[s],3}"));
+        Log.Write(note);
+        notes.Add(note);
+        return true;
+    }
+
+    /// <summary>Finds each CCD's frequency plateau with a short representative-core probe, checks every core, then aligns
+    /// frequencies and voltages again at the new CO.</summary>
     private static bool ProbeFrequencyPlatforms(SingleCoreBoost scb, Dictionary<int, List<int>> ccds,
                                                  List<int> offsets, Dictionary<int, ScbRow> latest, int coMin,
-                                                 ResultsPanel win, CancellationToken ct, List<string> notes, HashSet<int> lowered)
+                                                 ResultsPanel win, CancellationToken ct, List<string> notes, HashSet<int> lowered,
+                                                 Func<int, bool> realign)
     {
         // FMax is set against a 100 MHz reference; measured clocks already include BCLK
         double fmaxMHz = RyzenSmu.ReadFMax() * scb.Bclk / 100.0;
@@ -829,6 +894,8 @@ internal static class VoltageAlign
             notes.Add(note);
 
             if (!AlignCcdFrequencies(scb, ccd, cores, offsets, latest, coMin, win, ct, notes, lowered)) return false;
+            if (ct.IsCancellationRequested) break;
+            if (!realign(ccd)) return false;
         }
         return true;
     }
