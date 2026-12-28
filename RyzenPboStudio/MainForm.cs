@@ -3302,7 +3302,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
     protected override void WndProc(ref Message m)
     {
         const int WM_NCPAINT = 0x0085, WM_NCACTIVATE = 0x0086, WM_SIZING = 0x0214, WM_ENTERSIZEMOVE = 0x0231, WM_EXITSIZEMOVE = 0x0232;
-        const int WM_SETTINGCHANGE = 0x001A, SPI_SETWORKAREA = 0x002F;
+        const int WM_SETTINGCHANGE = 0x001A, SPI_SETWORKAREA = 0x002F, WM_POWERBROADCAST = 0x0218;
         if (m.Msg == Program.ShowInstanceMessage)
         {
             if (_tray != null && !Visible)
@@ -3314,6 +3314,8 @@ internal sealed partial class MainForm : Form, IMessageFilter
             Activate();
             return;
         }
+        if (m.Msg == WM_POWERBROADCAST)
+            OnPowerBroadcast((int)m.WParam);
         if (m.Msg == WM_ENTERSIZEMOVE)
             _inSizeMove = true;
         else if (m.Msg == WM_SIZING)
@@ -3631,6 +3633,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
     private void RunTestThread()
     {
         _testCompletedNormally = false;
+        KeepAwake.Begin();
         try
         {
             _testCompletedNormally = RunTest();
@@ -3641,6 +3644,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
         }
         finally
         {
+            KeepAwake.End();
             Ui(TestFinished);
         }
     }
@@ -4144,10 +4148,12 @@ internal sealed partial class MainForm : Form, IMessageFilter
         _measureTask = Task.Run(() =>
         {
             bool ok = false;
+            KeepAwake.Begin();
             try { ok = work(win, cts.Token); }
             catch (Exception e) { Log.Write(L.F("{0} error: {1}", title, e.Message), "ERROR"); }
             finally
             {
+                KeepAwake.End();
                 bool cancelled = cts.IsCancellationRequested;
                 if (cancelled) Log.Write(L.F("{0} cancelled", title), "WARN");
                 win.Finish(cancelled ? L.T("Cancelled") : ok ? L.T("Done") : L.T("Failed, see the run log"), ok && !cancelled);

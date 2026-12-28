@@ -21,8 +21,8 @@ internal sealed class AutoResumeState
 }
 
 /// <summary>
-/// Logon autostart via a scheduled task, plus its state files. The task exists iff boot-apply or the startup
-/// Per-Core Limit is on, or a test is in progress / interrupted and auto-resume was not cancelled.
+/// Autostart via a scheduled task at logon and after sleep or hibernation, plus its state files. The task exists iff
+/// boot-apply or the startup Per-Core Limit is on, or a test is in progress / interrupted and auto-resume was not cancelled.
 /// </summary>
 internal static class AutoStart
 {
@@ -160,8 +160,8 @@ internal static class AutoStart
         ProcUtil.Capture(Schtasks, new[] { "/Query", "/TN", TaskName }, null, 15000).code == 0;
 
     /// <summary>
-    /// Whether the registered task points at this EXE. An unreadable task file counts as a match,
-    /// since this instance may have been started by that very task and should not re-register it.
+    /// Whether the registered task points at this EXE and also starts after sleep. An unreadable task file counts
+    /// as a match, since this instance may have been started by that very task and should not re-register it.
     /// </summary>
     private static bool TaskMatchesCurrentExe()
     {
@@ -171,7 +171,8 @@ internal static class AutoStart
             string xml = File.ReadAllText(file);
             string exe = Environment.ProcessPath ?? "";
             return xml.Contains($"<Command>{SecurityElement.Escape(exe)}</Command>", StringComparison.OrdinalIgnoreCase)
-                && xml.Contains($"<Arguments>{Arg}</Arguments>", StringComparison.Ordinal);
+                && xml.Contains($"<Arguments>{Arg}</Arguments>", StringComparison.Ordinal)
+                && xml.Contains("<EventTrigger>", StringComparison.Ordinal);
         }
         catch
         {
@@ -222,7 +223,8 @@ internal static class AutoStart
     }
 
     /// <summary>
-    /// Logon trigger delayed 30 s (PawnIO driver and desktop ready), elevated in the interactive session.
+    /// Logon trigger delayed 30 s (PawnIO driver and desktop ready), elevated in the interactive session. Resuming from
+    /// sleep or hibernation is no logon, so the wake event is a second trigger; it does nothing while the program runs.
     /// PT0S disables the default 72 h kill; Priority 4 is normal (the default 7 is below normal).
     /// </summary>
     private static string BuildTaskXml(string exe, string sid)
@@ -235,7 +237,7 @@ internal static class AutoStart
             <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
               <RegistrationInfo>
                 <Author>AMD Ryzen PBO Studio</Author>
-                <Description>登录后自动启动 AMD Ryzen PBO Studio：应用已保存的 CO/CS 或逐核限频，或恢复异常中断的测试。</Description>
+                <Description>登录或从睡眠、休眠恢复后自动启动 AMD Ryzen PBO Studio：应用已保存的 CO/CS 或逐核限频，或恢复异常中断的测试。</Description>
               </RegistrationInfo>
               <Triggers>
                 <LogonTrigger>
@@ -243,6 +245,11 @@ internal static class AutoStart
                   <UserId>{user}</UserId>
                   <Delay>PT30S</Delay>
                 </LogonTrigger>
+                <EventTrigger>
+                  <Enabled>true</Enabled>
+                  <Subscription>&lt;QueryList&gt;&lt;Query Id="0" Path="System"&gt;&lt;Select Path="System"&gt;*[System[Provider[@Name='Microsoft-Windows-Power-Troubleshooter'] and EventID=1]]&lt;/Select&gt;&lt;/Query&gt;&lt;/QueryList&gt;</Subscription>
+                  <Delay>PT10S</Delay>
+                </EventTrigger>
               </Triggers>
               <Principals>
                 <Principal id="Author">

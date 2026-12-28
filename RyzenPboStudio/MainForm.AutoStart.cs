@@ -9,7 +9,7 @@ internal sealed partial class MainForm
     private bool _bootSequenceDone;           // Startup PBO and Per-Core Limit writes are finished; the limit guard may run.
 
     private static string BootApplyTip =>
-        L.T("After sign-in, writes the saved CO/CS and the FMax, PPT, EDC and TDC last applied on the PBO page\n" +
+        L.T("After sign-in and after sleep or hibernation, writes the saved CO/CS and the FMax, PPT, EDC and TDC last applied on the PBO page\n" +
             "Only PBO values that differ from the current BIOS values are written");
 
     /// <summary>Binds the boot-apply toggle hosted in the left navigation rail.</summary>
