@@ -77,6 +77,18 @@ Le contrôle MCP est désactivé par défaut et n’accepte que les connexions d
 </tr>
 </table>
 
+#### Les 5 étapes de l’alignement des tensions
+
+Après un clic sur le bouton d’alignement des tensions et le choix du CO de départ, le programme exécute automatiquement ces étapes :
+
+1. **Fixer le CO de départ**: Tous les cœurs reçoivent le même CO de départ. CS reste inchangé.
+2. **Mesure monocœur**: La fréquence et la tension de chaque cœur sont mesurées. Dans chaque CCD, parmi les meilleurs cœurs CPPC, celui qui demande la tension la plus basse à fréquence égale devient le cœur de référence.
+3. **Alignement de tension**: Les tensions sont comparées à fréquence égale. Sur les cœurs dépassant la référence de plus de 5 mV, le CO est abaissé par paliers et le CCD est remesuré après chaque tour, jusqu’à 8 tours.
+4. **Alignement de fréquence**: Le CO de tout le CCD est abaissé par tours de 4 crans jusqu’à ce que la fréquence ne monte plus. Si FMax est atteinte avant, 3 tours de plus réduisent la tension. Le CO est ensuite remonté de 2 crans depuis la valeur la plus basse mesurée correctement. Tous les cœurs sont remesurés, et ceux situés à plus de 15 MHz sous le plus rapide sont affinés. Les changements sans gain sont annulés.
+5. **Réalignement de tension**: Un cran de CO ne modifie pas la tension de la même façon sur chaque cœur ; les tensions s’écartent donc de nouveau après l’étape 4. L’étape 3 est répétée avec le CO abaissé, jusqu’à 4 tours par CCD.
+
+Un cœur en erreur de calcul revient à son dernier CO sans erreur et n’est plus abaissé. En cas d’arrêt, le CO du moment est conservé.
+
 ### Tests de charge par cœur ou CCD
 
 Testez tous les cœurs, une sélection, un CCD ou chaque CCD à tour de rôle. Le mode **Séquentiel** est recommandé.

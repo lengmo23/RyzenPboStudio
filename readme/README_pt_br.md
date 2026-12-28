@@ -77,6 +77,18 @@ O controle MCP vem desativado por padrão e só aceita conexões deste PC. Cada 
 </tr>
 </table>
 
+#### As 5 etapas do alinhamento de tensão
+
+Depois de clicar no botão de alinhamento de tensão e escolher o CO inicial, o programa executa estas etapas automaticamente:
+
+1. **Definir o CO inicial**: Todos os núcleos recebem o mesmo CO inicial. O CS não muda.
+2. **Medição single-core**: A frequência e a tensão de cada núcleo são medidas. Em cada CCD, entre os núcleos de maior CPPC, o que precisa de menos tensão na mesma frequência vira o núcleo de referência.
+3. **Alinhamento de tensão**: As tensões são comparadas na mesma frequência. Nos núcleos mais de 5 mV acima da referência, o CO é reduzido passo a passo e o CCD é medido de novo após cada rodada, até 8 rodadas.
+4. **Alinhamento de frequência**: O CO de todo o CCD é reduzido em rodadas de 4 passos até a frequência parar de subir. Se o FMax for atingido antes, são feitas mais 3 rodadas para baixar a tensão. Depois o CO sobe 2 passos a partir do menor valor medido corretamente. Todos os núcleos são medidos de novo, e os que ficam mais de 15 MHz abaixo do mais rápido recebem ajuste fino. Mudanças sem ganho são desfeitas.
+5. **Realinhamento de tensão**: Cada passo de CO altera a tensão de forma diferente em cada núcleo, por isso as tensões voltam a se afastar após a etapa 4. A etapa 3 é repetida com o CO reduzido, até 4 rodadas por CCD.
+
+Um núcleo com erro de cálculo volta ao último CO sem erros e deixa de ser reduzido. Se você interromper o processo, o CO daquele momento é mantido.
+
 ### Testes de estresse por núcleo ou CCD
 
 Teste todos os núcleos, uma seleção, um CCD ou cada CCD em sequência. Recomenda-se o modo **Sequencial**.

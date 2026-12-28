@@ -77,6 +77,18 @@ Die MCP-Steuerung ist standardmäßig ausgeschaltet und nimmt nur Verbindungen v
 </tr>
 </table>
 
+#### Die 5 Schritte des Spannungsabgleichs
+
+Nach dem Klick auf **Spannungsabgleich** und der Wahl des Start-CO führt das Programm diese Schritte automatisch aus:
+
+1. **Start-CO setzen**: Alle Kerne erhalten denselben Start-CO. CS bleibt unverändert.
+2. **Einzelkern-Messung**: Takt und Spannung jedes Kerns werden gemessen. Je CCD wird unter den CPPC-Top-Kernen derjenige mit der niedrigsten Spannung bei gleichem Takt zum Referenzkern.
+3. **Spannungsabgleich**: Die Spannungen werden bei gleichem Takt verglichen. Bei Kernen, die mehr als 5 mV über dem Referenzkern liegen, wird CO schrittweise abgesenkt und der CCD nach jeder Runde neu gemessen, bis zu 8 Runden.
+4. **Taktabgleich**: CO wird für den ganzen CCD in Runden zu je 4 Stufen abgesenkt, bis der Takt nicht mehr steigt. Wird vorher FMax erreicht, folgen 3 weitere Runden, um die Spannung zu senken. Danach wird CO vom niedrigsten fehlerfrei gemessenen Wert um 2 angehoben. Danach werden alle Kerne neu gemessen und Kerne, die mehr als 15 MHz unter dem schnellsten liegen, einzeln feinjustiert. Änderungen ohne Gewinn werden zurückgenommen.
+5. **Erneuter Spannungsabgleich**: Eine CO-Stufe verändert die Spannung je Kern unterschiedlich stark, daher gehen die Spannungen nach Schritt 4 wieder auseinander. Schritt 3 wird mit dem abgesenkten CO wiederholt, bis zu 4 Runden je CCD.
+
+Ein Kern mit Rechenfehler kehrt zum letzten fehlerfreien CO zurück und wird nicht weiter abgesenkt. Bei einem Abbruch bleibt der aktuelle CO erhalten.
+
 ### Stresstests nach Kern oder CCD
 
 Teste alle oder ausgewählte Kerne, ein CCD oder alle CCDs nacheinander. Empfohlen wird der Modus **Sequenziell**.

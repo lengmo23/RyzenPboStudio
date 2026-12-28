@@ -77,6 +77,18 @@ El control MCP está desactivado de forma predeterminada y solo acepta conexione
 </tr>
 </table>
 
+#### Los 5 pasos de la alineación de voltaje
+
+Tras pulsar el botón de alineación de voltaje y elegir el CO inicial, el programa ejecuta estos pasos automáticamente:
+
+1. **Fijar el CO inicial**: Todos los núcleos reciben el mismo CO inicial. CS no cambia.
+2. **Medición mononúcleo**: Se miden la frecuencia y el voltaje de cada núcleo. En cada CCD, entre los núcleos con mayor CPPC, el que necesita menos voltaje a igual frecuencia pasa a ser el núcleo de referencia.
+3. **Alineación de voltaje**: Los voltajes se comparan a igual frecuencia. En los núcleos que superan al de referencia en más de 5 mV, el CO se reduce paso a paso y el CCD se vuelve a medir tras cada ronda, hasta 8 rondas.
+4. **Alineación de frecuencia**: El CO se reduce en todo el CCD en rondas de 4 pasos hasta que la frecuencia deja de subir. Si antes se alcanza FMax, se hacen 3 rondas más para bajar el voltaje. Después se sube 2 pasos desde el valor más bajo medido correctamente. Se vuelven a medir todos los núcleos y se ajustan los que quedan más de 15 MHz por debajo del más rápido. Los cambios sin mejora se deshacen.
+5. **Realineación de voltaje**: Cada paso de CO cambia el voltaje de forma distinta en cada núcleo, por lo que los voltajes vuelven a separarse tras el paso 4. El paso 3 se repite con el CO reducido, hasta 4 rondas por CCD.
+
+Un núcleo con error de cálculo vuelve a su último CO sin errores y deja de reducirse. Si detienes el proceso, se conserva el CO de ese momento.
+
 ### Pruebas de estrés por núcleo o CCD
 
 Prueba todos los núcleos, una selección, un CCD o cada CCD por separado. Se recomienda el modo **Secuencial**.

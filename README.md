@@ -77,6 +77,18 @@ MCP control is off by default and accepts connections from this PC only. Each wr
 </tr>
 </table>
 
+#### How voltage alignment works
+
+Click **Voltage Align** and choose a start CO. The program then runs five steps:
+
+1. **Set the start CO**: Every core is set to the same start CO. CS stays unchanged.
+2. **Measure each core**: Single Core Boost records the frequency and voltage of each core. In each CCD, the top CPPC-ranked core that needs the least voltage at the same frequency becomes the reference core.
+3. **Voltage alignment**: Voltages are compared at equal frequency. Cores more than 5 mV above the reference core get a lower CO step by step, and the CCD is measured again after each round, up to 8 rounds.
+4. **Frequency alignment**: CO is lowered for the whole CCD 4 at a time, until the frequency stops rising. If FMax is reached first, it is lowered for 3 more rounds to reduce the voltage. It is then raised by 2 from the lowest value that measured correctly. All cores are measured again, and cores more than 15 MHz below the fastest one are fine-tuned. Changes that bring no gain are undone.
+5. **Voltage re-alignment**: One CO step changes the voltage by a different amount on each core, so step 4 spreads the voltages again. Step 3 is repeated at the lowered CO, up to 4 rounds per CCD.
+
+A core with a computation error returns to its last error-free CO and is not lowered further. If you stop the run, the CO at that moment is kept.
+
 ### Stress testing by core or CCD
 
 Test all cores, a custom selection, one CCD or each CCD in turn. **Sequential** mode is recommended.
