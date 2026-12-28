@@ -263,14 +263,14 @@ internal sealed class MonitorView : UserControl
         if (livePerf.Distinct().Count() <= 1) Array.Clear(perf);
         CppcPerf = perf;
 
-        // Rank ties by core index so exactly one silver and one gold marker are shown.
+        // Rank ties by core index so exactly one gold and one silver marker are shown.
         int goldCore = -1, silverCore = -1;
         var ranked = Enumerable.Range(0, (int)cores)
             .Where(i => (slotDisabled.Length <= i || !slotDisabled[i]) && perf[i] > 0)
             .OrderByDescending(i => perf[i]).ThenBy(i => i)
             .ToList();
-        if (ranked.Count > 0) silverCore = ranked[0];
-        if (ranked.Count > 1) goldCore = ranked[1];
+        if (ranked.Count > 0) goldCore = ranked[0];
+        if (ranked.Count > 1) silverCore = ranked[1];
 
         int displayCcds = (int)Math.Max(1u, ccds);
         var grid = new TableLayoutPanel

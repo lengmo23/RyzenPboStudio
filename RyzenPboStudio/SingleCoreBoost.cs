@@ -177,7 +177,7 @@ internal sealed class SingleCoreBoost : IDisposable
 
     public int CcdOf(int slot) => slot / CoresPerCcd;
 
-    /// <summary>CPPC rank within the CCD (1 = silver core, 2 = gold core); zero when unavailable.
+    /// <summary>CPPC rank within the CCD (1 = gold core, 2 = silver core); zero when unavailable.
     /// The two top cores usually share one CPPC value, so ties go by core index.</summary>
     public int CcdRank(int slot) => slot >= 0 && slot < SlotCount ? ccdRank[slot] : 0;
 
