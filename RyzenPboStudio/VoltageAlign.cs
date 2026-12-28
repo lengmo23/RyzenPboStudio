@@ -24,6 +24,8 @@ internal static class VoltageAlign
     private const int FineFrequencyStep = 2;
     private const int MaxCoarseRounds = 12;
     private const int PlateauRounds = 2;
+    private const int FMaxRounds = 3;   // rounds after FMax is reached; they only lower the voltage
+    private const double FMaxTolMHz = 25;
     private const double PlateauGainMHz = 10;
     private const double NearPeakMHz = 5;
     private const int FrequencyBackoff = 2;   // final CCD-wide shift = deepest valid shift minus this
@@ -810,14 +812,15 @@ internal static class VoltageAlign
             var observed = new Dictionary<int, double> { [0] = baseline.Values.Max(r => r.Freq) };
             double peakMHz = observed[0];
             int lastValidShift = 0;
-            int noGain = 0;
+            int noGain = 0, roundsAtFMax = 0;
+            bool AtFMax() => fmaxMHz > 0 && peakMHz >= fmaxMHz - FMaxTolMHz;
             string stopReason = L.T("CO lower limit reached");
             string probes = string.Join(L.T(", "), probeCores.Select(s => $"{s:D2}"));
             Log.Write(L.F("CCD{0}: probe cores Core {1}, start {2:F0} MHz", ccd, probes, peakMHz));
 
             for (int round = 1; round <= MaxCoarseRounds && !ct.IsCancellationRequested; round++)
             {
-                if (fmaxMHz > 0 && peakMHz >= fmaxMHz - 25)
+                if (AtFMax() && ++roundsAtFMax > FMaxRounds)
                 {
                     stopReason = L.T("FMax reached");
                     break;
@@ -841,7 +844,7 @@ internal static class VoltageAlign
                 Log.Write(L.F("CCD{0}: all -{1}, {2:F0} MHz", ccd, shift, mhz));
                 noGain = mhz >= peakMHz + PlateauGainMHz ? 0 : noGain + 1;
                 peakMHz = Math.Max(peakMHz, mhz);
-                if (noGain >= PlateauRounds)
+                if (noGain >= PlateauRounds && !AtFMax())
                 {
                     stopReason = L.T("frequency at its peak");
                     break;
