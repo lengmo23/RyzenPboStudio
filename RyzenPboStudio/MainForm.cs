@@ -3470,6 +3470,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
         YCruncher.Report = report;
         _aiHandedOver = null;
         _testActive = true;
+        HoldMonitor(true);
 
         _testMode = SelectedMode();
         _durationSeconds = duration;
@@ -4026,9 +4027,14 @@ internal sealed partial class MainForm : Form, IMessageFilter
         {
             _restartRequested = false;
             StartTest(null, EventArgs.Empty);
-            if (!_testActive) EndAiTest();
+            if (!_testActive)
+            {
+                HoldMonitor(false);
+                EndAiTest();
+            }
             return;
         }
+        HoldMonitor(false);
         EndAiTest();
         SetStatus(L.T("Ready"), Theme.Success);
         OnTestFinishedForAutostart();
@@ -4144,6 +4150,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
         SetControlsEnabled(false);
         _stopBtn.Enabled = true;
         SetStatus(L.F("{0} running", title), Theme.Warn);
+        HoldMonitor(true);
 
         _measureTask = Task.Run(() =>
         {
@@ -4160,6 +4167,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
                 finished?.Invoke(cancelled ? MeasureOutcome.Stopped : ok ? MeasureOutcome.Done : MeasureOutcome.Failed);
                 Ui(() =>
                 {
+                    HoldMonitor(false);
                     SetControlsEnabled(true);
                     _stopBtn.Enabled = false;
                     SetStatus(L.T("Ready"), Theme.Success);

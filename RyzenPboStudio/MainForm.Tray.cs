@@ -18,6 +18,7 @@ internal sealed partial class MainForm
     private bool _bootReportError;
     private readonly System.Windows.Forms.Timer _limitGuardTimer = new() { Interval = 5000 };
     private bool _limitGuardBusy;
+    private bool _monitorHeld;             // a test or measurement needs the monitor while the window is hidden
 
     /// <summary>While hidden, showing the form only creates its handle and starts the startup steps.</summary>
     protected override void SetVisibleCore(bool value)
@@ -32,7 +33,17 @@ internal sealed partial class MainForm
             value = false;
         }
         base.SetVisibleCore(value);
+        SyncMonitorPolling();
         if (value && IsHandleCreated) BeginInvoke(RescaleIfScreenChanged);   // the screen may have changed while hidden
+    }
+
+    /// <summary>In the tray the monitor only polls while a test or measurement runs.</summary>
+    private void SyncMonitorPolling() => _monitorView?.SetPolling(Visible || _monitorHeld);
+
+    private void HoldMonitor(bool hold)
+    {
+        _monitorHeld = hold;
+        SyncMonitorPolling();
     }
 
     /// <summary>Runs from Shown, or right after the handle exists when started hidden.</summary>
@@ -101,7 +112,9 @@ internal sealed partial class MainForm
             return false;
         e.Cancel = true;
         Hide();
-        if (!_trayHintShown)
+        if (TaskRunning)
+            _tray.ShowBalloonTip(8000, "AMD Ryzen PBO Studio", L.T("A test is running; keeping the main window open is recommended"), ToolTipIcon.Warning);
+        else if (!_trayHintShown)
         {
             _trayHintShown = true;
             _tray.ShowBalloonTip(5000, "AMD Ryzen PBO Studio", L.T("Still running in the tray; right-click the tray icon to exit"), ToolTipIcon.Info);

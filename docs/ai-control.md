@@ -26,7 +26,7 @@
 | 方法 | 参数 | 结果 |
 | --- | --- | --- |
 | `get_status` | 无 | 版本、界面语言 `lang`（已解析 `auto`）、当前语言文件的完整路径 `lang_file`、常用界面名称 `labels`（英文名对应界面上显示的名称；英文界面时 `lang_file` 为 `null`，`labels` 为空）、CPU 与核心（`laptop` 表示笔记本，`stock_fmax_mhz` 是原厂 FMax，目前只有 Ryzen 7000 / 9000 台式机能读到，其他为 `null`，`cppc` 越高，系统越优先使用该核心）、正在运行的任务 `running`（用户导出 PM Table 时 `kind` 为 `pm_table`，没有可查询的结果）、`last_id`、中断的测试 `interrupted_test`、用户交给 AI 的中断测试 `handed_over_test`（字段与 `interrupted_test` 相同，下次测试开始或软件关闭后清空）、最近一次 CO 写入 `last_co_write`、回退步进 `co_backoff_step`、两个开机应用开关 `startup`、设置开关 `options`。`blocked_by` 说明当前为何不能开始测试或写入，`null` 表示可以 |
-| `get_monitor` | 无 | 软件最近一次采样，不额外访问硬件。窗口隐藏时停止采样，`stale` 为 `true` 表示数据已过时。`htf_limited` 为 `true` 表示正被 HTFmax 限频，`htf_cap_mhz` 是当前温度下的 HTFmax 上限，`null` 表示读不到。`bclk_mhz` 是核心实际外频（界面上的 BCLK2），`fmax_mhz` 以 100 MHz 外频为基准 |
+| `get_monitor` | 无 | 软件最近一次采样，不额外访问硬件。窗口隐藏时停止采样，测试或测量运行期间除外。`stale` 为 `true` 表示数据已过时。`htf_limited` 为 `true` 表示正被 HTFmax 限频，`htf_cap_mhz` 是当前温度下的 HTFmax 上限，`null` 表示读不到。`bclk_mhz` 是核心实际外频（界面上的 BCLK2），`fmax_mhz` 以 100 MHz 外频为基准 |
 | `get_tuning` | 无 | 从 CPU 读取的 CO / PBO / CS、各 CCD 的频率限制 `ccd_limits`（不支持时为 `null`）和各项可写范围 `limits`。`null` 表示读不到，不等于 0 |
 | `get_log` | `after`、`limit`（默认 100，最多 500） | 运行日志。下次把 `next_after` 作为 `after` 传入即可只取新内容 |
 | `get_test_result` | `id`（省略则取最新） | 一次测试、测量或电压对齐的进度与结果，由 `kind` 区分（`test`、`measure`、`align`、`htfmax`），保留本次启动后的最近 10 份。压力测试附带统计 `stats`，见下文 |
@@ -61,7 +61,7 @@
 | `write_failed` / `launch_failed` / `error` | CO 写入失败 / y-cruncher 无法启动 / 其他错误，详见日志 |
 
 - `start_measure` 运行单核测量，返回 `id`。
-- `start_htfmax` 运行 HTFmax 测试，返回 `id` 和最长用时 `max_seconds`。所有线程的负载在 4 分钟内从 0 升到 100%，到温度上限、温度不再上升或满 6 分钟时结束。结果在 `htfmax` 中：`onset_c` 是开始限频的温度（`null` 表示没有出现限频），`points` 是各温度下的频率上限，频率以 100 MHz 外频为基准。软件窗口隐藏时没有采样，测试会失败。
+- `start_htfmax` 运行 HTFmax 测试，返回 `id` 和最长用时 `max_seconds`。所有线程的负载在 4 分钟内从 0 升到 100%，到温度上限、温度不再上升或满 6 分钟时结束。结果在 `htfmax` 中：`onset_c` 是开始限频的温度（`null` 表示没有出现限频），`points` 是各温度下的频率上限，频率以 100 MHz 外频为基准。软件窗口隐藏时也能运行。
 - `stop_test` 停止正在运行的测试、测量、HTFmax 测试或电压对齐，包括用户启动的。HTFmax 测试窗口中的测试除外。
 - 连接断开不会停止测试。
 - 测试和测量期间系统不会自动睡眠。用户手动睡眠或休眠时任务停止，结果为 `stopped`，恢复后 CO、CS、PBO 可能已回到 BIOS 设置，应先用 `get_tuning` 核对。
@@ -115,7 +115,7 @@
 | --- | --- |
 | `co_backoff_step` | 自动模式报错后 CO 调高的步进，1–5。中断续跑的回退也使用它 |
 | `confirm_exit` | 退出前确认 |
-| `close_to_tray` | 关闭主界面时回到托盘。窗口隐藏后监控停止采样 |
+| `close_to_tray` | 关闭主界面时回到托盘。窗口隐藏后监控停止采样，测试或测量运行期间除外 |
 | `hide_at_startup` | 开机自启时不显示主界面 |
 | `check_updates` | 启动时自动检查更新 |
 
@@ -154,7 +154,7 @@ AI 只能填写内存页的目标值。写入 BIOS 必须由用户在软件中�
 | 字段 | 说明 |
 | --- | --- |
 | `test`、`cores` | 测试名称、参与的核心（`null` 为全部） |
-| `samples`、`seconds` | 计入的采样数和跨越的秒数。软件窗口隐藏时停止采样，这两项会明显偏小 |
+| `samples`、`seconds` | 计入的采样数和跨越的秒数。软件窗口隐藏时照常采样 |
 | `core_freq` | 每核平均频率 `avg_mhz` |
 | `target_mhz` | FMax 按实际外频换算后的频率 |
 | `avg_temp_c`、`max_temp_c`、`temp_limit_c` | 平均温度、最高温度、温度上限 |

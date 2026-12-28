@@ -201,7 +201,7 @@ internal sealed partial class MainForm : IAiHost
     {
         if (_monitorView?.Latest is not { } s) throw new AiException("no_data", "No monitor data yet.");
         double age = (DateTime.Now - s.Time).TotalSeconds;
-        // The monitor pauses while the window is hidden.
+        // The monitor pauses while the window is hidden and nothing runs.
         return new { age_seconds = Math.Round(age, 1), stale = age > 3 + 3 * AppSettings.Current.MonitorIntervalMs / 1000.0, data = s };
     }
 

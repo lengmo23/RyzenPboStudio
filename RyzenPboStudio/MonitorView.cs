@@ -26,14 +26,16 @@ internal sealed class MonitorView : UserControl
     private const int PtGiveUpMs = 3000; // Consecutive failing windows before acting on a PM Table problem.
     private const int PtMaxRelocates = 2; // Times the PM Table is located again before the problem is reported.
 
-    private Thread? worker;
+    private volatile Thread? worker;
     private volatile bool running;
+    // A stopped loop that is still finishing its round must not go on when a new one starts.
+    private bool Polling => running && worker == Thread.CurrentThread;
     private volatile bool quiet, quietAck;
 
     /// <summary>CPPC MaximumPerformancePercent per slot; all zero when CPPC cannot rank cores.</summary>
     public uint[] CppcPerf { get; private set; } = Array.Empty<uint>();
 
-    /// <summary>Readings of the last poll round; polling stops while the window is hidden. Safe to read from any thread.</summary>
+    /// <summary>Readings of the last poll round; polling stops while the window is hidden, unless a test or measurement runs. Safe to read from any thread.</summary>
     public MonitorSnapshot? Latest => _latest;
     private volatile MonitorSnapshot? _latest;
 
@@ -339,6 +341,15 @@ internal sealed class MonitorView : UserControl
         base.Dispose(disposing);
     }
 
+    /// <summary>Starts or stops the poll loop. Hiding a window raises no VisibleChanged on its child controls, so the
+    /// main window calls this. Readings reach the UI through this control's handle, which a window never shown lacks.</summary>
+    public void SetPolling(bool on)
+    {
+        if (!on) { StopWorker(); return; }
+        if (!IsHandleCreated) CreateHandle();
+        StartWorker();
+    }
+
     private void StartWorker()
     {
         if (worker is { IsAlive: true }) return;
@@ -443,7 +454,7 @@ internal sealed class MonitorView : UserControl
         int ptFails = 0, noVoltWins = 0, ptRelocates = 0;
         bool ptReported = false; // Report once per session.
 
-        while (running)
+        while (Polling)
         {
             // Latched once per round so a round never mixes core-bound and PM-table-only readings
             bool q = quiet;
@@ -511,9 +522,9 @@ internal sealed class MonitorView : UserControl
                     }
                 }
                 Thread.Sleep(40);
-            } while (swWin.ElapsedMilliseconds < windowMs && running);
+            } while (swWin.ElapsedMilliseconds < windowMs && Polling);
 
-            if (!running) break;
+            if (!Polling) break;
 
             // An unreadable PM Table points to the driver; a readable one without the segment to an unsupported layout.
             ptFails = ptSnap == null ? ptFails + 1 : 0;
