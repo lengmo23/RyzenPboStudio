@@ -41,12 +41,20 @@ internal static class VoltageAlign
 
     private const string Mode = "ALIGN", Reason = "voltage-align";
 
-    private static string[] ResultColumns(int startCo)
+    internal static ResultColumn[] ResultColumns(int startCo)
     {
         string start = startCo == 0 ? L.T("all 0") : L.T("start");
         string final = L.T("final");
-        return new[] { "CCD", "Core", L.T("Rank"), L.T("Role"), $"Core VID {start}", $"ΔV {start} (mV)", $"Core VID {final}", $"ΔV {final} (mV)",
-                       L.T("Final CO"), L.T("Note") };
+        string freq = L.T("Frequency (MHz)");
+        const string vid = "Core VID (V)", dv = "ΔV (mV)";
+        return new ResultColumn[]
+        {
+            new("CCD", 40), new("Core", 44, Status: true), new(L.T("Rank"), 48),
+            new(start, 58, freq, Dim: true), new(final, 58, freq),
+            new(start, 54, vid, Dim: true), new(final, 54, vid),
+            new(start, 50, dv, Dim: true), new(final, 50, dv, Status: true),
+            new(L.T("Final CO"), 74), new(L.T("Note"), 160, Status: true),
+        };
     }
 
     private static bool IsBclkRaised(double bclk) => bclk > OcBclkMHz;
@@ -1017,7 +1025,7 @@ internal static class VoltageAlign
                                     HashSet<int> clamped, HashSet<int> stopped, int startCo, ResultsPanel win,
                                     bool cancelled, int iterations = 0, List<string>? frequencyNotes = null)
     {
-        win.SetTable(ResultColumns(startCo), wideLast: true); // Free-text notes occupy the last column.
+        win.SetTable(ResultColumns(startCo));
         var sb = new StringBuilder();
         sb.Append(cancelled
             ? L.T("Voltage Alignment cancelled, current CO kept")
@@ -1059,10 +1067,11 @@ internal static class VoltageAlign
                 ccd.ToString(),
                 s.ToString(),
                 SingleCoreBoost.RankLabel(scb.CcdRank(s)),
-                isTarget ? L.T("Ref") : "",
+                r0 is { Valid: true } ? $"{r0.Freq:F0}" : "-",
+                r1 is { Valid: true } ? $"{r1.Freq:F0}" : "-",
                 r0 is { Valid: true } ? $"{r0.AlignV:F3}" : "-",
-                dv0 is { } x0 ? $"{x0 * 1000:F1}" : "-",
                 r1 is { Valid: true } ? $"{r1.AlignV:F3}" : "-",
+                dv0 is { } x0 ? $"{x0 * 1000:F1}" : "-",
                 dv1 is { } x1 ? $"{x1 * 1000:F1}" : "-",
                 offsets[s].ToString(),
                 note,

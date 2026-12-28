@@ -3,6 +3,11 @@ using System.Drawing.Drawing2D;
 
 namespace RyzenPboStudio;
 
+/// <summary>Result table column. Weight is its share of the table width; adjacent columns with the same Group share a
+/// title above their headers. Dim marks secondary values. A row color applies to the Status columns only, or to the
+/// whole row when the table has none.</summary>
+internal sealed record ResultColumn(string Header, float Weight = 100, string? Group = null, bool Dim = false, bool Status = false);
+
 /// <summary>Result table for Single Core Boost and voltage alignment, with a switch to the run log, hosted on the
 /// TESTING page. Every public method except Begin may be called from the worker thread.</summary>
 internal sealed class ResultsPanel : Panel
@@ -16,7 +21,8 @@ internal sealed class ResultsPanel : Panel
     private PageFade? _fade;
     private Font? _gridHdrFont;
     private Font? _gridCellFont;
-    private const int GridRowH = 26, GridHeaderH = 36;
+    private const int GridRowH = 26, GridHeaderH = 36, GroupedHeaderH = 44;
+    private IReadOnlyList<ResultColumn> _columns = Array.Empty<ResultColumn>();
 
     /// <summary>Toolbar hosting the Single Core Boost and voltage alignment triggers; shown with the result table.</summary>
     public FlowLayoutPanel HeaderActions { get; }
@@ -147,6 +153,8 @@ internal sealed class ResultsPanel : Panel
         };
         typeof(DataGridView).GetProperty("DoubleBuffered", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)?.SetValue(grid, true);
 
+        grid.Paint += (_, e) => DrawGroupTitles(e.Graphics);
+
         summary = new TextBox
         {
             Dock = DockStyle.Fill,
@@ -273,7 +281,7 @@ internal sealed class ResultsPanel : Panel
         float px = k * MainForm.SystemDpi / 96f;   // fonts are sized relative to the system DPI
         grid.RowTemplate.Height = (int)Math.Round(GridRowH * px);
         foreach (DataGridViewRow row in grid.Rows) row.Height = grid.RowTemplate.Height;
-        grid.ColumnHeadersHeight = (int)Math.Round(GridHeaderH * px);
+        SizeHeader();
         oldHdr?.Dispose();
         oldCell?.Dispose();
     }
@@ -306,6 +314,7 @@ internal sealed class ResultsPanel : Panel
         if (!IsHandleCreated) CreateHandle();
         status.Text = L.T("Preparing…");
         status.ForeColor = Theme.Warn;
+        _columns = Array.Empty<ResultColumn>();
         grid.Rows.Clear();
         grid.Columns.Clear();
         summary.Clear();
@@ -324,24 +333,67 @@ internal sealed class ResultsPanel : Panel
 
     public void SetStatus(string text) => Post(() => status.Text = text);
 
-    /// <summary>Replaces the columns and clears all rows. wideLast doubles the last column for free text.</summary>
-    public void SetTable(IReadOnlyList<string> columns, bool wideLast = false) => Post(() =>
+    /// <summary>Replaces the columns and clears all rows.</summary>
+    public void SetTable(IReadOnlyList<string> columns) => SetTable(columns.Select(c => new ResultColumn(c)).ToList());
+
+    public void SetTable(IReadOnlyList<ResultColumn> columns) => Post(() =>
     {
         grid.Rows.Clear();
         grid.Columns.Clear();
-        for (int i = 0; i < columns.Count; i++)
-            grid.Columns.Add(new DataGridViewTextBoxColumn
+        _columns = columns;
+        foreach (var c in columns)
+        {
+            var col = new DataGridViewTextBoxColumn
             {
-                HeaderText = columns[i],
+                HeaderText = c.Header,
                 SortMode = DataGridViewColumnSortMode.NotSortable,
-                FillWeight = wideLast && i == columns.Count - 1 ? 200 : 100,
-            });
+                FillWeight = c.Weight,
+            };
+            if (c.Group != null) col.HeaderCell.Style.Alignment = DataGridViewContentAlignment.BottomCenter;
+            grid.Columns.Add(col);
+        }
+        SizeHeader();
     });
+
+    private void SizeHeader()
+    {
+        float px = Theme.FontScale(Font.Size, 9f) * MainForm.SystemDpi / 96f;
+        bool grouped = _columns.Any(c => c.Group != null);
+        grid.ColumnHeadersHeight = (int)Math.Round((grouped ? GroupedHeaderH : GridHeaderH) * px);
+        var pad = new Padding(0, 0, 0, (int)Math.Round(4 * px));
+        for (int i = 0; i < _columns.Count; i++)
+            if (_columns[i].Group != null) grid.Columns[i].HeaderCell.Style.Padding = pad;
+    }
+
+    /// <summary>Group titles over the upper half of their columns' headers, each underlined across its columns.</summary>
+    private void DrawGroupTitles(Graphics g)
+    {
+        for (int i = 0, end; i < _columns.Count; i = end)
+        {
+            end = i + 1;
+            if (_columns[i].Group is not { } title) continue;
+            while (end < _columns.Count && _columns[end].Group == title) end++;
+            var r = Rectangle.Union(grid.GetCellDisplayRectangle(i, -1, false), grid.GetCellDisplayRectangle(end - 1, -1, false));
+            r.Height /= 2;
+            TextRenderer.DrawText(g, title, _gridHdrFont, r, Theme.TextHi,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine
+                | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
+            int inset = r.Height / 3;
+            using var line = new SolidBrush(Theme.SpinBorder);
+            g.FillRectangle(line, r.X + inset, r.Bottom, r.Width - 2 * inset, Theme.Stroke(Theme.ScaleOf(this)));
+        }
+    }
 
     public void AddRow(IReadOnlyList<string> cells, Color? fore = null) => Post(() =>
     {
         int i = grid.Rows.Add(cells.Cast<object>().ToArray());
-        if (fore is { } c) grid.Rows[i].DefaultCellStyle.ForeColor = c;
+        bool byColumn = _columns.Any(c => c.Status);
+        if (!byColumn && fore is { } rowColor) grid.Rows[i].DefaultCellStyle.ForeColor = rowColor;
+        for (int k = 0; k < _columns.Count; k++)
+        {
+            Color? cell = byColumn && _columns[k].Status && fore != null ? fore : _columns[k].Dim ? Theme.TextMid : null;
+            if (cell is { } c) grid.Rows[i].Cells[k].Style.ForeColor = c;
+        }
         try { grid.FirstDisplayedScrollingRowIndex = i; }
         catch (InvalidOperationException) { }   // no room to display rows
     });
