@@ -150,18 +150,18 @@ internal sealed partial class MainForm
                              _bootReportError ? ToolTipIcon.Warning : ToolTipIcon.Info);
     }
 
-    /// <summary>Checks the saved Per-Core Limit every few seconds while the startup switch is on and the limit
-    /// window is closed, and writes back MaxPerf values Windows replaced (power plan switch, AC/DC, resume).</summary>
+    /// <summary>Refresh saved limits even when automatic reapplication is off.</summary>
     private void InitLimitGuard()
     {
         _limitGuardTimer.Tick += async (_, _) =>
         {
-            if (_limitGuardBusy || CppcLimit.GuardPaused || !AutoStart.LimitApplyEnabled) return;
+            if (_limitGuardBusy || CppcLimit.GuardPaused || !CppcLimit.HasProfiles) return;
             if (_autostartLaunch && !_bootSequenceDone) return;   // the startup sequence writes the limit after PBO
             _limitGuardBusy = true;
             try
             {
-                if (await Task.Run(CppcLimit.ReapplyIfChanged) && !IsDisposed) _monitorView?.RefreshFreqLimits();
+                if (AutoStart.LimitApplyEnabled) await Task.Run(CppcLimit.ReapplyIfChanged);
+                if (!IsDisposed && !CppcLimit.GuardPaused) _monitorView?.RefreshFreqLimits();
             }
             catch (Exception e) { Log.Write(L.F("Frequency limit error: {0}", e.Message), "ERROR"); }
             finally { _limitGuardBusy = false; }

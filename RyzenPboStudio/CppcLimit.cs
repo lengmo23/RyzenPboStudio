@@ -8,8 +8,7 @@ namespace RyzenPboStudio;
 /// <summary>Per-CCD frequency limit through the CPPC request MSR. Only MaxPerf (CPPC_REQ[7:0]) is written, on every
 /// SMT thread of a core; the limit is volatile and Windows restores the default after a restart, so the saved limit
 /// can be written again by the logon autostart.
-/// One MaxPerf gives the same clock on every core of a CCD; it is found by measuring the CCD with processor idle
-/// disabled, so every core runs at its allowed clock without a synthetic load.</summary>
+/// Calibration measures the CCD with processor idle disabled, respecting each thread's prior ceiling.</summary>
 internal static class CppcLimit
 {
     private const uint CapMsr = 0xC00102B0;      // CPPC_CAP1: [7:0] Lowest, [23:16] Nominal, [31:24] Highest
@@ -22,6 +21,7 @@ internal static class CppcLimit
     private const int SettleMs = 800, SampleMs = 1500, FrameMs = 100;
 
     private static bool? _supported;
+    private static readonly DateTime BootUtc = DateTime.UtcNow.AddMilliseconds(-Environment.TickCount64);
 
     /// <summary>One CPU thread's CPPC fields.</summary>
     public readonly record struct ThreadPerf(int Logical, int Highest, int Nominal, int Lowest, int MinPerf, int MaxPerf);
@@ -29,18 +29,36 @@ internal static class CppcLimit
     /// <summary>Result of one core: final MaxPerf and the frequency measured with it (NaN when not measured).</summary>
     public readonly record struct CoreResult(int Slot, int Perf, int Highest, double MHz);
 
-    private sealed class Entry
+    internal sealed class Entry
     {
         [JsonPropertyName("ccd")] public int Ccd { get; set; }
         [JsonPropertyName("target_mhz")] public int TargetMHz { get; set; }
+        [JsonPropertyName("measured_mhz"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool MeasuredMHz { get; set; }
         /// <summary>Logical CPU → MaxPerf written by the limit.</summary>
         [JsonPropertyName("applied")] public Dictionary<int, int> Applied { get; set; } = new();
-        /// <summary>AI limits only: MaxPerf of the threads that were limited before; the others go back to Highest.</summary>
+        /// <summary>MaxPerf before our first change. Older manual profiles have no baseline.</summary>
         [JsonPropertyName("before"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public Dictionary<int, int>? Before { get; set; }
+        [JsonPropertyName("applied_utc")] public DateTime? AppliedUtc { get; set; }
         /// <summary>AI limits only: written again at startup like the user's.</summary>
         [JsonPropertyName("startup"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] public bool Startup { get; set; }
         /// <summary>AI limits on single cores only: slot → measured MHz of every core; target_mhz is then the highest of them.</summary>
         [JsonPropertyName("core_mhz"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public Dictionary<int, int>? CoreMHz { get; set; }
+
+        // CPPC requests are volatile. Keep the target for startup, never carry ownership across a reboot.
+        internal void CheckBoot(DateTime boot)
+        {
+            if (AppliedUtc < boot) Before = null;
+        }
+
+        internal bool Owns(int lp, int current) =>
+            Applied.TryGetValue(lp, out int set) && set == current && Before?.GetValueOrDefault(lp) > set;
+
+        internal bool Matches(Func<int, ThreadPerf?> read) =>
+            Applied.Count > 0 && Applied.Keys.All(lp => read(lp) is { } t && t.MaxPerf < t.Highest && Owns(lp, t.MaxPerf));
+
+        // A later firmware/power-policy change supersedes our write. Never undo someone else's value.
+        internal int Original(ThreadPerf t) => Owns(t.Logical, t.MaxPerf)
+            ? Math.Min(Before![t.Logical], t.Highest) : t.MaxPerf;
     }
 
     private static string FilePath => Path.Combine(Workspace.ProfilesDir, "cppc_limit.json");
@@ -123,7 +141,7 @@ internal static class CppcLimit
 
     /// <summary>Writes MaxPerf on one thread, keeping the other CPPC_REQ fields, and verifies the readback.
     /// Refused when CPPC is off or perf is outside [MinPerf, Highest].</summary>
-    private static bool WriteThread(int lp, int perf)
+    private static bool WriteThread(int lp, int perf, int? expected = null)
     {
         lock (RyzenSmu.IoLock)
         {
@@ -131,7 +149,9 @@ internal static class CppcLimit
             if (Read(lp, CapMsr) is not { } cap || Read(lp, ReqMsr) is not { } req) return false;
             int highest = (int)(cap >> 24) & 0xFF, minPerf = (int)(req >> 8) & 0xFF;
             if (perf <= 0 || perf < minPerf || perf > highest) return false;
-            if ((int)(req & 0xFF) == perf) return true;
+            int current = (int)(req & 0xFF);
+            if (expected.HasValue && current != expected) return false;
+            if (current == perf) return true;
 
             ulong v = (req & ~0xFFUL) | (uint)perf;
             try
@@ -143,46 +163,83 @@ internal static class CppcLimit
         }
     }
 
-    /// <summary>Writes MaxPerf on every thread of the given logical CPUs; false at the first failure.</summary>
-    private static bool WriteAll(IEnumerable<int> lps, int perf) => lps.All(lp => WriteThread(lp, perf));
-
     // ---------- persisted state ----------
 
     private static List<Entry> LoadEntries(string path)
     {
         try
         {
-            if (File.Exists(path))
-                return JsonSerializer.Deserialize<List<Entry>>(File.ReadAllText(path)) ?? new List<Entry>();
+            if (File.Exists(path) && JsonSerializer.Deserialize<List<Entry>>(File.ReadAllText(path)) is { } entries)
+            {
+                foreach (var e in entries) e.CheckBoot(BootUtc);
+                return entries;
+            }
         }
-        catch { /* The file only names the target MHz; whether a limit is in effect is read from the MSRs. */ }
+        catch { /* An unreadable profile cannot establish ownership. */ }
         return new List<Entry>();
     }
 
-    private static void SaveEntries(string path, List<Entry> list)
+    private static bool SaveEntries(string path, List<Entry> list)
     {
         try
         {
-            if (list.Count == 0) { File.Delete(path); return; }
+            if (list.Count == 0) { File.Delete(path); return true; }
+            Directory.CreateDirectory(Workspace.ProfilesDir);
             DurableIO.WriteAllText(path, JsonSerializer.Serialize(list, new JsonSerializerOptions { WriteIndented = true }));
+            return true;
         }
         catch (Exception e)
         {
             Log.Write(L.F("Failed to save the frequency limit state: {0}", e.Message), "WARN");
+            return false;
         }
     }
 
+    public static bool HasProfiles => File.Exists(FilePath) || File.Exists(AiFilePath);
+
+    private static Entry? Saved(string path, int ccd) => LoadEntries(path).FirstOrDefault(e => e.Ccd == ccd);
+    public static bool HasSavedLimit(int ccd) => Saved(FilePath, ccd) != null || HasAiLimit(ccd);
+
     /// <summary>Limits the startup apply writes: the user's, and AI's marked for startup on other CCDs.</summary>
-    private static List<Entry> StartupEntries()
+    private static List<(string Path, Entry Limit)> StartupEntries()
     {
         var user = LoadEntries(FilePath);
-        return user.Concat(LoadEntries(AiFilePath).Where(e => e.Startup && user.All(u => u.Ccd != e.Ccd)))
-                   .Where(e => e.Applied.Count > 0).OrderBy(e => e.Ccd).ToList();
+        var ai = LoadEntries(AiFilePath).Where(e => e.Startup && user.All(u => u.Ccd != e.Ccd));
+        return user.Select(e => (Path: FilePath, Limit: e)).Concat(ai.Select(e => (Path: AiFilePath, Limit: e)))
+                   .Where(x => x.Limit.Applied.Count > 0).OrderBy(x => x.Limit.Ccd).ToList();
     }
 
     /// <summary>A core of the CCD has MaxPerf below its Highest.</summary>
     public static bool IsLimited(int ccd) =>
         Slots(ccd).SelectMany(LogicalOf).Any(lp => ReadThread(lp) is { } t && t.MaxPerf < t.Highest);
+
+    // Match saved limits against the same per-thread reading used to detect external caps.
+    internal static LimitReading? ReadForDisplay(int ccd)
+    {
+        var threads = new Dictionary<int, ThreadPerf>();
+        var limited = new List<int>();
+        var cores = new List<int>();
+        foreach (int slot in Slots(ccd))
+        {
+            var lps = LogicalOf(slot);
+            if (lps.Count == 0) return null;
+            bool capped = false;
+            foreach (int lp in lps)
+            {
+                if (ReadThread(lp) is not { } t || t.Highest <= 0 || t.MaxPerf <= 0) return null;
+                threads[lp] = t;
+                capped |= t.MaxPerf < t.Highest;
+            }
+            cores.Add(threads[lps[0]].MaxPerf);
+            if (capped) limited.Add(slot);
+        }
+        if (threads.Count == 0) return null;
+        var user = Saved(FilePath, ccd);
+        var ai = Saved(AiFilePath, ccd);
+        ThreadPerf? FromSample(int lp) => threads.TryGetValue(lp, out var t) ? t : null;
+        var active = user?.Matches(FromSample) == true ? user : ai?.Matches(FromSample) == true ? ai : null;
+        return new(threads.Values.Select(t => t.MaxPerf).ToArray(), limited.ToArray(), active, user != null || ai != null, cores.ToArray());
+    }
 
     /// <summary>Target MHz saved for the limit in effect on a CCD, or null when the saved MaxPerf values no longer
     /// match the MSRs (restart, or Windows rewrote them). The record is kept for the startup apply.</summary>
@@ -195,15 +252,16 @@ internal static class CppcLimit
 
     private static int? LiveTarget(string path, int ccd)
     {
-        var e = LoadEntries(path).FirstOrDefault(x => x.Ccd == ccd);
+        var e = Saved(path, ccd);
         if (e == null) return null;
-        bool live = e.Applied.Count > 0 && e.Applied.All(kv => ReadThread(kv.Key) is { } t && t.MaxPerf == kv.Value);
-        return live ? e.TargetMHz : null;
+        var lps = Slots(ccd).SelectMany(LogicalOf).ToHashSet();
+        return e.Applied.Keys.All(lps.Contains) && e.Matches(ReadThread) ? e.TargetMHz : null;
     }
 
     /// <summary>"CCD1 5000 MHz"; slower cores follow when single cores are limited: "CCD1 5450 MHz (Core 08 4800 MHz)".</summary>
     private static string Describe(Entry e)
     {
+        if (e.TargetMHz <= 0) return $"CCD{e.Ccd} MaxPerf {e.Applied.Values.Max()}";
         var slow = e.CoreMHz?.Where(c => c.Value < e.TargetMHz - ToleranceMHz).OrderBy(c => c.Key)
                              .Select(c => $"Core {c.Key:D2} {c.Value} MHz").ToList();
         return $"CCD{e.Ccd} {e.TargetMHz} MHz" + (slow is { Count: > 0 } ? $" ({string.Join(", ", slow)})" : "");
@@ -213,12 +271,26 @@ internal static class CppcLimit
     public static string? SavedSummary()
     {
         var list = StartupEntries();
-        return list.Count == 0 ? null : string.Join(", ", list.Select(Describe));
+        return list.Count == 0 ? null : string.Join(", ", list.Select(x => Describe(x.Limit)));
     }
 
-    /// <summary>Writes every saved limit again (logon autostart). A record whose logical CPUs no longer belong to its
-    /// CCD is skipped. False when anything failed (logged).</summary>
-    public static bool ApplySaved()
+    /// <summary>Limits in effect for the log: this program's by their MHz, any other cap by its MaxPerf. Null without CPPC.</summary>
+    public static string? ActiveSummary()
+    {
+        if (!IsSupported) return null;
+        var parts = new List<string>();
+        for (int ccd = 0; ccd < RyzenSmu.SharedCpu.info.topology.ccds; ccd++)
+        {
+            if (Slots(ccd).Count == 0) continue;
+            if (ReadForDisplay(ccd) is not { } r) parts.Add($"CCD{ccd} {L.T("not read")}");
+            else if (r.Active is { } e) parts.Add(Describe(e));
+            else if (r.LimitedSlots.Length > 0) parts.Add($"CCD{ccd} MaxPerf {r.Requests.Min()} ({L.T("External limit detected")})");
+        }
+        return parts.Count > 0 ? string.Join(", ", parts) : L.T("No limit in effect");
+    }
+
+    /// <summary>True when applied, null when a platform cap took priority, false on an error.</summary>
+    public static bool? ApplySaved()
     {
         var list = StartupEntries();
         if (list.Count == 0)
@@ -231,35 +303,97 @@ internal static class CppcLimit
             Log.Write(L.T("Startup Per-Core Limit: CPPC is not available, skipped"), "WARN");
             return false;
         }
-        bool ok = true;
-        foreach (var e in list)
+        bool? ok = true;
+        foreach (var (path, e) in list)
         {
-            var lps = Slots(e.Ccd).SelectMany(LogicalOf).ToHashSet();
-            bool done = e.Applied.Keys.All(lps.Contains) && e.Applied.All(kv => WriteThread(kv.Key, kv.Value));
-            Log.Write(done ? L.F("Startup Per-Core Limit CCD{0}: {1} MHz", e.Ccd, e.TargetMHz)
-                           : L.F("Startup Per-Core Limit CCD{0}: write failed", e.Ccd), done ? "INFO" : "ERROR");
+            bool? done = Reapply(path, e, true, out _);
+            if (done == null) Log.Write($"CCD{e.Ccd} · " + L.T("Saved limit inactive"), "WARN");
+            else if (!done.Value) Log.Write(L.F("Startup Per-Core Limit CCD{0}: write failed", e.Ccd), "ERROR");
+            else Log.Write(e.TargetMHz > 0 ? L.F("Startup Per-Core Limit CCD{0}: {1} MHz", e.Ccd, e.TargetMHz)
+                                           : L.T("Startup Per-Core Limit") + " · " + Describe(e));
             ok &= done;
         }
         return ok;
     }
 
-    /// <summary>Sets every thread of the CCD back to MaxPerf = Highest.</summary>
-    public static bool Remove(int ccd)
+    // CheckBoot discards last boot's baseline. Within this boot keep the tighter ceiling even on re-login.
+    internal static int? ReapplyCeiling(int current, int target, int? original)
     {
-        bool ok = true;
-        foreach (int lp in Slots(ccd).SelectMany(LogicalOf))
-            ok &= ReadThread(lp) is { } t && WriteThread(lp, t.Highest);
-        Drop(FilePath, ccd);
-        Drop(AiFilePath, ccd);
+        if (current <= target) return null;
+        return Math.Min(current, original ?? current);
+    }
+
+    private static bool? Reapply(string path, Entry e, bool startup, out bool changed)
+    {
+        changed = false;
+        var lps = Slots(e.Ccd).SelectMany(LogicalOf).ToHashSet();
+        if (!e.Applied.Keys.All(lps.Contains)) return false;
+        var writes = new Dictionary<int, int>();
+        bool updated = false, matched = true;
+        foreach (var (lp, target) in e.Applied)
+        {
+            if (ReadThread(lp) is not { } t) return false;
+            int? prior = e.Before != null && e.Before.TryGetValue(lp, out int cap) ? cap : null;
+            if (ReapplyCeiling(t.MaxPerf, target, prior) is not int ceiling)
+            {
+                matched &= e.Owns(lp, t.MaxPerf);
+                continue;
+            }
+            writes[lp] = t.MaxPerf;
+            if (ceiling == prior) continue;
+            (e.Before ??= new())[lp] = ceiling;
+            updated = true;
+        }
+        if (writes.Count == 0) return matched ? true : null;
+        if (!startup && GuardPaused) return false;
+        if (updated && !Store(path, e)) return false;
+        foreach (var (lp, current) in writes)
+        {
+            if ((!startup && GuardPaused) || !WriteThread(lp, e.Applied[lp], current)) return false;
+            changed = true;
+        }
+        return matched ? e.Matches(ReadThread) : null;
+    }
+
+    private static bool Store(string path, Entry e)
+    {
+        e.AppliedUtc = DateTime.UtcNow;
+        var list = LoadEntries(path);
+        list.RemoveAll(x => x.Ccd == e.Ccd);
+        if (e.Applied.Count > 0) list.Add(e);
+        return SaveEntries(path, list);
+    }
+
+    public static bool Remove(int ccd) => Remove(ccd, FilePath) && Remove(ccd, AiFilePath);
+
+    private static bool Remove(int ccd, string path)
+    {
+        var e = Saved(path, ccd);
+        if (e == null) return true;
+        var lps = Slots(ccd).SelectMany(LogicalOf).ToHashSet();
+        bool ok = e.Applied.Keys.All(lps.Contains) && RestoreOwned(e, ReadThread, WriteThread);
+        if (ok) ok = Drop(path, ccd);
         Log.Write(ok ? L.F("CCD{0} frequency limit removed", ccd) : L.F("CCD{0}: failed to remove the frequency limit", ccd),
                   ok ? "INFO" : "ERROR");
         return ok;
     }
 
-    private static void Drop(string path, int ccd)
+    internal static bool RestoreOwned(Entry e, Func<int, ThreadPerf?> read, Func<int, int, int?, bool> write)
+    {
+        bool ok = true;
+        foreach (int lp in e.Applied.Keys)
+        {
+            if (read(lp) is not { } t) { ok = false; continue; }
+            int original = e.Original(t);
+            if (original != t.MaxPerf) ok &= write(lp, original, t.MaxPerf);
+        }
+        return ok;
+    }
+
+    private static bool Drop(string path, int ccd)
     {
         var list = LoadEntries(path);
-        if (list.RemoveAll(x => x.Ccd == ccd) > 0) SaveEntries(path, list);
+        return list.RemoveAll(x => x.Ccd == ccd) == 0 || SaveEntries(path, list);
     }
 
     // ---------- limits set by AI ----------
@@ -273,41 +407,7 @@ internal static class CppcLimit
 
     public static bool HasAiLimit(int ccd) => LoadEntries(AiFilePath).Any(e => e.Ccd == ccd);
 
-    /// <summary>What the CCD returns to when AI's limit is undone: the state AI found, or the current one before its first limit.</summary>
-    public static Dictionary<int, (int MaxPerf, int Highest)>? BeforeAiLimit(int ccd)
-    {
-        var lps = Slots(ccd).SelectMany(LogicalOf).ToHashSet();
-        var now = Snapshot()?.Where(t => lps.Contains(t.Key)).ToDictionary(t => t.Key, t => t.Value);
-        if (now == null || now.Count != lps.Count) return null;
-        if (LoadEntries(AiFilePath).FirstOrDefault(e => e.Ccd == ccd) is not { } own) return now;
-        return now.ToDictionary(t => t.Key, t => (own.Before?.GetValueOrDefault(t.Key, t.Value.Highest) ?? t.Value.Highest, t.Value.Highest));
-    }
-
-    /// <summary>Records the limit now in the MSRs as AI's. One marked for startup stays marked.
-    /// With <paramref name="cores"/>, the result of a run on single cores, their measured clocks are kept too.</summary>
-    public static void SaveAiLimit(int ccd, int mhz, Dictionary<int, (int MaxPerf, int Highest)> before, List<CoreResult>? cores = null)
-    {
-        var measured = cores?.Where(c => c.MHz > 0).ToDictionary(c => c.Slot, c => (int)Math.Round(c.MHz));
-        if (measured is { Count: 0 }) measured = null;
-        if (measured != null) mhz = measured.Values.Max();
-        var list = LoadEntries(AiFilePath);
-        bool startup = list.Any(x => x.Ccd == ccd && x.Startup);
-        list.RemoveAll(x => x.Ccd == ccd);
-        list.Add(new Entry
-        {
-            Ccd = ccd, TargetMHz = mhz, Startup = startup, CoreMHz = measured,
-            Applied = before.Keys.Select(ReadThread).OfType<ThreadPerf>().ToDictionary(t => t.Logical, t => t.MaxPerf),
-            Before = before.Where(t => t.Value.MaxPerf < t.Value.Highest).ToDictionary(t => t.Key, t => t.Value.MaxPerf),
-        });
-        SaveEntries(AiFilePath, list);
-    }
-
-    public static bool UndoAiLimit(int ccd)
-    {
-        bool ok = BeforeAiLimit(ccd) is { } before && RestoreSnapshot(before, L.F("CCD{0} Per-Core Limit", ccd));
-        if (ok) Drop(AiFilePath, ccd);
-        return ok;
-    }
+    public static bool UndoAiLimit(int ccd) => Remove(ccd, AiFilePath);
 
     /// <summary>Includes AI's limits now in effect in the startup apply, or leaves all of them out.</summary>
     public static void SetAiStartup(bool on)
@@ -327,19 +427,24 @@ internal static class CppcLimit
         return map;
     }
 
-    /// <summary>Writes back the MaxPerf values from <paramref name="before"/> that changed since, so a board-set limit
-    /// (e.g. ASUS) survives an Fmax / PPT write: a limited thread gets its exact MaxPerf again, an unlimited one its
-    /// current Highest. Logs under <paramref name="context"/>; false when a write failed.</summary>
+    public static bool CompleteSnapshot(Dictionary<int, (int MaxPerf, int Highest)>? snapshot) =>
+        snapshot == null || snapshot.Count > 0 && AllThreads().All(snapshot.ContainsKey);
+
+    /// <summary>Reinstate caps lost during a PBO write without raising a newer, tighter platform limit.</summary>
     public static bool RestoreSnapshot(Dictionary<int, (int MaxPerf, int Highest)> before, string context)
+        => RestoreSnapshot(before, context, ReadThread, WriteThread);
+
+    internal static bool RestoreSnapshot(Dictionary<int, (int MaxPerf, int Highest)> before, string context,
+                                         Func<int, ThreadPerf?> read, Func<int, int, int?, bool> write)
     {
         int rewritten = 0;
         bool ok = true;
         foreach (var (lp, (maxPerf, highest)) in before)
         {
-            if (ReadThread(lp) is not { } now) { ok = false; continue; }
-            int want = maxPerf < highest ? maxPerf : now.Highest;
-            if (now.MaxPerf == want) continue;
-            if (WriteThread(lp, want)) rewritten++;
+            if (read(lp) is not { } now) { ok = false; continue; }
+            int want = maxPerf < highest ? Math.Min(maxPerf, now.Highest) : now.Highest;
+            if (now.MaxPerf <= want) continue;
+            if (write(lp, want, now.MaxPerf)) rewritten++;
             else ok = false;
         }
         if (!ok) Log.Write(L.F("{0}: failed to restore CPPC MaxPerf to the values before the PBO write", context), "ERROR");
@@ -357,167 +462,177 @@ internal static class CppcLimit
 
     private static readonly HashSet<int> GuardFailed = new();   // CCDs whose rewrite failed, logged once
 
-    /// <summary>Writes a saved limit again on the threads where Windows replaced its MaxPerf (power plan switch,
-    /// AC/DC, resume). True when anything was rewritten.</summary>
-    public static bool ReapplyIfChanged()
+    /// <summary>Reapply saved caps only where the current request is higher.</summary>
+    public static void ReapplyIfChanged()
     {
-        if (GuardPaused || !IsSupported) return false;
-        bool any = false;
-        foreach (var e in StartupEntries())
+        if (GuardPaused || !IsSupported) return;
+        foreach (var (path, e) in StartupEntries())
         {
-            var changed = e.Applied.Where(kv => ReadThread(kv.Key) is { } t && t.MaxPerf != kv.Value).ToList();
-            if (changed.Count == 0 || GuardPaused) continue;
-            bool ok = changed.All(kv => WriteThread(kv.Key, kv.Value));
-            if (ok)
+            if (GuardPaused) break;
+            bool? ok = Reapply(path, e, false, out bool changed);
+            if (ok != false)
             {
                 GuardFailed.Remove(e.Ccd);
-                Log.Write(L.F("CCD{0}: CPPC MaxPerf was changed by the system, limit written again", e.Ccd));
-                any = true;
+                if (ok == true && changed) Log.Write(L.F("CCD{0}: CPPC MaxPerf was changed by the system, limit written again", e.Ccd));
             }
             else if (GuardFailed.Add(e.Ccd))
             {
                 Log.Write(L.F("CCD{0}: failed to write the limit again", e.Ccd), "ERROR");
             }
         }
-        return any;
     }
 
     // ---------- calibration ----------
 
-    /// <summary>One core's CPPC range over all its threads.</summary>
-    private sealed record CoreRange(int Slot, List<int> Lps, int Highest, int MinPerf, int Lowest, int Nominal)
+    private sealed record CoreRange(int Slot, List<int> Lps, int Highest, int Lo, int Hi, int Nominal)
     {
-        public int Lo => Math.Min(Highest, Math.Max(1, Math.Max(MinPerf, Lowest)));
-        public int Clamp(int perf) => Math.Clamp(perf, Lo, Highest);
+        public int Clamp(int perf) => Math.Clamp(perf, Lo, Hi);
     }
 
-    /// <summary>One core's MaxPerf range and the value now on its first thread.</summary>
-    public readonly record struct CorePerf(int Slot, int Lo, int Hi, int Current);
+    /// <summary>Hi is the editable ceiling. Highest is the hardware capability shown in the table.</summary>
+    public readonly record struct CorePerf(int Slot, int Lo, int Hi, int Highest, int Current);
 
-    /// <summary>A CCD's cores, their MaxPerf before the run, and the MaxPerf range shared by the CCD.</summary>
-    private sealed record CcdState(List<CoreRange> Cores, Dictionary<int, int> Before, int Lo, int Hi, int Nominal);
-
-    private static CcdState? ReadCcd(int ccd)
+    // Before belongs to this operation (cancel/rollback), Original to the first takeover (Restore default).
+    private sealed record CcdState(List<CoreRange> Cores, Dictionary<int, int> Before, Dictionary<int, int> Original,
+                                   int Lo, int Hi, int Nominal)
     {
+        public Dictionary<int, int> Last { get; } = new(Before);
+    }
+
+    internal static int EditableMax(ThreadPerf t, Entry? user, Entry? ai, Dictionary<int, int>? opening)
+    {
+        int lp = t.Logical;
+        int cap = user?.Owns(lp, t.MaxPerf) == true ? user.Original(t) : ai?.Original(t) ?? t.MaxPerf;
+        // Disabling processor idle on dialog open can reapply the power plan.
+        opening?.TryAdd(lp, cap);
+        return opening == null ? cap : Math.Min(cap, opening[lp]);
+    }
+
+    private static CcdState? ReadCcd(int ccd, Dictionary<int, int>? opening, bool fromAi = false)
+    {
+        var user = fromAi ? null : Saved(FilePath, ccd);
+        var ai = Saved(AiFilePath, ccd);
+        var before = new Dictionary<int, int>();
+        var original = new Dictionary<int, int>();
         var cores = new List<CoreRange>();
         foreach (int slot in Slots(ccd))
         {
             var lps = LogicalOf(slot);
-            var ts = lps.Select(ReadThread).ToList();
-            if (lps.Count == 0 || ts.Any(t => t == null))
+            var ts = lps.Select(ReadThread).OfType<ThreadPerf>().ToList();
+            if (lps.Count == 0 || ts.Count != lps.Count)
             {
                 Log.Write(L.F("CCD{0}: cannot read the CPPC registers", ccd), "ERROR");
                 return null;
             }
-            cores.Add(new CoreRange(slot, lps, ts.Min(t => t!.Value.Highest), ts.Max(t => t!.Value.MinPerf),
-                                    ts.Max(t => t!.Value.Lowest), ts[0]!.Value.Nominal));
+            foreach (var t in ts)
+            {
+                int lp = t.Logical;
+                before[lp] = t.MaxPerf;
+                original[lp] = EditableMax(t, user, ai, opening);
+            }
+            int lo = ts.Max(t => Math.Max(1, Math.Max(t.MinPerf, t.Lowest)));
+            int hi = ts.Min(t => Math.Min(original[t.Logical], t.Highest));
+            if (hi < lo)
+            {
+                Log.Write(L.F("CCD{0}: invalid CPPC range", ccd), "ERROR");
+                return null;
+            }
+            cores.Add(new CoreRange(slot, lps, ts.Min(t => t.Highest), lo, hi, ts[0].Nominal));
         }
         if (cores.Count == 0) return null;
-        int lo = cores.Max(c => Math.Max(1, Math.Max(c.MinPerf, c.Lowest)));
-        int hi = cores.Max(c => c.Highest);
-        if (hi < lo)
-        {
-            Log.Write(L.F("CCD{0}: invalid CPPC range", ccd), "ERROR");
-            return null;
-        }
-        var before = cores.SelectMany(c => c.Lps).ToDictionary(lp => lp, lp => ReadThread(lp)!.Value.MaxPerf);
-        return new CcdState(cores, before, lo, hi, cores[0].Nominal);
+        return new CcdState(cores, before, original, cores.Max(c => c.Lo), cores.Max(c => c.Hi), cores[0].Nominal);
     }
 
-    /// <summary>Per-core MaxPerf ranges and current values of a CCD, in slot order, or null.</summary>
-    public static List<CorePerf>? CorePerfs(int ccd)
+    public static List<CorePerf>? CorePerfs(int ccd, Dictionary<int, int> opening)
     {
-        if (ReadCcd(ccd) is not { } st) return null;
-        return st.Cores.Select(c => new CorePerf(c.Slot, c.Lo, c.Highest, st.Before[c.Lps[0]])).ToList();
+        if (ReadCcd(ccd, opening) is not { } st) return null;
+        return st.Cores.Select(c => new CorePerf(c.Slot, c.Lo, c.Hi, c.Highest, st.Before[c.Lps[0]])).ToList();
     }
 
-    /// <summary>Disables processor idle, then searches the highest MaxPerf (written to every core of the CCD) whose
-    /// measured clock stays within the target, and leaves it applied. Idle is restored afterwards; on cancel or failure
-    /// the CCD also returns to its MaxPerf values from before the run. Returns one result per core, or null.
-    /// With <paramref name="ceiling"/>, a Snapshot, no core goes above a limit it held there, and the new limit is not saved.
-    /// With <paramref name="only"/>, just these slots are changed and compared with the target; the others keep their MaxPerf.</summary>
+    /// <summary>Searches within the original limits. Only selected slots participate in writes and comparison.</summary>
     public static List<CoreResult>? Calibrate(MonitorView? monitor, int ccd, int targetMHz,
                                               Action<int[], double[]>? onStep, CancellationToken ct,
-                                              Dictionary<int, (int MaxPerf, int Highest)>? ceiling = null,
-                                              IReadOnlySet<int>? only = null)
+                                              Dictionary<int, int>? opening = null, bool ai = false, IReadOnlySet<int>? only = null)
     {
-        if (ReadCcd(ccd) is not { } st) return null;
+        if (ReadCcd(ccd, opening, ai) is not { } st) return null;
         string name = only == null ? $"{ccd}" : $"{ccd} Core {string.Join("/", only.Order().Select(s => $"{s:D2}"))}";
         Log.Write(L.F("CCD{0} frequency limit: calibrating for {1} MHz", name, targetMHz));
         bool Chosen(CoreRange c) => only == null || only.Contains(c.Slot);
-        int Cap(CoreRange c) => ceiling != null && ceiling.TryGetValue(c.Lps[0], out var t) && t.MaxPerf < t.Highest ? t.MaxPerf : c.Highest;
-        int[] Uniform(int p) => st.Cores.Select(c => Chosen(c) ? Math.Min(c.Clamp(p), Cap(c)) : st.Before[c.Lps[0]]).ToArray();
-        return Measured(monitor, ccd, name, st, targetMHz, ceiling == null, ct, measure =>
+        int[] Uniform(int p) => st.Cores.Select(c => Chosen(c) ? c.Clamp(p) : st.Before[c.Lps[0]]).ToArray();
+        return Measured(monitor, ccd, name, st, targetMHz, ai, only, ct, measure =>
         {
             double baseMHz = SystemInfo.GetBaseFrequencyMHz();
             double k = st.Nominal > 0 && baseMHz > 0 ? baseMHz / st.Nominal : 25;   // MHz per perf step, refined by each measurement
             double limit = targetMHz + ToleranceMHz;
-            int good = -1, bad = st.Hi + 1;
             var measured = new Dictionary<int, double[]>();
-            int p = Math.Clamp((int)Math.Floor(limit / k), st.Lo, st.Hi);
-
-            for (int step = 0; step < MaxSteps; step++)
+            int? final = SearchPerf(st.Lo, st.Hi, k, limit, p =>
             {
                 var perfs = Uniform(p);
                 if (measure(perfs) is not { } freqs) return null;
                 onStep?.Invoke(perfs, freqs);
                 measured[p] = freqs;
                 double f = freqs.Where((_, i) => Chosen(st.Cores[i])).Max();
-                if (f <= 0)
-                {
-                    Log.Write(L.T("Cannot read per-core frequency from the PM table"), "ERROR");
-                    return null;
-                }
-                k = f / p;
-
-                int next;
-                if (f <= limit)
-                {
-                    good = p;
-                    if (p >= st.Hi || p + 1 >= bad) break;
-                    next = Math.Clamp((int)Math.Floor(limit / k), p + 1, Math.Min(st.Hi, bad - 1));
-                }
-                else
-                {
-                    bad = p;
-                    int floor = good >= 0 ? good + 1 : st.Lo;
-                    if (p - 1 < floor) break;
-                    next = Math.Clamp((int)Math.Floor(limit / k), floor, p - 1);
-                }
-                p = next;
-            }
-
-            // Target below the range: the lowest allowed MaxPerf is the closest.
-            int final = good >= 0 ? good : st.Lo;
-            return (Uniform(final), measured.GetValueOrDefault(final));
+                if (f > 0) return f;
+                Log.Write(L.T("Cannot read per-core frequency from the PM table"), "ERROR");
+                return null;
+            });
+            return final is { } perf ? (Uniform(perf), measured.GetValueOrDefault(perf)) : null;
         });
+    }
+
+    /// <summary>Highest MaxPerf in [lo, hi] whose measured clock stays within the limit, or null when a measurement fails.</summary>
+    internal static int? SearchPerf(int lo, int hi, double k, double limit, Func<int, double?> measure)
+    {
+        int good = -1, bad = hi + 1;
+        double goodMHz = 0;
+        int p = Math.Clamp((int)Math.Floor(limit / k), lo, hi);
+        for (int step = 0; step < MaxSteps; step++)
+        {
+            if (measure(p) is not { } f) return null;
+            k = f / p;
+
+            if (f <= limit)
+            {
+                bool flat = good >= 0 && f <= goodMHz + ToleranceMHz;
+                good = p;
+                goodMHz = f;
+                if (p >= hi || p + 1 >= bad) break;
+                // A clock that ignores MaxPerf is held by another cap. Test the ceiling next, so no useless limit is kept.
+                p = flat && bad > hi ? hi : Math.Clamp((int)Math.Floor(limit / k), p + 1, Math.Min(hi, bad - 1));
+            }
+            else
+            {
+                bad = p;
+                int floor = good >= 0 ? good + 1 : lo;
+                if (p - 1 < floor) break;
+                p = Math.Clamp((int)Math.Floor(limit / k), floor, p - 1);
+            }
+        }
+        // Target below the range: the lowest allowed MaxPerf is the closest.
+        return good >= 0 ? good : lo;
     }
 
     /// <summary>Writes MaxPerf on the given slots right away (clamped to each core's range); other cores keep theirs.
     /// No measurement: the caller shows live clocks. False (logged) when a write fails.</summary>
-    public static bool SetPerfs(int ccd, IReadOnlyDictionary<int, int> perfBySlot)
+    public static bool SetPerfs(int ccd, IReadOnlyDictionary<int, int> perfBySlot, Dictionary<int, int> opening)
     {
-        if (ReadCcd(ccd) is not { } st) return false;
-        foreach (var c in st.Cores)
+        if (ReadCcd(ccd, opening) is not { } st) return false;
+        bool ok = false;
+        try
         {
-            if (!perfBySlot.TryGetValue(c.Slot, out int v)) continue;
-            int perf = c.Clamp(v);
-            if (WriteAll(c.Lps, perf)) continue;
-            Log.Write(L.F("Core {0}: failed to write CPPC MaxPerf {1}", $"{c.Slot:D2}", perf), "ERROR");
-            return false;
+            foreach (var c in st.Cores)
+                if (perfBySlot.TryGetValue(c.Slot, out int v) && !WriteCore(st, c, c.Clamp(v))) return false;
+            return ok = SaveLimit(ccd, st, 0, false, null);
         }
-        return true;
+        finally { if (!ok) Rollback(st); }
     }
 
     /// <summary>Live clock of each core of the CCD (slot order) from one PM table read, read like the monitor's FREQ;
-    /// null when the table or its per-core frequency segment is unavailable. layout caches the probe between calls.</summary>
-    public static double[]? ReadFreqs(int ccd, double bclk, ref RyzenSmu.PtLayout? layout)
+    /// null when the table or its per-core frequency segment is unavailable.</summary>
+    public static double[]? ReadFreqs(int ccd, RyzenSmu.CoreTableReader reader)
     {
-        if (ReadTable() is not { } t) return null;
-        layout ??= RyzenSmu.ProbePtLayout(t, RyzenSmu.SlotCount, bclk) is { PerCoreFreqIdx: >= 0 } lay ? lay : null;
-        if (layout == null || t.Length < layout.PerCoreFreqIdx + RyzenSmu.SlotCount) return null;
-        int idx = layout.PerCoreFreqIdx;
-        return Slots(ccd).Select(slot => t[idx + slot] * 1000.0 * bclk / 100.0).ToArray();
+        if (reader.Read() is not { } t || reader.Layout is not { PerCoreFreqIdx: >= 0 } lay) return null;
+        return Slots(ccd).Select(slot => t[lay.PerCoreFreqIdx + slot] * reader.GhzToMhz).ToArray();
     }
 
     private static string MaxPath => Path.Combine(Workspace.ProfilesDir, "cppc_ccd_max.json");
@@ -549,26 +664,45 @@ internal static class CppcLimit
         catch { /* Only the default target is lost. */ }
     }
 
-    /// <summary>Records the limit now in the MSRs under mhz, or drops the record when the CCD is not limited.</summary>
-    public static void SaveLimit(int ccd, int mhz)
+    internal static Entry MakeLimit(int ccd, int mhz, Dictionary<int, int> original, Dictionary<int, int> last)
     {
-        Drop(AiFilePath, ccd);
-        var list = LoadEntries(FilePath);
-        list.RemoveAll(x => x.Ccd == ccd);
-        if (mhz > 0 && IsLimited(ccd))
+        var applied = last.Where(kv => kv.Value < original[kv.Key]).ToDictionary();
+        return new Entry
         {
-            var e = new Entry { Ccd = ccd, TargetMHz = mhz };
-            foreach (int lp in Slots(ccd).SelectMany(LogicalOf))
-                if (ReadThread(lp) is { } t) e.Applied[lp] = t.MaxPerf;
-            list.Add(e);
-        }
-        SaveEntries(FilePath, list);
+            Ccd = ccd, TargetMHz = mhz, Applied = applied,
+            Before = applied.Keys.ToDictionary(lp => lp, lp => original[lp]),
+        };
     }
 
-    /// <summary>Runs search with processor idle disabled (it measures per-core MaxPerf values through the given
-    /// function), applies the values it returns and, with save, saves the limit under target (or the highest measured clock).
-    /// Idle is always restored; on cancel or failure the CCD's MaxPerf too.</summary>
-    private static List<CoreResult>? Measured(MonitorView? monitor, int ccd, string name, CcdState st, int? target, bool save, CancellationToken ct,
+    private static bool SaveLimit(int ccd, CcdState st, int mhz, bool ai, List<CoreResult>? cores)
+    {
+        if (!Verify(ccd, st)) return false;
+        var e = MakeLimit(ccd, mhz, st.Original, st.Last);
+        if (!ai) return Store(FilePath, e) && Drop(AiFilePath, ccd);
+
+        e.Startup = Saved(AiFilePath, ccd)?.Startup == true;
+        var measured = cores?.Where(c => c.MHz > 0).ToDictionary(c => c.Slot, c => (int)Math.Round(c.MHz));
+        if (measured is { Count: > 0 })
+        {
+            e.CoreMHz = measured;
+            e.TargetMHz = measured.Values.Max();
+        }
+        return Store(AiFilePath, e);
+    }
+
+    // Manual changes are already recoverable. The live reader supplies just the MHz label on close.
+    public static void RecordManualMHz(int ccd, int mhz)
+    {
+        if (mhz > 0 && Saved(FilePath, ccd) is { } e && e.Matches(ReadThread))
+        {
+            e.TargetMHz = mhz;
+            e.MeasuredMHz = true;
+            Store(FilePath, e);
+        }
+    }
+
+    private static List<CoreResult>? Measured(MonitorView? monitor, int ccd, string name, CcdState st, int target,
+                                              bool ai, IReadOnlySet<int>? only, CancellationToken ct,
                                               Func<Func<int[], double[]?>, (int[] Perfs, double[]? Freqs)?> search)
     {
         double bclk = SingleCoreBoost.ResolveBclk(monitor);
@@ -581,16 +715,16 @@ internal static class CppcLimit
         bool ok = false;
         try
         {
-            var layout = ProbeLayout(bclk, ct);
-            if (layout == null)
+            var reader = new RyzenSmu.CoreTableReader(bclk);
+            if (!ProbeLayout(reader, ct))
             {
                 if (!ct.IsCancellationRequested) Log.Write(L.T("Cannot read per-core frequency from the PM table"), "ERROR");
                 return null;
             }
-            var found = search(perfs => Step(ccd, st, layout, bclk, perfs, ct));
+            var found = search(perfs => Step(ccd, st, reader, perfs, only, ct));
             if (found == null) return null;
             var (final, freqs) = found.Value;
-            if (!WriteCcd(st.Cores, final)) return null;
+            if (ct.IsCancellationRequested || !WriteCcd(st, final, only)) return null;
 
             var results = st.Cores.Select((c, i) => new CoreResult(c.Slot, final[i], c.Highest,
                                                                    freqs != null ? freqs[i] : double.NaN)).ToList();
@@ -598,32 +732,26 @@ internal static class CppcLimit
             Log.Write(freqs != null ? L.F("CCD{0}: MaxPerf {1}, {2:F0}–{3:F0} MHz", ccd, perfText, freqs.Min(), freqs.Max())
                                     : L.F("CCD{0}: MaxPerf {1}", ccd, perfText));
 
-            int mhz = target ?? (int)Math.Round(freqs?.Max() ?? 0);
-            if (save) SaveLimit(ccd, mhz);
-            Log.Write(L.F("CCD{0} frequency limit applied: {1} MHz", name, mhz));
+            if (!SaveLimit(ccd, st, target, ai, only == null ? null : results)) return null;
+            if (st.Last.Any(kv => kv.Value < st.Original[kv.Key]))
+                Log.Write(L.F("CCD{0} frequency limit applied: {1} MHz", name, target));
             ok = true;
             return results;
         }
         finally
         {
             ProcessorIdle.Release();
-            if (!ok)
-                foreach (var kv in st.Before) WriteThread(kv.Key, kv.Value);
+            if (!ok) Rollback(st);
         }
     }
 
     /// <summary>Writes per-core MaxPerf to the CCD and measures every core; null (logged) on cancel or failure.</summary>
-    private static double[]? Step(int ccd, CcdState st, RyzenSmu.PtLayout lay, double bclk, int[] perfs, CancellationToken ct)
+    private static double[]? Step(int ccd, CcdState st, RyzenSmu.CoreTableReader reader, int[] perfs,
+                                  IReadOnlySet<int>? only, CancellationToken ct)
     {
-        if (!WriteCcd(st.Cores, perfs)) return null;
-        var freqs = MeasureCcd(st.Cores, lay, bclk, ct);
-        if (freqs == null) return null;
-        // Windows or a driver rewriting CPPC_REQ during the measurement makes the reading meaningless.
-        if (st.Cores.Where((c, i) => c.Lps.Any(lp => ReadThread(lp) is not { } t || t.MaxPerf != perfs[i])).Any())
-        {
-            Log.Write(L.F("CCD{0}: CPPC MaxPerf was changed by the system", ccd), "ERROR");
-            return null;
-        }
+        if (ct.IsCancellationRequested || !WriteCcd(st, perfs, only)) return null;
+        var freqs = MeasureCcd(st.Cores, reader, ct);
+        if (freqs == null || !Verify(ccd, st)) return null;
         if (freqs.Max() <= 0)
         {
             Log.Write(L.T("Cannot read per-core frequency from the PM table"), "ERROR");
@@ -632,60 +760,80 @@ internal static class CppcLimit
         return freqs;
     }
 
-    /// <summary>Writes each core's MaxPerf (already clamped to its range), aligned with cores.</summary>
-    private static bool WriteCcd(List<CoreRange> cores, int[] perfs)
+    private static bool Verify(int ccd, CcdState st)
     {
-        for (int i = 0; i < cores.Count; i++)
+        foreach (var (lp, expected) in st.Last)
         {
-            if (WriteAll(cores[i].Lps, perfs[i])) continue;
-            Log.Write(L.F("Core {0}: failed to write CPPC MaxPerf {1}", $"{cores[i].Slot:D2}", perfs[i]), "ERROR");
+            if (ReadThread(lp) is not { } t)
+            {
+                Log.Write(L.F("CCD{0}: cannot read the CPPC registers", ccd) + $" (CPU {lp})", "ERROR");
+                return false;
+            }
+            if (t.MaxPerf == expected) continue;
+            Log.Write(L.F("CCD{0}: CPPC MaxPerf was changed by the system", ccd) + $" (CPU {lp}, {expected} → {t.MaxPerf})", "ERROR");
             return false;
         }
         return true;
     }
 
-    private static float[]? ReadTable()
+    private static bool WriteCcd(CcdState st, int[] perfs, IReadOnlySet<int>? only)
     {
-        lock (RyzenSmu.IoLock)
+        for (int i = 0; i < st.Cores.Count; i++)
         {
-            try
-            {
-                var cpu = RyzenSmu.SharedCpu;
-                if (cpu.RefreshPowerTable() != SMU.Status.OK) return null;
-                var t = cpu.powerTable?.Table;
-                return t is { Length: > 0 } && !Utils.AllZero(t) ? (float[])t.Clone() : null;
-            }
-            catch { return null; }
+            var c = st.Cores[i];
+            if ((only == null || only.Contains(c.Slot)) && !WriteCore(st, c, perfs[i])) return false;
         }
+        return true;
+    }
+
+    private static bool WriteCore(CcdState st, CoreRange core, int perf)
+    {
+        foreach (int lp in core.Lps)
+        {
+            int prev = st.Last[lp];
+            if (prev == perf) continue;
+            if (WriteThread(lp, perf, prev))
+            {
+                st.Last[lp] = perf;
+                continue;
+            }
+            if (ReadThread(lp)?.MaxPerf == perf) st.Last[lp] = perf;
+            Log.Write(L.F("Core {0}: failed to write CPPC MaxPerf {1}", $"{core.Slot:D2}", perf), "ERROR");
+            return false;
+        }
+        return true;
+    }
+
+    private static void Rollback(CcdState st)
+    {
+        foreach (var (lp, before) in st.Before)
+            if (st.Last[lp] != before) WriteThread(lp, Math.Min(before, st.Original[lp]), st.Last[lp]);
     }
 
     /// <summary>PM table layout with the per-core frequency segment; retried because a sleeping core can hide it.</summary>
-    private static RyzenSmu.PtLayout? ProbeLayout(double bclk, CancellationToken ct)
+    private static bool ProbeLayout(RyzenSmu.CoreTableReader reader, CancellationToken ct)
     {
         for (int k = 0; k < 5 && !ct.IsCancellationRequested; k++)
         {
-            if (ReadTable() is { } t && RyzenSmu.ProbePtLayout(t, RyzenSmu.SlotCount, bclk) is { PerCoreFreqIdx: >= 0 } lay)
-                return lay;
+            if (reader.Read() != null && reader.Layout is { PerCoreFreqIdx: >= 0 }) return true;
             ct.WaitHandle.WaitOne(300);
         }
-        return null;
+        return false;
     }
 
     /// <summary>Median clock per core over the sample window, read like the monitor's FREQ: PM table CORE_FREQ, which
     /// the SMU reports against a 100 MHz reference, scaled by BCLK. Null on cancel; 0 for a core without readings.</summary>
-    private static double[]? MeasureCcd(List<CoreRange> cores, RyzenSmu.PtLayout lay, double bclk, CancellationToken ct)
+    private static double[]? MeasureCcd(List<CoreRange> cores, RyzenSmu.CoreTableReader reader, CancellationToken ct)
     {
         if (ct.WaitHandle.WaitOne(SettleMs)) return null;
-        int n = RyzenSmu.SlotCount, freq = lay.PerCoreFreqIdx;
-        double ghzToMhz = 1000.0 * bclk / 100.0;
         var samples = cores.Select(_ => new List<double>()).ToArray();
         var sw = System.Diagnostics.Stopwatch.StartNew();
         while (sw.ElapsedMilliseconds < SampleMs)
         {
-            if (ReadTable() is { } t && t.Length >= freq + n)
+            if (reader.Read() is { } t && reader.Layout is { PerCoreFreqIdx: >= 0 } lay)
                 for (int i = 0; i < cores.Count; i++)
                 {
-                    double f = t[freq + cores[i].Slot] * ghzToMhz;
+                    double f = t[lay.PerCoreFreqIdx + cores[i].Slot] * reader.GhzToMhz;
                     if (f > 0) samples[i].Add(f);
                 }
             if (ct.WaitHandle.WaitOne(FrameMs)) return null;

@@ -106,10 +106,10 @@ internal static class FreqLimitDialog
         var help = AddCard();
         help.Controls.Add(NewLabel(L.T("How it works"), titleFont, Theme.TextHi, new Padding(0, 0, 0, 5)));
         help.Controls.Add(NewLabel(string.Join("\n",
-            L.T("1. Calibrate: enter the all-core target at the bottom and click Calibrate; every core of the CCD gets the same MaxPerf, measured clock at or below the target;"),
-            L.T("2. Fine-tune: − / + or the mouse wheel on All cores or on one core raises or lowers MaxPerf by one step at once;"),
-            L.T("3. Restore default: MaxPerf of every core returns to the highest value and the limit is removed;"),
-            L.T("4. Startup: when on, the saved limit of every CCD is written after Windows sign-in, and written back while the program runs if the system replaces it;"),
+            L.T("1. Enter the all-core target and click Calibrate. Calibration and fine-tuning keep existing platform limits."),
+            L.T("2. Click All cores to expand the list. Adjust MaxPerf with − / + or the mouse wheel."),
+            L.T("3. Restore default returns each thread to its MaxPerf before the first adjustment."),
+            L.T("4. Apply limit at startup reapplies saved limits at sign-in and during use, keeping any lower limits."),
             L.T("5. Processor idle is disabled while this window is open and restored on close."))));
 
         // Card 2: MaxPerf table. The All cores row steps every core, the rows below step one core each.
@@ -173,7 +173,13 @@ internal static class FreqLimitDialog
         grid.Controls.Add(Cell(L.T("CPPC MaxPerf"), headFont, Theme.TextLo, ContentAlignment.MiddleCenter), 1, 0);
         grid.Controls.Add(Cell(L.T("Measured frequency"), headFont, Theme.TextLo), 2, 0);
 
-        grid.Controls.Add(Cell(L.T("All cores"), cellBold, Theme.TextHi), 0, 1);
+        var expand = new LinkLabel
+        {
+            Text = "▸ " + L.T("All cores"), Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft,
+            Font = cellBold, LinkColor = Theme.TextHi, ActiveLinkColor = Theme.Telemetry,
+            LinkBehavior = LinkBehavior.HoverUnderline, Margin = Padding.Empty,
+        };
+        grid.Controls.Add(expand, 0, 1);
         var all = AddStepper(1, valueFont);
         var allFreq = Cell("-", cellBold, Theme.Telemetry);
         grid.Controls.Add(allFreq, 2, 1);
@@ -193,12 +199,25 @@ internal static class FreqLimitDialog
             grid.Controls.Add(freq, 2, row);
             rows[slot] = (st.Minus, st.Value, st.Plus, freq);
         }
+        var coreRows = grid.Controls.Cast<Control>().Where(c => grid.GetRow(c) >= 2).ToArray();
+        foreach (var control in coreRows) control.Visible = false;
+        expand.LinkClicked += (_, _) =>
+        {
+            bool show = !divider.Visible;
+            grid.SuspendLayout();
+            foreach (var control in coreRows) control.Visible = show;
+            expand.Text = (show ? "▾ " : "▸ ") + L.T("All cores");
+            grid.ResumeLayout(true);
+            var area = Screen.FromControl(dlg).WorkingArea;
+            if (dlg.Bottom > area.Bottom) dlg.Top = Math.Max(area.Top, area.Bottom - dlg.Height);
+        };
         table.Controls.Add(grid);
 
         // Card footer: status with a colour dot (green = limit in effect, amber = calibrating, red = failed) on the
         // left, the startup switch on the right.
         table.Controls.Add(new Panel { Height = 1, Width = innerW, BackColor = Theme.Border, Margin = new Padding(0, 8, 0, 8) });
-        const int ToggleW = 150;
+        string startupLabel = L.T("Apply limit at startup");
+        int toggleWidth = Math.Clamp(DpiForm.DesignPx(TextRenderer.MeasureText(startupLabel, cellFont).Width) + 46, 150, innerW / 2);
         var footer = new TableLayoutPanel
         {
             AutoSize = true,
@@ -207,8 +226,8 @@ internal static class FreqLimitDialog
             BackColor = Theme.Surface,
             Margin = Padding.Empty,
         };
-        footer.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, innerW - ToggleW));
-        footer.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, ToggleW));
+        footer.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, innerW - toggleWidth));
+        footer.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, toggleWidth));
         var statusRow = new FlowLayoutPanel
         {
             AutoSize = true,
@@ -219,15 +238,23 @@ internal static class FreqLimitDialog
             Anchor = AnchorStyles.Left,
         };
         var statusDot = NewLabel("●", cellFont, Theme.TextLo, new Padding(0, 0, 4, 0));
-        var statusText = NewLabel("", bodyFont, Theme.TextMid);
-        statusText.MaximumSize = new Size(innerW - ToggleW - 32, 0);
+        var statusLines = new FlowLayoutPanel
+        {
+            AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Margin = Padding.Empty,
+            FlowDirection = FlowDirection.TopDown, WrapContents = false,
+        };
+        var statusText = NewLabel("", bodyFont, Theme.TextHi);
+        var statusDetail = NewLabel("", cellFont, Theme.TextMid, new Padding(0, 2, 0, 0));
+        statusText.MaximumSize = statusDetail.MaximumSize = new Size(innerW - toggleWidth - 32, 0);
+        statusLines.Controls.Add(statusText);
+        statusLines.Controls.Add(statusDetail);
         statusRow.Controls.Add(statusDot);
-        statusRow.Controls.Add(statusText);
+        statusRow.Controls.Add(statusLines);
         var startup = new AccentToggle
         {
-            Text = L.T("Apply limit at startup"),
+            Text = startupLabel,
             Checked = AutoStart.LimitApplyEnabled,
-            Size = new Size(ToggleW, 30),
+            Size = new Size(toggleWidth, 30),
             Font = cellFont,
             BackColor = Theme.Surface,
             ForeColor = Theme.TextMid,
@@ -305,6 +332,9 @@ internal static class FreqLimitDialog
 
         CancellationTokenSource? cts = null;
         bool running = false, limited = false, manualChanged = false;
+        LimitDisplay display = default;
+        int revision = 0;
+        var opening = new Dictionary<int, int>();
         List<CppcLimit.CorePerf> perfs = new();
         double liveMax = 0;
 
@@ -323,7 +353,7 @@ internal static class FreqLimitDialog
         void ShowPerfs(IReadOnlyList<int> values)
         {
             for (int i = 0; i < perfs.Count && i < values.Count; i++)
-                if (rows.TryGetValue(perfs[i].Slot, out var r)) r.Value.Text = $"{values[i]} / {perfs[i].Hi}";
+                if (rows.TryGetValue(perfs[i].Slot, out var r)) r.Value.Text = $"{values[i]} / {perfs[i].Highest}";
             all.Value.Text = values.Count > 0 ? Span(values) : "-";
         }
 
@@ -337,26 +367,26 @@ internal static class FreqLimitDialog
                          : $"{valid.Min():F0}–{valid.Max():F0} MHz";
         }
 
-        string IdleStatus() => limited
-            ? (liveMax > 0 ? L.F("Limit in effect: {0} MHz", Math.Round(liveMax)) : L.T("Limit in effect, target unknown"))
-            : L.T("No limit in effect");
-
         // Failure and cancel messages stay a few seconds before the live reader shows the idle status again.
         DateTime holdUntil = DateTime.MinValue;
-        void SetStatus(string text, Color color, bool hold = false)
+        void SetStatus(string text, Color color, bool hold = false, string detail = "")
         {
             statusDot.ForeColor = color;
-            statusText.ForeColor = color == Theme.Danger ? Theme.Danger : Theme.TextMid;
+            statusText.ForeColor = color == Theme.Danger ? Theme.Danger : Theme.TextHi;
             statusText.Text = text;
+            statusDetail.Text = detail;
+            statusDetail.Visible = !string.IsNullOrEmpty(detail);
             holdUntil = hold ? DateTime.Now.AddSeconds(4) : DateTime.MinValue;
         }
-        void ShowIdle() => SetStatus(IdleStatus(), limited ? Theme.Success : Theme.TextLo);
+        void ShowIdle() => SetStatus(display.Status, display.Dot, detail: display.Detail);
 
         // Reads the MSRs back and updates the steppers and button states.
-        void RefreshState()
+        void RefreshState(bool readStatus = true)
         {
-            perfs = CppcLimit.CorePerfs(ccd) ?? new List<CppcLimit.CorePerf>();
-            limited = perfs.Any(p => p.Current < p.Hi);
+            perfs = CppcLimit.CorePerfs(ccd, opening) ?? new List<CppcLimit.CorePerf>();
+            limited = perfs.Any(p => p.Current < p.Highest || p.Hi < p.Highest);
+            if (readStatus) display = monitor?.RefreshFreqLimit(ccd) ?? default;
+            Interlocked.Increment(ref revision);
             ShowPerfs(perfs.Select(p => p.Current).ToList());
             bool idle = !running && perfs.Count > 0;
             foreach (var p in perfs)
@@ -367,8 +397,7 @@ internal static class FreqLimitDialog
                 }
             all.Minus.Enabled = idle && perfs.Any(p => p.Current > p.Lo);
             all.Plus.Enabled = idle && perfs.Any(p => p.Current < p.Hi);
-            restore.Enabled = !running && limited;
-            monitor?.RefreshFreqLimit(ccd);
+            restore.Enabled = idle && CppcLimit.HasSavedLimit(ccd);
         }
 
         void SetRunning(bool on)
@@ -387,16 +416,36 @@ internal static class FreqLimitDialog
         Thread? live = null;
         dlg.Shown += (_, _) =>
         {
-            if (!ProcessorIdle.Disable()) Log.Write(L.T("Failed to disable processor idle"), "ERROR");
+            bool idleDisabled = ProcessorIdle.Disable();
+            if (!idleDisabled) Log.Write(L.T("Failed to disable processor idle"), "ERROR");
             liveOn = true;
             double bclk = SingleCoreBoost.ResolveBclk(monitor);
             var history = slots.Select(_ => new Queue<double>()).ToArray();
             live = new Thread(() =>
             {
-                RyzenSmu.PtLayout? layout = null;
+                var reader = new RyzenSmu.CoreTableReader(bclk);
+                long nextCheck = 0;
                 while (liveOn)
                 {
-                    if (CppcLimit.ReadFreqs(ccd, bclk, ref layout) is { } now)
+                    var now = CppcLimit.ReadFreqs(ccd, reader);
+                    if (!Volatile.Read(ref running) && Environment.TickCount64 >= nextCheck)
+                    {
+                        int stamp = Volatile.Read(ref revision);
+                        var reading = CppcLimit.ReadForDisplay(ccd);
+                        var plan = ProcessorIdle.ReadLimits();
+                        int peak = idleDisabled && now != null && now.Length == slots.Count
+                            ? reading?.Peak(slot => now[slots.IndexOf(slot)], _ => 100, 0) ?? 0 : -1;
+                        nextCheck = Environment.TickCount64 + 700;
+                        Ui(() =>
+                        {
+                            if (running || stamp != revision || !liveOn || monitor == null) return;
+                            display = monitor.ShowLimit(ccd, reading, plan, peak);
+                            if (reading?.CoreValues is { } values && !values.SequenceEqual(perfs.Select(p => p.Current)))
+                                RefreshState(readStatus: false);
+                            if (DateTime.Now >= holdUntil) ShowIdle();
+                        });
+                    }
+                    if (now != null)
                     {
                         var med = new double[slots.Count];
                         for (int i = 0; i < slots.Count && i < now.Length; i++)
@@ -412,7 +461,7 @@ internal static class FreqLimitDialog
                             ShowFreqs(med);
                             liveMax = med.DefaultIfEmpty(0).Max();
                             if (!running && DateTime.Now >= holdUntil) ShowIdle();
-                            if (settled && !limited && !running && liveMax > 0)
+                            if (settled && !limited && display.Source == LimitSource.None && !running && liveMax > 0)
                             {
                                 int mhz = (int)Math.Round(liveMax);
                                 CppcLimit.RecordMaxMHz(ccd, mhz);
@@ -433,7 +482,7 @@ internal static class FreqLimitDialog
         };
 
         // Runs a calibration on a worker thread; the clock column keeps coming from the live reader.
-        void Run(string runningText, Func<Action<int[], double[]>, CancellationToken, List<CppcLimit.CoreResult>?> work)
+        void Run(string runningText, int target, Func<Action<int[], double[]>, CancellationToken, List<CppcLimit.CoreResult>?> work)
         {
             cts?.Dispose();
             cts = new CancellationTokenSource();
@@ -460,7 +509,15 @@ internal static class FreqLimitDialog
                     SetRunning(false);
                     RefreshState();
                     if (res != null) manualChanged = false;   // the calibration already logged and saved its result
-                    if (res != null) ShowIdle();
+                    // Nothing saved below the target: another cap holds the clock.
+                    double reached = res?.Max(r => r.MHz) ?? 0;
+                    if (reached > 0 && reached < target - 10 && !CppcLimit.HasSavedLimit(ccd))
+                    {
+                        string stuck = L.F("MaxPerf at its ceiling, frequency still ≈{0:F0} MHz", reached);
+                        Log.Write($"CCD{ccd} · " + stuck, "WARN");
+                        SetStatus(stuck, Theme.Warn, hold: true, L.T("The BIOS, firmware or the processor itself may limit it"));
+                    }
+                    else if (res != null) ShowIdle();
                     else if (cancelled) SetStatus(L.T("Cancelled"), Theme.TextLo, hold: true);
                     else SetStatus(L.T("Failed, see the run log"), Theme.Danger, hold: true);
                 });
@@ -474,8 +531,8 @@ internal static class FreqLimitDialog
             var target = perfs.Where(p => stepSlots.Contains(p.Slot))
                               .ToDictionary(p => p.Slot, p => Math.Clamp(p.Current + delta, p.Lo, p.Hi));
             if (target.Count == 0 || target.All(kv => perfs.First(p => p.Slot == kv.Key).Current == kv.Value)) return;
-            bool ok = CppcLimit.SetPerfs(ccd, target);
-            manualChanged = true;
+            bool ok = CppcLimit.SetPerfs(ccd, target, opening);
+            if (ok) manualChanged = true;
             RefreshState();
             if (ok) ShowIdle();
             else SetStatus(L.T("Failed, see the run log"), Theme.Danger, hold: true);
@@ -488,7 +545,7 @@ internal static class FreqLimitDialog
         {
             if (running) return;
             int target = (int)spin.Value;
-            Run(L.F("Calibrating for {0} MHz", target), (onStep, ct) => CppcLimit.Calibrate(monitor, ccd, target, onStep, ct));
+            Run(L.F("Calibrating for {0} MHz", target), target, (onStep, ct) => CppcLimit.Calibrate(monitor, ccd, target, onStep, ct, opening));
         };
         all.Minus.Click += (_, _) => Step(slots, -1);
         all.Plus.Click += (_, _) => Step(slots, +1);
@@ -501,11 +558,11 @@ internal static class FreqLimitDialog
             Wheel(kv.Value.Value, one);
         }
 
-        // Startup switch, shared by all CCDs. A manual limit is normally saved on close, so it is saved here first.
+        // The startup switch is shared by all CCDs.
         startup.Click += (_, _) =>
         {
             bool on = !startup.Checked;
-            if (on && manualChanged && !running) CppcLimit.SaveLimit(ccd, (int)Math.Round(liveMax));
+            if (on && manualChanged && !running) CppcLimit.RecordManualMHz(ccd, (int)Math.Round(liveMax));
             string? saved = CppcLimit.SavedSummary();
             if (on && saved == null)
             {
@@ -530,7 +587,7 @@ internal static class FreqLimitDialog
         {
             if (running) return;
             bool ok = CppcLimit.Remove(ccd);
-            manualChanged = false;
+            if (ok) manualChanged = false;
             RefreshState();
             if (ok) ShowIdle();
             else SetStatus(L.T("Failed, see the run log"), Theme.Danger, hold: true);
@@ -552,7 +609,7 @@ internal static class FreqLimitDialog
             ProcessorIdle.Release();
             if (manualChanged)
             {
-                CppcLimit.SaveLimit(ccd, (int)Math.Round(liveMax));
+                CppcLimit.RecordManualMHz(ccd, (int)Math.Round(liveMax));
                 if (perfs.Count > 0)
                     Log.Write(L.F("CCD{0}: MaxPerf {1}, {2:F0} MHz", ccd, Span(perfs.Select(p => p.Current)), liveMax));
             }

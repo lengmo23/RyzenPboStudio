@@ -149,7 +149,7 @@ internal sealed partial class MainForm
     private async Task BootApplyFreqLimit()
     {
         string? saved = CppcLimit.SavedSummary();
-        bool ok;
+        bool? ok;
         try { ok = await Task.Run(CppcLimit.ApplySaved); }
         catch (Exception e)
         {
@@ -158,7 +158,8 @@ internal sealed partial class MainForm
         }
         if (IsDisposed) return;
         _monitorView?.RefreshFreqLimits();
-        if (!ok) BootStatus(L.T("Startup Per-Core Limit failed, see the log"), Theme.Danger);
+        if (ok == null) BootStatus(L.T("Saved limit inactive"), Theme.Warn);
+        else if (!ok.Value) BootStatus(L.T("Startup Per-Core Limit failed, see the log"), Theme.Danger);
         else if (saved != null) BootStatus(L.F("Applied Per-Core Limit at startup: {0}", saved), Theme.Success);
     }
 

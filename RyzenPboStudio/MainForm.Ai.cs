@@ -524,11 +524,9 @@ internal sealed partial class MainForm : IAiHost
                 try
                 {
                     if (mhz == 0) return ok = CppcLimit.UndoAiLimit(ccd);
-                    if (CppcLimit.BeforeAiLimit(ccd) is not { } before) return false;
                     win.SetTable(["Core", "MaxPerf", "MHz"]);
-                    var result = CppcLimit.Calibrate(_monitorView, ccd, mhz, null, ct, before, cores);
+                    var result = CppcLimit.Calibrate(_monitorView, ccd, mhz, null, ct, ai: true, only: cores);
                     foreach (var c in result ?? []) win.AddRow([c.Slot.ToString(), c.Perf.ToString(), $"{c.MHz:F0}"]);
-                    if (result != null) CppcLimit.SaveAiLimit(ccd, mhz, before, cores != null ? result : null);
                     return ok = result != null;
                 }
                 finally { CppcLimit.GuardPaused = false; }

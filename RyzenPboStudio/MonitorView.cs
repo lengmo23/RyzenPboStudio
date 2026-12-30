@@ -60,6 +60,9 @@ internal sealed class MonitorView : UserControl
     private string _cpuLine = "", _boardLine = "", _biosLine = "", _gpuLine = "", _osLine = "";
     private KpiTelemetryStrip _kpiStrip = null!;
     private CcdTilePanel[] ccdPanels = null!;
+    private readonly LimitTracker[] _limits;
+    private (int MHz, int Percent) _limitPlan;
+    private static readonly Lazy<bool> Laptop = new(SystemInfo.IsLaptop);
 
     /// <summary>Raised with the CCD index when its frequency-limit button is clicked.</summary>
     public event Action<int>? FreqLimitClick;
@@ -70,16 +73,26 @@ internal sealed class MonitorView : UserControl
     /// <summary>Raised on the UI thread with each poll round's HTFmax-related readings.</summary>
     public event Action<HtfSample>? HtfSampled;
 
-    /// <summary>Updates the CCD's frequency-limit button from the MSRs.</summary>
-    public void RefreshFreqLimit(int ccd)
+    internal LimitDisplay RefreshFreqLimit(int ccd)
     {
-        if (ccdPanels != null && ccd >= 0 && ccd < ccdPanels.Length)
-            ccdPanels[ccd].SetLimit(true, CppcLimit.IsLimited(ccd), CppcLimit.ActiveTarget(ccd));
+        if (ccdPanels == null || ccd < 0 || ccd >= ccdPanels.Length) return default;
+        return ShowLimit(ccd, CppcLimit.ReadForDisplay(ccd), _limitPlan, null);
+    }
+
+    internal LimitDisplay ShowLimit(int ccd, LimitReading? reading, (int MHz, int Percent) plan, int? peak)
+    {
+        _limitPlan = plan;
+        var tracker = _limits[ccd];
+        bool isolated = _boardLine.Contains("ASUS", StringComparison.OrdinalIgnoreCase)
+            && _limits.Any(other => other != tracker && other.Unrestricted);
+        tracker.Observe(reading, plan, Laptop.IsValueCreated && Laptop.Value, isolated, peak);
+        ccdPanels[ccd].SetLimit(tracker.Display);
+        return tracker.Display;
     }
 
     public void RefreshFreqLimits()
     {
-        if (ccdPanels == null || !CppcLimit.IsSupported) return;
+        if (ccdPanels == null || quiet || !CppcLimit.IsSupported) return;
         for (int c = 0; c < ccdPanels.Length; c++) RefreshFreqLimit(c);
     }
 
@@ -92,6 +105,7 @@ internal sealed class MonitorView : UserControl
         var topo = cpu.info.topology;
         cores       = topo.physicalCores > 0 ? topo.physicalCores : topo.cores;
         ccds        = topo.ccds > 0 ? topo.ccds : 1;
+        _limits = Enumerable.Range(0, (int)ccds).Select(_ => new LimitTracker()).ToArray();
         coresPerCcd = cores > 0 && ccds > 0 ? Math.Max(1u, cores / ccds) : 8;
         slotOs = new int[cores];
         slotDisabled = new bool[cores];
@@ -307,7 +321,7 @@ internal sealed class MonitorView : UserControl
             for (int c = 0; c < displayCcds; c++)
             {
                 int ccd = c;
-                RefreshFreqLimit(ccd);
+                ccdPanels[ccd].SetLimit(default);
                 ccdPanels[c].LimitClick += (_, _) => FreqLimitClick?.Invoke(ccd);
             }
         else if (CppcLimit.IsZen4OrLater())
@@ -440,6 +454,7 @@ internal sealed class MonitorView : UserControl
         var coCache = new int[n];
         var coClock = Stopwatch.StartNew();
         long coNextMs = 0;
+        long limitNextMs = 0;
 
         // Calibrate TSC over a long window because registry ~MHz becomes stale after a BCLK change.
         int tscRefSlot = -1;
@@ -759,6 +774,27 @@ internal sealed class MonitorView : UserControl
             if (peakVid <= 0)
                 for (int i = 0; i < n; i++) if (maxVolt[i] > peakVid) peakVid = maxVolt[i];
 
+            // CPPC reads pin threads. Keep them off the UI thread, out of quiet measurements and
+            // independent of both the PM sampling rate and the opt-in startup writer.
+            LimitReading?[]? limits = null;
+            (int MHz, int Percent) plan = default;
+            var peaks = Array.Empty<int>();
+            if (!q && !quiet && !CppcLimit.GuardPaused && coClock.ElapsedMilliseconds >= limitNextMs && CppcLimit.IsSupported)
+            {
+                limits = Enumerable.Range(0, (int)ccds).Select(CppcLimit.ReadForDisplay).ToArray();
+                plan = ProcessorIdle.ReadLimits();
+                bool restricted = limits.Any(r => r is { LimitedSlots.Length: > 0 });
+                if (restricted) _ = Laptop.Value;
+                limitNextMs = coClock.ElapsedMilliseconds + (restricted ? 900 : 5000);
+                peaks = new int[limits.Length];
+                Array.Fill(peaks, -1);
+                if (!htfLimit && ptLayout is { PerCoreFreqIdx: >= 0 } layout && ptSnap is { } frame &&
+                    frame.Length >= layout.PerCoreFreqIdx + n)
+                    for (int c = 0; c < limits.Length; c++)
+                        peaks[c] = limits[c]?.Peak(i => frame[layout.PerCoreFreqIdx + i] * 1000.0 * bclkCorr,
+                                                   i => occ[i], p0BaseMHz) ?? 0;
+            }
+
             var fFreq = busyFreq; var fEff = effFreq; var fVolt = maxVolt; var fCo = co; var fOcc = occ; var fTemp = ccdTemp;
             var curBclk = bclk; var curBclkPll = bclkPll;
             static double? R(double v, int digits) => double.IsFinite(v) && v > 0 ? Math.Round(v, digits) : null;
@@ -789,6 +825,8 @@ internal sealed class MonitorView : UserControl
                         fmaxCur, freqLimit, htfLimit);
                     // A display fallback must not mask loss of the sensor used by the heating test.
                     if (freqLimit > 0) HtfSampled?.Invoke(new HtfSample(smnTctl, fmaxCur, freqLimit, htfCap, htfLimit, thmLimit));
+                    if (limits != null && !CppcLimit.GuardPaused && !quiet)
+                        for (int c = 0; c < limits.Length; c++) ShowLimit(c, limits[c], plan, peaks[c]);
                     for (uint c = 0; c < ccds; c++)
                     {
                         double sum = 0; int cnt = 0;
@@ -1199,8 +1237,7 @@ internal sealed class CcdTilePanel : Control
     private Font? _vidFont;
 
     private bool _limitVisible;
-    private bool _limited;
-    private int? _limitMHz;
+    private LimitDisplay _limit;
     private Rectangle _limitRect;
     private bool _limitHover;
     private string? _limitDisabledTip;   // set when the button is greyed (CPPC off); shown on hover
@@ -1210,12 +1247,12 @@ internal sealed class CcdTilePanel : Control
     /// <summary>Raised when the frequency-limit button beside "CCD n" is clicked.</summary>
     public event EventHandler? LimitClick;
 
-    /// <summary>Shows the frequency-limit button; limited marks a limit in effect, mhz its target when known.</summary>
-    public void SetLimit(bool visible, bool limited, int? mhz)
+    public void SetLimit(LimitDisplay limit)
     {
-        _limitVisible = visible;
-        _limited = limited;
-        _limitMHz = mhz;
+        if (_limitVisible && _limit == limit && _limitDisabledTip == null) return;
+        _limitVisible = true;
+        _limitDisabledTip = null;
+        _limit = limit;
         Invalidate();
     }
 
@@ -1223,8 +1260,7 @@ internal sealed class CcdTilePanel : Control
     public void SetLimitDisabled(string tip)
     {
         _limitVisible = true;
-        _limited = false;
-        _limitMHz = null;
+        _limit = default;
         _limitDisabledTip = tip;
         Invalidate();
     }
@@ -1431,12 +1467,12 @@ internal sealed class CcdTilePanel : Control
         int chipY = (hdrH - chipH) / 2;
         int minLeft = ccdX + ccdSz.Width + (int)Math.Round(12 * s);
 
-        // Frequency-limit button right of "CCD n"; highlighted while a limit is in effect.
+        // External and dynamic caps keep the neutral button.
         _limitRect = Rectangle.Empty;
         if (_limitVisible)
         {
-            bool active = _limited;
-            string limitText = _limitMHz is { } mhz ? L.F("Per-Core Limit {0}", mhz) : active ? L.T("Per-Core Limit on") : L.T("Per-Core Limit");
+            bool active = _limit.Highlight;
+            string limitText = _limit.Button;
             var limitSz = TextRenderer.MeasureText(g, limitText, _occLblFont, Size.Empty, flags);
             _limitRect = new Rectangle(minLeft, chipY, limitSz.Width + chipPad * 2, chipH);
             using (var lp = Theme.RoundRect(_limitRect, chipH / 2))

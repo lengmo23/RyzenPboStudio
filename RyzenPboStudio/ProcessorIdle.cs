@@ -100,6 +100,25 @@ internal static class ProcessorIdle
         finally { LocalFree(p); }
     }
 
+    // PROCFREQMAX is in MHz. PROCTHROTTLEMAX is a percentage, never a clock conversion.
+    internal static (int MHz, int Percent) ReadLimits()
+    {
+        var line = SystemInformation.PowerStatus.PowerLineStatus;
+        if (line == PowerLineStatus.Unknown || ActiveScheme() is not { } scheme) return default;
+        int ReadValue(Guid key)
+        {
+            Guid sub = SubProcessor;
+            uint value;
+            uint result = line == PowerLineStatus.Online
+                ? PowerReadACValueIndex(IntPtr.Zero, ref scheme, ref sub, ref key, out value)
+                : PowerReadDCValueIndex(IntPtr.Zero, ref scheme, ref sub, ref key, out value);
+            return result == 0 ? (int)value : 0;
+        }
+        int mhz = ReadValue(new Guid("75b0ae3f-bce0-45a7-8c89-c9611c25e100"));
+        int percent = ReadValue(new Guid("bc5038f7-23e0-4960-96da-33abaf5935ec"));
+        return (mhz is > 0 and <= 10000 ? mhz : 0, percent is > 0 and < 100 ? percent : 0);
+    }
+
     private static bool Read(Guid scheme, out uint ac, out uint dc)
     {
         Guid sub = SubProcessor, set = IdleDisable;
