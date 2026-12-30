@@ -31,6 +31,7 @@ internal static class Theme
     public static readonly Color Warn = Color.FromArgb(0xEA, 0xB3, 0x08);
     public static readonly Color Danger = Color.FromArgb(0xEF, 0x44, 0x44);
     public static readonly Color Gold = Color.FromArgb(0xFB, 0xBF, 0x24);
+    public static readonly Color GoldSoft = Color.FromArgb(0x33, 0x2B, 0x18);
     public static readonly Color Silver = Color.FromArgb(0xCB, 0xD5, 0xE1);
 
     public const string FontFamily = "Microsoft YaHei UI";
@@ -128,7 +129,7 @@ internal sealed class Card : Panel
     }
 }
 
-internal enum PillIcon { None, Export, Trash, Detach }
+internal enum PillIcon { None, Export, Trash, Detach, Chart }
 
 /// <summary>Flat rounded button with hover, pressed, and disabled states.</summary>
 internal sealed class PillButton : Button
@@ -246,6 +247,10 @@ internal sealed class PillButton : Button
         PointF P(float x, float y) => new(r.X + r.Width * x, r.Y + r.Height * y);
         switch (icon)
         {
+            case PillIcon.Chart:
+                g.DrawLines(pen, new[] { P(.04f, .04f), P(.04f, .96f), P(.96f, .96f) });
+                g.DrawLines(pen, new[] { P(.23f, .67f), P(.44f, .40f), P(.65f, .54f), P(.96f, .12f) });
+                break;
             case PillIcon.Export: // Arrow leaving a tray.
                 g.DrawLine(pen, P(0.50f, 0.64f), P(0.50f, 0.06f));
                 g.DrawLines(pen, new[] { P(0.27f, 0.29f), P(0.50f, 0.06f), P(0.73f, 0.29f) });

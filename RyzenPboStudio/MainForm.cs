@@ -804,6 +804,8 @@ internal sealed partial class MainForm : Form, IMessageFilter
         InitMeasureButtons();
         _resultsPanel.HeaderActions.Controls.Add(_scbBtn);
         _resultsPanel.HeaderActions.Controls.Add(_alignBtn);
+        _resultsPanel.HeaderActions.Controls.Add(_resultsPanel.ChartButton);
+        _tips.SetToolTip(_resultsPanel.ChartButton, L.T("Show the last completed voltage alignment in a separate window"));
         results.Controls.Add(_resultsPanel);
 
         var top = new TableLayoutPanel
@@ -4129,7 +4131,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
 
     private bool StartSingleCoreBoost(string source)
     {
-        var report = new MeasureReport(source, "measure") { Align = VoltageAlign.LastRef };
+        var report = new MeasureReport(source, "measure") { Align = _resultsPanel.LastReference };
         if (!StartMeasure(L.T("Single Core Boost"), (win, ct) => SingleCoreBoost.Run(_monitorView, win, report.AddRow, ct), report.Finish))
             return false;
         _measureReport = report;
@@ -4148,8 +4150,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
         int editorMin = (int)_coCells[0].Minimum;
         if (!StartMeasure(L.T("Voltage Alignment"), (win, ct) =>
             {
-                var final = VoltageAlign.Run(_monitorView, editorMin, startCo, win, report.AddRow, ct);
-                report.Align = VoltageAlign.LastRef;
+                var final = VoltageAlign.Run(_monitorView, editorMin, startCo, win, report, ct);
                 if (final == null) return false;
                 report.SetCo(final);
                 Ui(() => { for (int i = 0; i < _coSlotCount && i < final.Count; i++) SetCell(i, final[i]); });

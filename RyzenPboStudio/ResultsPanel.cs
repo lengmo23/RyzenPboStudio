@@ -19,7 +19,12 @@ internal sealed class ResultsPanel : Panel
     private readonly TableLayoutPanel headerBar;
     private readonly Panel stage, resultsView, logView, headerDivider, topGap, toggleRow;
     private readonly CoreStatsView stats = new() { Dock = DockStyle.Fill, Visible = false };
+    private AlignmentPage[] _alignment = [];
+    private (AlignmentPage[] Pages, int StartCo, AlignRef? Reference)? _pending;
+    public AlignRef? LastReference { get; private set; }
     private int _run;
+    private int _startCo;
+    private AlignmentDialog? _chart;
     private PageFade? _fade;
     private Font? _gridHdrFont;
     private Font? _gridCellFont;
@@ -28,6 +33,7 @@ internal sealed class ResultsPanel : Panel
 
     /// <summary>Toolbar hosting the Single Core Boost and voltage alignment triggers; shown with the result table.</summary>
     public FlowLayoutPanel HeaderActions { get; }
+    public PillButton ChartButton { get; }
 
     /// <summary>Run log mirror shown by the log view.</summary>
     public TextBox LogBox { get; }
@@ -77,6 +83,15 @@ internal sealed class ResultsPanel : Panel
             Anchor = AnchorStyles.Right,
             Margin = new Padding(8, 0, 0, 0),
         };
+        ChartButton = new PillButton
+        {
+            Text = L.T("Chart"), Icon = PillIcon.Chart, Enabled = false, Radius = 7,
+            BackColor = Theme.Surface, Normal = Theme.TelemetrySoft, Hover = Theme.SurfaceHover,
+            Outline = Theme.Telemetry, ForeColor = Theme.Telemetry, Margin = new Padding(8, 0, 0, 0),
+            Font = new Font(Theme.FontFamily, 8.75F, FontStyle.Bold),
+        };
+        ChartButton.Size = new Size(Math.Max(76, DpiForm.DesignPx(TextRenderer.MeasureText(ChartButton.Text, ChartButton.Font).Width) + 40), 30);
+        ChartButton.Click += (_, _) => OpenChart();
 
         headerBar = new TableLayoutPanel
         {
@@ -273,6 +288,23 @@ internal sealed class ResultsPanel : Panel
         stats.Invalidate();
     }
 
+    public void SetAlignment(AlignmentPage[] pages, int startCo, AlignRef? reference = null) => Post(() =>
+    {
+        if (pages.Any(p => p.MeanGain.HasValue)) _pending = (pages, startCo, reference);
+    });
+
+    private void OpenChart()
+    {
+        if (_alignment.Length == 0 || FindForm() is not { } owner) return;
+        if (_chart is { IsDisposed: false })
+        {
+            _chart.Activate();
+            return;
+        }
+        _chart = new AlignmentDialog(_alignment, _startCo, SystemInfo.GetCpuName());
+        _chart.Show(owner);
+    }
+
     private void ShowView(int index)
     {
         _fade?.Close();
@@ -325,6 +357,7 @@ internal sealed class ResultsPanel : Panel
     {
         if (disposing)
         {
+            _chart?.Dispose();
             _gridHdrFont?.Dispose();
             _gridCellFont?.Dispose();
         }
@@ -349,6 +382,7 @@ internal sealed class ResultsPanel : Panel
         if (!IsHandleCreated) CreateHandle();
         views.SelectIndex(0);
         _run++;
+        _pending = null;
         status.Text = L.T("Preparing…");
         status.ForeColor = Theme.Warn;
         _columns = Array.Empty<ResultColumn>();
@@ -387,7 +421,12 @@ internal sealed class ResultsPanel : Panel
                 SortMode = DataGridViewColumnSortMode.NotSortable,
                 FillWeight = c.Weight,
             };
-            if (c.Group != null) col.HeaderCell.Style.Alignment = DataGridViewContentAlignment.BottomCenter;
+            if (c.Group != null)
+            {
+                col.HeaderCell.Style.Alignment = DataGridViewContentAlignment.BottomCenter;
+                col.HeaderCell.Style.WrapMode = DataGridViewTriState.False;
+                col.HeaderCell.ToolTipText = c.Group + " · " + c.Header;
+            }
             grid.Columns.Add(col);
         }
         SizeHeader();
@@ -422,15 +461,29 @@ internal sealed class ResultsPanel : Panel
         }
     }
 
-    public void AddRow(IReadOnlyList<string> cells, Color? fore = null) => Post(() =>
+    /// <summary>Adds a row. fore colors the status columns, or the whole row when back fills it.</summary>
+    public void AddRow(IReadOnlyList<string> cells, Color? fore = null, Color? back = null) => Post(() =>
     {
         int i = grid.Rows.Add(cells.Cast<object>().ToArray());
-        bool byColumn = _columns.Any(c => c.Status);
-        if (!byColumn && fore is { } rowColor) grid.Rows[i].DefaultCellStyle.ForeColor = rowColor;
+        if (back is { } fill)
+        {
+            var style = grid.Rows[i].DefaultCellStyle;
+            style.BackColor = style.SelectionBackColor = fill;
+        }
+        bool byColumn = back == null && _columns.Any(c => c.Status);
+        if (!byColumn && fore is { } rowColor)
+        {
+            var style = grid.Rows[i].DefaultCellStyle;
+            style.ForeColor = style.SelectionForeColor = rowColor;
+        }
         for (int k = 0; k < _columns.Count; k++)
         {
-            Color? cell = byColumn && _columns[k].Status && fore != null ? fore : _columns[k].Dim ? Theme.TextMid : null;
-            if (cell is { } c) grid.Rows[i].Cells[k].Style.ForeColor = c;
+            Color? cell = byColumn && _columns[k].Status && fore != null ? fore : back == null && _columns[k].Dim ? Theme.TextMid : null;
+            if (cell is { } c)
+            {
+                var style = grid.Rows[i].Cells[k].Style;
+                style.ForeColor = style.SelectionForeColor = c;
+            }
         }
         try { grid.FirstDisplayedScrollingRowIndex = i; }
         catch (InvalidOperationException) { }   // no room to display rows
@@ -444,6 +497,14 @@ internal sealed class ResultsPanel : Panel
 
     public void Finish(string finalStatus, bool ok) => Post(() =>
     {
+        if (ok && _pending is { } next)
+        {
+            _chart?.Close();
+            _chart = null;
+            (_alignment, _startCo, LastReference) = next;
+            ChartButton.Enabled = true;
+        }
+        _pending = null;
         status.Text = finalStatus;
         status.ForeColor = ok ? Theme.Success : Theme.Warn;
     });

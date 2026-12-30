@@ -48,7 +48,7 @@ internal static class VoltageAlign
 
     internal static ResultColumn[] ResultColumns(int startCo)
     {
-        string start = startCo == 0 ? L.T("all 0") : L.T("start");
+        string start = BaselineLabel(startCo);
         string final = L.T("final");
         string freq = L.T("Frequency (MHz)");
         const string vid = "Core VID (V)", dv = "ΔV (mV)";
@@ -62,9 +62,17 @@ internal static class VoltageAlign
         };
     }
 
+    /// <summary>CO of the "before" measurement: stock 0 for a negative start. A positive start is measured where it is,
+    /// because CO 0 may freeze the PC at the raised BCLK it is meant for.</summary>
+    internal static int BaselineCo(int startCo) => Math.Max(startCo, 0);
+
+    /// <summary>Name of the "before" values in the table and chart; only CO 0 is the default.</summary>
+    internal static string BaselineLabel(int startCo) =>
+        BaselineCo(startCo) == 0 ? L.T("default") : L.F("all {0}", CoLabel(startCo));
+
     private static bool IsBclkRaised(double bclk) => bclk > OcBclkMHz;
 
-    private static string CoLabel(int co) => co > 0 ? $"+{co}" : co.ToString();
+    internal static string CoLabel(int co) => co > 0 ? $"+{co}" : co.ToString();
 
     /// <summary>Zen3 accepts CO down to -30, Zen4 / Zen5 down to -50.</summary>
     internal static int GenerationCoMin()
@@ -83,7 +91,7 @@ internal static class VoltageAlign
     {
         int cores = Enumerable.Range(0, RyzenSmu.SlotCount).Count(s => !RyzenSmu.IsSlotDisabled(s));
         int ccdCount = CoreTopology.CcdCount; // OS L3 groups, so a BIOS-disabled CCD is not counted
-        return (cores * (2 + MaxIterations + MaxFreqAlignRounds + MaxRealignIterations) + ccdCount * 3 * (1 + MaxCoarseRounds + 3)) * SingleCoreBoost.SecondsPerCore;
+        return (cores * (3 + MaxIterations + MaxFreqAlignRounds + MaxRealignIterations) + ccdCount * 3 * (1 + MaxCoarseRounds + 3)) * SingleCoreBoost.SecondsPerCore;
     }
 
     /// <summary>Confirmation dialog; the target core is chosen from the starting measurement, not by the user.
@@ -281,7 +289,7 @@ internal static class VoltageAlign
 
             string[] steps =
             {
-                L.T("1. Set every core's CO to the start CO below, CS unchanged;\n"),
+                L.T("1. Set every core's CO to the start CO below, CS unchanged; a negative start runs the default voltage measurement (CO 0) first;\n"),
                 L.T("2. Run Single Core Boost to record each core's frequency and voltage, and pick a reference core per CCD;\n"),
                 L.F("3. Voltage alignment: lower CO step by step on cores above the reference core until they converge to it (up to {0} rounds);\n", MaxIterations),
                 L.T("4. Frequency alignment: lower CO per CCD to find the single-core frequency plateau, re-measure all cores, then fine-tune cores that run low.\n"),
@@ -545,17 +553,21 @@ internal static class VoltageAlign
         return true;
     }
 
-    /// <summary>References of the last alignment that ran to its end since the program started, or null.</summary>
-    public static AlignRef? LastRef { get; private set; }
+    internal static bool ApplyStart(CancellationToken ct, Func<bool> write) => !ct.IsCancellationRequested && write();
+
+    internal static bool HasReference(int target, IReadOnlyDictionary<int, ScbRow> rows, HashSet<int> stopped) =>
+        !stopped.Contains(target) && rows.TryGetValue(target, out var row) && FvAnalysis.Usable(row);
+
+    internal static ScbRow? MatchingSample(ScbRow? row, int co) => row?.MeasuredCo == co ? row : null;
 
     /// <summary>Runs the alignment. Returns the offsets last applied to the CPU (also after cancel), or null when
-    /// nothing was applied. onFinalRow gets each core's last accepted measurement.</summary>
-    public static List<int>? Run(MonitorView? monitor, int editorMin, int startCo, ResultsPanel win, Action<ScbRow> onFinalRow, CancellationToken ct)
+    /// nothing was applied. The report keeps the final measurements and the matching chart.</summary>
+    public static List<int>? Run(MonitorView? monitor, int editorMin, int startCo, ResultsPanel win, MeasureReport report, CancellationToken ct)
     {
         Log.Write(L.T("Voltage Alignment started"));
-        LastRef = null;
+        if (ct.IsCancellationRequested) return null;
         using var scb = SingleCoreBoost.Open(monitor);
-        if (scb == null) return null;
+        if (scb == null || ct.IsCancellationRequested) return null;
 
         int n = scb.SlotCount;
         int coMin = Math.Max(editorMin, GenerationCoMin());
@@ -565,20 +577,36 @@ internal static class VoltageAlign
         if (IsBclkRaised(scb.Bclk))
             Log.Write(L.F("Core BCLK {0:F2} MHz, start CO {1}, max {2} per step", scb.Bclk, CoLabel(startCo), maxStep));
 
-        // Every core starts at the same CO so the cross-core F/V fit stays valid; the start write is not logged,
-        // later writes log only the cores they change relative to it
-        var offsets = Enumerable.Repeat(startCo, n).ToList();
-        if (!Tuning.Apply(offsets, Mode, null, Reason))
+        // Every core starts at the same CO so the cross-core F/V fit stays valid; the start writes are not logged,
+        // later writes log only the cores they change relative to them
+        int baselineCo = BaselineCo(startCo);
+        var offsets = Enumerable.Repeat(baselineCo, n).ToList();
+        if (!ApplyStart(ct, () => Tuning.Apply(offsets, Mode, null, Reason)))
         {
-            Log.Write(L.F("Failed to set CO to {0}", CoLabel(startCo)), "ERROR");
+            if (ct.IsCancellationRequested) return null;
+            Log.Write(L.F("Failed to set CO to {0}", CoLabel(baselineCo)), "ERROR");
             return null;
         }
         lastApplied = new List<int>(offsets);
 
         var stopped = new HashSet<int>();
-        var baseline = MeasurePass(scb, slots, L.F("Baseline (all CO {0})", CoLabel(startCo)), win, ct);
+        var before = MeasurePass(scb, slots, offsets, baselineCo == 0 ? L.T("Default voltage measurement")
+            : L.F("Baseline (all CO {0})", CoLabel(baselineCo)), win, ct);
+        var baseline = before;   // measured at the start CO; the alignment itself uses only this one
+        if (startCo != baselineCo && !ct.IsCancellationRequested)
+        {
+            var start = Enumerable.Repeat(startCo, n).ToList();
+            if (!Tuning.Apply(start, Mode, null, Reason))
+            {
+                Log.Write(L.F("Failed to set CO to {0}", CoLabel(startCo)), "ERROR");
+                return null;
+            }
+            offsets = start;
+            lastApplied = new List<int>(offsets);
+            baseline = MeasurePass(scb, slots, offsets, L.F("Baseline (all CO {0})", CoLabel(startCo)), win, ct);
+        }
         if (ct.IsCancellationRequested)
-            return Finish(scb, offsets, baseline, baseline, new Dictionary<int, int>(), 0, coMin, new HashSet<int>(), stopped, startCo, win, true);
+            return Finish(scb, offsets, before, baseline, new Dictionary<int, int>(), 0, coMin, new HashSet<int>(), stopped, startCo, win, report, true);
 
         // Slope from the common-start pass only: once CO differs per core the cross-core fit no longer measures the F/V curve
         double slope = FvAnalysis.Slope(baseline.Values.ToList(), out _);
@@ -587,8 +615,8 @@ internal static class VoltageAlign
         var targets = new Dictionary<int, int>();
         foreach (var (ccd, cores) in ccds)
         {
-            int t = PickTarget(scb, cores, baseline, slope);
-            if (t < 0 || !baseline.TryGetValue(t, out var tr) || !tr.Valid)
+            int t = PickTarget(scb.Cppc, cores, baseline, slope);
+            if (t < 0 || !baseline.TryGetValue(t, out var tr))
             {
                 Log.Write(L.F("CCD{0}: no usable reference core, skipped", ccd), "WARN");
                 continue;
@@ -602,7 +630,7 @@ internal static class VoltageAlign
         var clamped = new HashSet<int>();
 
         foreach (var (s, r) in baseline)
-            if (r.Valid && r.Errors > 0 && stopped.Add(s))
+            if (r.Errors > 0 && stopped.Add(s))
                 Log.Write(L.F("Core {0}: computation error at the start CO {1}, not lowered", $"{s:D2}", CoLabel(startCo)), "WARN");
 
         int iterations = AlignVoltages(scb, ccds, targets, slope, k, offsets, latest, clamped, stopped, coMin, maxStep, MaxIterations,
@@ -613,12 +641,23 @@ internal static class VoltageAlign
         var lowOk = slots.Where(s => offsets[s] == startCo).ToHashSet();
         var frequencyNotes = new List<string>();
         bool Realign(int ccd) => RealignCcd(scb, ccd, ccds[ccd], targets, slope, k, offsets, latest, clamped, stopped, coMin, win, ct, frequencyNotes);
-        if (!ct.IsCancellationRequested && !ProbeFrequencyPlatforms(scb, ccds, offsets, latest, coMin, win, ct, frequencyNotes, lowOk, Realign))
-            return null;
-        if (!ct.IsCancellationRequested) LastRef = new AlignRef(targets, slope, lowOk, stopped);
+        if (!ct.IsCancellationRequested)
+        {
+            // Fmax is set against a 100 MHz reference; measured clocks already include BCLK.
+            var probe = new FrequencyProbe(RyzenSmu.ReadFmax() * scb.Bclk / 100.0, scb.CcdRank, stopped,
+                (cores, tag) => MeasurePass(scb, cores, offsets, tag, win, ct), Apply);
+            var ready = ccds.Where(p => targets.TryGetValue(p.Key, out int t) && HasReference(t, latest, stopped))
+                            .ToDictionary(p => p.Key, p => p.Value);
+            if (!ProbeFrequencyPlatforms(probe, ready, offsets, latest, coMin, ct, frequencyNotes, lowOk, Realign)) return null;
+        }
 
-        foreach (var r in latest.Values.OrderBy(r => r.Slot)) onFinalRow(r);
-        return Finish(scb, offsets, baseline, latest, targets, slope, coMin, clamped, stopped, startCo, win,
+        if (!ct.IsCancellationRequested)
+        {
+            var validTargets = targets.Where(p => HasReference(p.Value, latest, stopped) &&
+                MatchingSample(latest[p.Value], offsets[p.Value]) != null).ToDictionary();
+            report.Align = new AlignRef(validTargets, slope, lowOk, stopped);
+        }
+        return Finish(scb, offsets, before, latest, targets, slope, coMin, clamped, stopped, startCo, win, report,
                       ct.IsCancellationRequested, iterations, frequencyNotes);
     }
 
@@ -645,7 +684,7 @@ internal static class VoltageAlign
         // Last CO each core measured without computation errors, with that measurement
         var lastGood = new Dictionary<int, (int Co, ScbRow Row)>();
         foreach (var (s, r) in latest)
-            if (ccds.ContainsKey(scb.CcdOf(s)) && r.Valid && r.Errors == 0) lastGood[s] = (offsets[s], r);
+            if (ccds.ContainsKey(scb.CcdOf(s)) && FvAnalysis.Usable(r)) lastGood[s] = (offsets[s], r);
 
         for (int iter = 1; iter <= maxRounds && !ct.IsCancellationRequested; iter++)
         {
@@ -654,24 +693,25 @@ internal static class VoltageAlign
             foreach (var (ccd, cores) in ccds)
             {
                 if (!targets.TryGetValue(ccd, out int t)) continue;
-                if (!latest.TryGetValue(t, out var tr) || !tr.Valid)
+                if (!HasReference(t, latest, stopped))
                 {
                     Log.Write(L.F("CCD{0}: reference Core {1} measurement invalid, round skipped", ccd, $"{t:D2}"), "WARN");
                     continue;
                 }
                 foreach (int s in cores)
                 {
-                    if (s == t || stopped.Contains(s) || !latest.TryGetValue(s, out var r) || !r.Valid) continue;
-                    double dv = FvAnalysis.DeltaV(r, tr, slope);
+                    if (s == t || stopped.Contains(s) || !latest.TryGetValue(s, out var r) || !FvAnalysis.Usable(r)) continue;
+                    double dv = FvAnalysis.DeltaV(r, latest[t], slope);
+                    int band = FvAnalysis.Band(dv * 1000);
                     // Overshot below the target: back off one count per round
-                    if (dv < -FvAnalysis.NoiseFloor && offsets[s] < ceiling[s])
+                    if (band < 0 && offsets[s] < ceiling[s])
                     {
                         next[s] = offsets[s] + OvershootBackoff;
                         clamped.Remove(s);
                         usedDv[s] = dv;
                         continue;
                     }
-                    if (dv <= FvAnalysis.NoiseFloor) continue;
+                    if (band <= 0) continue;
                     if (offsets[s] <= coMin) { clamped.Add(s); continue; }
 
                     int step = Math.Clamp((int)Math.Round(dv / k[s]), 1, maxStep);
@@ -688,7 +728,7 @@ internal static class VoltageAlign
 
             // Re-measure every core of the touched CCDs, target included, so drift between passes cancels out
             var touched = usedDv.Keys.Select(scb.CcdOf).Distinct().OrderBy(c => c).SelectMany(c => ccds[c]).ToList();
-            var pass = MeasurePass(scb, touched, measureTag(iter), win, ct);
+            var pass = MeasurePass(scb, touched, offsets, measureTag(iter), win, ct);
             foreach (var (s, r) in pass) latest[s] = r;
             if (ct.IsCancellationRequested) break;
 
@@ -698,8 +738,8 @@ internal static class VoltageAlign
             {
                 int span = before[s] - offsets[s];
                 int t = targets[scb.CcdOf(s)];
-                if (span < MinSecantSpan || !pass.TryGetValue(s, out var r) || !r.Valid
-                    || !pass.TryGetValue(t, out var tr) || !tr.Valid) continue;
+                if (span < MinSecantSpan || !pass.TryGetValue(s, out var r) || !FvAnalysis.Usable(r)
+                    || !pass.TryGetValue(t, out var tr) || !FvAnalysis.Usable(tr)) continue;
                 double measured = (dvBefore - FvAnalysis.DeltaV(r, tr, slope)) / span;
                 if (measured > 0) k[s] = Math.Clamp(measured, KMin, KMax);
             }
@@ -710,10 +750,13 @@ internal static class VoltageAlign
             bool anyReverted = false;
             foreach (var (s, r) in pass)
             {
-                if (!r.Valid) continue;
-                if (r.Errors == 0) { lastGood[s] = (offsets[s], r); continue; }
+                if (r.Errors == 0)
+                {
+                    if (FvAnalysis.Usable(r)) lastGood[s] = (offsets[s], r);
+                    continue;
+                }
                 if (!stopped.Add(s)) continue;
-                if (lastGood.TryGetValue(s, out var g) && g.Co != offsets[s])
+                if (lastGood.TryGetValue(s, out var g) && g.Co > offsets[s])
                 {
                     reverted[s] = g.Co;
                     latest[s] = g.Row;
@@ -735,7 +778,7 @@ internal static class VoltageAlign
                                    HashSet<int> clamped, HashSet<int> stopped, int coMin, ResultsPanel win,
                                    CancellationToken ct, List<string> notes)
     {
-        if (!targets.ContainsKey(ccd)) return true;
+        if (!targets.TryGetValue(ccd, out int target) || !HasReference(target, latest, stopped)) return true;
         var before = new List<int>(offsets);
         var rows = new Dictionary<int, ScbRow>(latest);
         string Round(int i) => L.F("CCD{0} voltage re-alignment round {1}", ccd, i);
@@ -744,7 +787,7 @@ internal static class VoltageAlign
             return false;
 
         // Nothing re-measures the CCD after this, so a lowered core without a valid measurement goes back
-        var unverified = ct.IsCancellationRequested ? new List<int>() : cores.Where(s => offsets[s] != before[s] && !latest[s].Valid).ToList();
+        var unverified = ct.IsCancellationRequested ? new List<int>() : cores.Where(s => offsets[s] != before[s] && !FvAnalysis.Usable(latest[s])).ToList();
         if (unverified.Count > 0)
         {
             var back = new List<int>(offsets);
@@ -765,29 +808,41 @@ internal static class VoltageAlign
         return true;
     }
 
+    internal sealed record FrequencyProbe(double FmaxMHz, Func<int, int> Rank, HashSet<int> Stopped,
+        Func<List<int>, string, Dictionary<int, ScbRow>> Read, Func<List<int>, string, bool> Apply)
+    {
+        public Dictionary<int, ScbRow> Measure(List<int> cores, string tag)
+        {
+            var pass = Read(cores, tag);
+            foreach (var (s, r) in pass)
+                if (r.Errors > 0) Stopped.Add(s);
+            return pass;
+        }
+    }
+
     /// <summary>Finds each CCD's frequency plateau with a short representative-core probe, checks every core, then aligns
     /// frequencies and voltages again at the new CO.</summary>
-    private static bool ProbeFrequencyPlatforms(SingleCoreBoost scb, Dictionary<int, List<int>> ccds,
-                                                 List<int> offsets, Dictionary<int, ScbRow> latest, int coMin,
-                                                 ResultsPanel win, CancellationToken ct, List<string> notes, HashSet<int> lowered,
-                                                 Func<int, bool> realign)
+    internal static bool ProbeFrequencyPlatforms(FrequencyProbe probe, Dictionary<int, List<int>> ccds,
+                                                  List<int> offsets, Dictionary<int, ScbRow> latest, int coMin,
+                                                  CancellationToken ct, List<string> notes, HashSet<int> lowered,
+                                                  Func<int, bool> realign)
     {
-        // Fmax is set against a 100 MHz reference; measured clocks already include BCLK
-        double fmaxMHz = RyzenSmu.ReadFmax() * scb.Bclk / 100.0;
         Log.Write(L.T("Frequency search started"));
 
         foreach (var (ccd, cores) in ccds)
         {
             if (ct.IsCancellationRequested) break;
-            var probeCores = cores.Where(s => scb.CcdRank(s) is 1 or 2).OrderBy(s => scb.CcdRank(s)).ToList();
-            foreach (int s in cores.OrderByDescending(s => latest.TryGetValue(s, out var r) && r.Valid ? r.Freq : 0))
+            var adjustable = cores.Where(s => !probe.Stopped.Contains(s) && FvAnalysis.Usable(latest.GetValueOrDefault(s))).ToList();
+            if (adjustable.Count == 0) continue;
+            var probeCores = adjustable.Where(s => probe.Rank(s) is 1 or 2).OrderBy(probe.Rank).ToList();
+            foreach (int s in adjustable.OrderByDescending(s => latest[s].Freq))
             {
                 if (probeCores.Count >= 3) break;
                 if (!probeCores.Contains(s)) probeCores.Add(s);
             }
-            var baseline = MeasurePass(scb, probeCores, L.F("CCD{0} frequency search start", ccd), win, ct);
+            var baseline = probe.Measure(probeCores, L.F("CCD{0} frequency search start", ccd));
             if (ct.IsCancellationRequested) break;
-            if (baseline.Count != probeCores.Count || baseline.Values.Any(r => !r.Valid || r.Errors > 0))
+            if (baseline.Count != probeCores.Count || baseline.Values.Any(r => !FvAnalysis.Usable(r)))
             {
                 string skipped = L.F("CCD{0}: start measurement invalid, frequency search skipped", ccd);
                 Log.Write(skipped, "WARN");
@@ -795,15 +850,16 @@ internal static class VoltageAlign
                 continue;
             }
 
-            var startingCo = cores.Select(s => offsets[s]).ToArray();
-            int maxShift = cores.Min(s => offsets[s] - coMin);
+            var startingCo = adjustable.ToDictionary(s => s, s => offsets[s]);
+            int maxShift = startingCo.Values.Min() - coMin;
             int currentShift = 0;
             bool SetShift(int shift, string what)
             {
                 if (shift == currentShift) return true;
                 var next = new List<int>(offsets);
-                for (int i = 0; i < cores.Count; i++) next[cores[i]] = startingCo[i] - shift;
-                if (!Apply(next, what)) return false;
+                // A failed probe goes back to its verified search baseline, even during a later fine-tune.
+                foreach (var (s, co) in startingCo) next[s] = probe.Stopped.Contains(s) ? co : co - shift;
+                if (!probe.Apply(next, what)) return false;
                 for (int i = 0; i < offsets.Count; i++) offsets[i] = next[i];
                 currentShift = shift;
                 return true;
@@ -813,7 +869,7 @@ internal static class VoltageAlign
             double peakMHz = observed[0];
             int lastValidShift = 0;
             int noGain = 0, roundsAtFmax = 0;
-            bool AtFmax() => fmaxMHz > 0 && peakMHz >= fmaxMHz - FmaxTolMHz;
+            bool AtFmax() => probe.FmaxMHz > 0 && peakMHz >= probe.FmaxMHz - FmaxTolMHz;
             string stopReason = L.T("CO lower limit reached");
             string probes = string.Join(L.T(", "), probeCores.Select(s => $"{s:D2}"));
             Log.Write(L.F("CCD{0}: probe cores Core {1}, start {2:F0} MHz", ccd, probes, peakMHz));
@@ -829,9 +885,9 @@ internal static class VoltageAlign
                 if (shift == currentShift) break;
                 if (!SetShift(shift, L.F("CCD{0} all -{1}", ccd, shift))) return false;
 
-                var pass = MeasurePass(scb, probeCores, L.F("CCD{0} frequency search round {1}", ccd, round), win, ct);
+                var pass = probe.Measure(probeCores, L.F("CCD{0} frequency search round {1}", ccd, round));
                 if (ct.IsCancellationRequested) break;
-                if (pass.Count != probeCores.Count || pass.Values.Any(r => !r.Valid || r.Errors > 0))
+                if (pass.Count != probeCores.Count || pass.Values.Any(r => !FvAnalysis.Usable(r)))
                 {
                     stopReason = L.T("invalid measurement");
                     Log.Write(L.F("CCD{0}: invalid measurement, search stopped", ccd), "WARN");
@@ -861,9 +917,9 @@ internal static class VoltageAlign
             {
                 if (observed.ContainsKey(shift)) continue;
                 if (!SetShift(shift, L.F("CCD{0} all -{1}", ccd, shift))) return false;
-                var pass = MeasurePass(scb, probeCores, L.F("CCD{0} frequency fine-tune -{1}", ccd, shift), win, ct);
+                var pass = probe.Measure(probeCores, L.F("CCD{0} frequency fine-tune -{1}", ccd, shift));
                 if (ct.IsCancellationRequested) break;
-                if (pass.Count != probeCores.Count || pass.Values.Any(r => !r.Valid || r.Errors > 0))
+                if (pass.Count != probeCores.Count || pass.Values.Any(r => !FvAnalysis.Usable(r)))
                 {
                     stopReason = L.T("invalid measurement");
                     selectionLimit = Math.Min(selectionLimit, Math.Max(0, shift - FineFrequencyStep));
@@ -880,9 +936,9 @@ internal static class VoltageAlign
             int deepestValid = observed.Keys.Where(s => s <= selectionLimit).Max();
             int chosenShift = Math.Max(0, deepestValid - FrequencyBackoff);
             if (!SetShift(chosenShift, L.F("CCD{0} chosen all -{1}", ccd, chosenShift))) return false;
-            var final = MeasurePass(scb, cores, L.F("CCD{0} re-measure all cores", ccd), win, ct);
+            var final = probe.Measure(cores, L.F("CCD{0} re-measure all cores", ccd));
             if (ct.IsCancellationRequested) break;
-            if (final.Count != cores.Count || final.Values.Any(r => !r.Valid || r.Errors > 0))
+            if (final.Count != cores.Count || final.Values.Any(r => !FvAnalysis.Usable(r)))
             {
                 if (!SetShift(0, L.F("CCD{0} restore voltage alignment result", ccd))) return false;
                 string skipped = L.F("CCD{0}: re-measurement invalid, voltage alignment result restored", ccd);
@@ -896,7 +952,7 @@ internal static class VoltageAlign
             Log.Write(note);
             notes.Add(note);
 
-            if (!AlignCcdFrequencies(scb, ccd, cores, offsets, latest, coMin, win, ct, notes, lowered)) return false;
+            if (!AlignCcdFrequencies(probe, ccd, cores, offsets, latest, coMin, ct, notes, lowered)) return false;
             if (ct.IsCancellationRequested) break;
             if (!realign(ccd)) return false;
         }
@@ -911,11 +967,11 @@ internal static class VoltageAlign
     /// An invalid / erroneous measurement, the CO floor or running out of rounds also undo an unconfirmed step.
     /// Returns false only when a CO write fails.
     /// </summary>
-    private static bool AlignCcdFrequencies(SingleCoreBoost scb, int ccd, List<int> cores, List<int> offsets,
-                                            Dictionary<int, ScbRow> latest, int coMin, ResultsPanel win,
+    private static bool AlignCcdFrequencies(FrequencyProbe probe, int ccd, List<int> cores, List<int> offsets,
+                                            Dictionary<int, ScbRow> latest, int coMin,
                                             CancellationToken ct, List<string> notes, HashSet<int> lowered)
     {
-        var valid = cores.Where(s => latest.TryGetValue(s, out var r) && r.Valid).ToList();
+        var valid = cores.Where(s => !probe.Stopped.Contains(s) && latest.TryGetValue(s, out var r) && FvAnalysis.Usable(r)).ToList();
         if (valid.Count < 2) return true;
         double targetMHz = valid.Max(s => latest[s].Freq);
         var startCo = cores.ToDictionary(s => s, s => offsets[s]);
@@ -923,7 +979,8 @@ internal static class VoltageAlign
         var active = valid.Where(s => latest[s].Freq < targetMHz - FreqAlignTolMHz).ToHashSet();
         if (active.Count == 0)
         {
-            Log.Write(L.F("CCD{0}: every core reaches the target frequency", ccd));
+            if (valid.All(s => latest[s].Freq >= targetMHz - FreqAlignTolMHz))
+                Log.Write(L.F("CCD{0}: every core reaches the target frequency", ccd));
             return true;
         }
         string activeList = string.Join(L.T(", "), active.OrderBy(s => s).Select(s => $"{s:D2}"));
@@ -939,7 +996,7 @@ internal static class VoltageAlign
             var back = new List<int>(offsets);
             foreach (var (s, co) in revertTo) back[s] = co;
             revertTo.Clear();
-            if (!Apply(back, what)) return false;
+            if (!probe.Apply(back, what)) return false;
             for (int i = 0; i < offsets.Count; i++) offsets[i] = back[i];
             return true;
         }
@@ -962,16 +1019,16 @@ internal static class VoltageAlign
             var stepped = active.OrderBy(s => s).ToList();
             var next = new List<int>(offsets);
             foreach (int s in stepped) next[s] = offsets[s] - FreqAlignStep;
-            if (!Apply(next, L.F("CCD{0} frequency alignment round {1}", ccd, round))) return false;
+            if (!probe.Apply(next, L.F("CCD{0} frequency alignment round {1}", ccd, round))) return false;
             for (int i = 0; i < offsets.Count; i++) offsets[i] = next[i];
 
-            var pass = MeasurePass(scb, stepped, L.F("CCD{0} per-core frequency alignment round {1}", ccd, round), win, ct);
+            var pass = probe.Measure(stepped, L.F("CCD{0} per-core frequency alignment round {1}", ccd, round));
             if (ct.IsCancellationRequested) break;
 
             foreach (int s in stepped)
             {
                 bool hasPending = pending.TryGetValue(s, out var p);
-                if (!pass.TryGetValue(s, out var r) || !r.Valid || r.Errors > 0)
+                if (!pass.TryGetValue(s, out var r) || !FvAnalysis.Usable(r))
                 {
                     // Back to the last step that measured valid and actually helped
                     int back = hasPending ? p.Co : offsets[s] + FreqAlignStep;
@@ -1025,6 +1082,7 @@ internal static class VoltageAlign
             if (!ApplyReverts(L.F("CCD{0} back-off", ccd))) return false;
         }
 
+        if (ct.IsCancellationRequested) return true;
         var changed = cores.Where(s => offsets[s] != startCo[s]).ToList();
         lowered.UnionWith(changed);
         var lines = new List<string> { changed.Count == 0 ? L.F("CCD{0} per-core frequency alignment: no changes", ccd)
@@ -1050,7 +1108,7 @@ internal static class VoltageAlign
         return ok;
     }
 
-    private static Dictionary<int, ScbRow> MeasurePass(SingleCoreBoost scb, List<int> slots, string tag, ResultsPanel win, CancellationToken ct)
+    private static Dictionary<int, ScbRow> MeasurePass(SingleCoreBoost scb, List<int> slots, List<int> offsets, string tag, ResultsPanel win, CancellationToken ct)
     {
         win.SetTable(SingleCoreBoost.Columns);
         string title = L.F("Single Core Boost · {0}", tag);
@@ -1064,27 +1122,27 @@ internal static class VoltageAlign
                 win.AddRow(scb.Cells(r), SingleCoreBoost.RowColor(r));
                 scb.LogRow(r);
             }, ct);
-        return rows.ToDictionary(r => r.Slot);
+        return rows.ToDictionary(r => r.Slot, r => r with { MeasuredCo = offsets[r.Slot] });
     }
 
     /// <summary>
     /// Picks the highest-CPPC core needing the least voltage at a common frequency.
     /// Without a usable CPPC ranking, considers every valid core; ties within the noise floor favor higher frequency.
     /// </summary>
-    private static int PickTarget(SingleCoreBoost scb, List<int> cores, Dictionary<int, ScbRow> baseline, double slope)
+    internal static int PickTarget(uint[] cppc, List<int> cores, Dictionary<int, ScbRow> baseline, double slope)
     {
-        var valid = cores.Where(s => baseline.TryGetValue(s, out var r) && r.Valid).ToList();
+        var valid = cores.Where(s => baseline.TryGetValue(s, out var r) && FvAnalysis.Usable(r)).ToList();
         if (valid.Count == 0) return -1;
 
-        uint topCppc = cores.Max(s => scb.Cppc[s]);
-        var top = topCppc > 0 ? valid.Where(s => scb.Cppc[s] == topCppc).ToList() : new List<int>();
+        uint topCppc = valid.Max(s => cppc[s]);
+        var top = topCppc > 0 ? valid.Where(s => cppc[s] == topCppc).ToList() : new List<int>();
         bool byCppc = top.Count > 0 && top.Count < valid.Count;   // all cores equal: CPPC cannot rank this CCD
         var candidates = byCppc ? top : valid;
 
         double refMHz = valid.Max(s => baseline[s].Freq);
         double Norm(int s) => baseline[s].AlignV - slope * (baseline[s].Freq - refMHz);
         double best = candidates.Min(Norm);
-        int pick = candidates.Where(s => Norm(s) <= best + FvAnalysis.NoiseFloor)
+        int pick = candidates.Where(s => FvAnalysis.Band((Norm(s) - best) * 1000) <= 0)
                              .OrderByDescending(s => baseline[s].Freq).ThenBy(s => s).First();
 
         return pick;
@@ -1092,7 +1150,7 @@ internal static class VoltageAlign
 
     private static List<int> Finish(SingleCoreBoost scb, List<int> offsets, Dictionary<int, ScbRow> baseline,
                                     Dictionary<int, ScbRow> latest, Dictionary<int, int> targets, double slope, int coMin,
-                                    HashSet<int> clamped, HashSet<int> stopped, int startCo, ResultsPanel win,
+                                    HashSet<int> clamped, HashSet<int> stopped, int startCo, ResultsPanel win, MeasureReport report,
                                     bool cancelled, int iterations = 0, List<string>? frequencyNotes = null)
     {
         win.SetTable(ResultColumns(startCo));
@@ -1103,49 +1161,34 @@ internal static class VoltageAlign
         if (startCo != 0) sb.Append(L.F(", start CO {0}", CoLabel(startCo)));
 
         var unconverged = new List<int>();
-        foreach (int s in Enumerable.Range(0, scb.SlotCount).Where(scb.IsUsable))
+        var results = new List<AlignmentRow>();
+        var slots = Enumerable.Range(0, scb.SlotCount).Where(scb.IsUsable);
+        foreach (var core in ResultCore.Layout(slots, scb.CoresPerCcd, scb.Cppc))
         {
-            int ccd = scb.CcdOf(s);
+            int s = core.Slot, ccd = core.Ccd;
             bool isTarget = targets.TryGetValue(ccd, out int t) && t == s;
             baseline.TryGetValue(s, out var r0);
-            latest.TryGetValue(s, out var r1);
+            var r1 = MatchingSample(latest.GetValueOrDefault(s), offsets[s]);
+            if (r1 != null) report.AddRow(r1);
             ScbRow? t0 = targets.ContainsKey(ccd) && baseline.TryGetValue(t, out var a) ? a : null;
-            ScbRow? t1 = targets.ContainsKey(ccd) && latest.TryGetValue(t, out var b) ? b : null;
+            ScbRow? t1 = targets.ContainsKey(ccd) && !stopped.Contains(t) ? MatchingSample(latest.GetValueOrDefault(t), offsets[t]) : null;
 
-            double? dv0 = !isTarget && r0 is { Valid: true } && t0 is { Valid: true } ? FvAnalysis.DeltaV(r0, t0, slope) : null;
-            double? dv1 = !isTarget && r1 is { Valid: true } && t1 is { Valid: true } ? FvAnalysis.DeltaV(r1, t1, slope) : null;
+            double? dv0 = AlignmentRow.Difference(r0, t0, slope);
+            double? dv1 = AlignmentRow.Difference(r1, t1, slope);
 
-            string note;
-            if (isTarget) note = L.T("Reference core");
-            else if (!targets.ContainsKey(ccd)) note = cancelled ? L.T("Cancelled") : L.T("No reference on this CCD, unchanged");
-            else if (stopped.Contains(s)) note = L.T("Computation error, lowering stopped");
-            else if (dv1 is not { } d1) note = L.T("Invalid measurement");
-            else if (dv0 < -FvAnalysis.NoiseFloor && offsets[s] == startCo) note = L.F("Below target, kept at {0}", CoLabel(startCo));
-            else if (d1 <= FvAnalysis.NoiseFloor)
-            {
-                double over = -d1 * 1000;
-                note = offsets[s] == startCo ? L.T("No change needed")
-                     : d1 < -FvAnalysis.NoiseFloor ? L.F("Aligned (overshoot {0:F1} mV)", over) : L.T("Aligned");
-            }
-            else if (clamped.Contains(s)) note = L.F("Reached the CO lower limit {0}", coMin);
-            else note = cancelled ? L.T("Cancelled, not aligned") : L.T("Not converged (round limit reached)");
-
-            if (!isTarget && !stopped.Contains(s) && dv1 > FvAnalysis.NoiseFloor) unconverged.Add(s);
-
-            win.AddRow(new[]
-            {
-                ccd.ToString(),
-                s.ToString(),
-                SingleCoreBoost.RankLabel(scb.CcdRank(s)),
-                r0 is { Valid: true } ? $"{r0.Freq:F0}" : "-",
-                r1 is { Valid: true } ? $"{r1.Freq:F0}" : "-",
-                r0 is { Valid: true } ? $"{r0.AlignV:F3}" : "-",
-                r1 is { Valid: true } ? $"{r1.AlignV:F3}" : "-",
-                dv0 is { } x0 ? $"{x0 * 1000:F1}" : "-",
-                dv1 is { } x1 ? $"{x1 * 1000:F1}" : "-",
-                offsets[s].ToString(),
-                note,
-            }, isTarget ? Theme.Gold : clamped.Contains(s) || stopped.Contains(s) || unconverged.Contains(s) ? Theme.Warn : null);
+            var row = new AlignmentRow(core, offsets[s], isTarget, stopped.Contains(s), r0, r1, dv0 * 1000, dv1 * 1000, "")
+                { LowOk = report.Align?.LowOk.Contains(s) == true };
+            row = row with { Note = row.Description(startCo, coMin, clamped.Contains(s), cancelled, FvAnalysis.Usable(t1)) };
+            if (row.Status == "above_target" || (row.Status == "below_target" && !row.LowOk))
+                unconverged.Add(s);
+            results.Add(row);
+            bool reference = row.Status == "reference";
+            win.AddRow(row.Cells(), reference ? Theme.Gold : row.Abnormal ? Theme.Danger : null, reference ? Theme.GoldSoft : null);
+        }
+        if (!cancelled && results.Any(r => r.Gain.HasValue))
+        {
+            var pages = AlignmentPage.Group(results);
+            win.SetAlignment(pages, startCo, report.Align);
         }
 
         if (frequencyNotes != null)

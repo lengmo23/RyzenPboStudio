@@ -15,6 +15,7 @@ internal sealed record ScbRow(
     /// <summary>Voltage compared by voltage alignment: the core's own voltage from the PM table per-core segment,
     /// or the global VDDCR_CPU VID when that segment was not found (CoreVid = 0).</summary>
     public double AlignV => CoreVid > 0 ? CoreVid : Vid;
+    public int? MeasuredCo { get; init; }
 }
 
 /// <summary>Single Core Boost: runs the synthetic load on one physical core at a time and records what that core
@@ -208,7 +209,7 @@ internal sealed class SingleCoreBoost : IDisposable
                 r = Sample(slot, ct);
                 if (ct.IsCancellationRequested) { r = null; break; }
                 r = r with { Errors = load.Errors - err0 };
-                if (r.Valid || attempt == 1) break;
+                if (r.Errors > 0 || r.Valid || attempt == 1) break;   // A retry must not hide a computation error.
                 Log.Write(L.F("Core {0}: invalid sample, measuring again", $"{slot:D2}"), "WARN");
             }
             if (r == null) break;

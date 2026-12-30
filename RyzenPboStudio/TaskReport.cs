@@ -251,7 +251,11 @@ internal sealed class MeasureReport(string source, string kind)
 
     public void Finish(MeasureOutcome outcome)
     {
-        lock (_lock) (_outcome, _finishedAt) = (outcome, DateTime.Now);
+        lock (_lock)
+        {
+            if (Kind == "align" && outcome != MeasureOutcome.Done) Align = null;
+            (_outcome, _finishedAt) = (outcome, DateTime.Now);
+        }
     }
 
     public (MeasureOutcome Outcome, DateTime? FinishedAt, List<ScbRow> Rows, List<int>? Co) Snapshot()
