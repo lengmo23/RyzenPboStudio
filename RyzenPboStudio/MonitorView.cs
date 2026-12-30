@@ -1455,6 +1455,11 @@ internal sealed class CcdTilePanel : Control
         double occ = Math.Clamp(_ccdOcc, 0, 100);
         string occLabel = L.T("Usage");
         var occChip = Chip(g, tempChip.Left - (int)Math.Round(8 * s), occLabel, "100.0%");
+        if (occChip.Left < minLeft)
+        {
+            occLabel = "";
+            occChip = Chip(g, tempChip.Left - (int)Math.Round(8 * s), occLabel, "100.0%");
+        }
         if (occChip.Left < minLeft) return;
         Color occIcon = occ > 85 ? Theme.Accent : Theme.Telemetry;
         DrawChip(g, occChip, Theme.SurfaceAlt, occIcon, occLabel, Theme.TextMid, $"{occ:F1}%", Theme.TextHi, (r, c) => DrawActivity(g, r, c, s));

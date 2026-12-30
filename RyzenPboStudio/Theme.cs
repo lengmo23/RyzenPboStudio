@@ -449,9 +449,17 @@ internal sealed class AccentToggle : Control
     }
 
     private float PaintScale => Math.Max(0.75f, Height / 30f);
-    private int TrackW => Math.Max(28, (int)Math.Round(34 * PaintScale));
-    private int TrackX => Width - TrackW - (int)Math.Round(2 * PaintScale);
-    private bool HitTrack(Point p) => p.X >= TrackX && p.X < TrackX + TrackW;
+    internal RectangleF Track
+    {
+        get
+        {
+            float s = PaintScale, w = Math.Max(28, 34 * s), h = Math.Max(15, 18 * s);
+            float center = (Height - 1) / 2f - (Text.Length == 0 ? 0 : 1);
+            return new RectangleF(Width - w - 2 * s - .5f, center - h / 2, w, h);
+        }
+    }
+
+    internal bool HitTrack(Point p) => Track.Contains(p);
 
     protected override void OnPaint(PaintEventArgs e)
     {
@@ -461,18 +469,17 @@ internal sealed class AccentToggle : Control
         g.SmoothingMode = SmoothingMode.AntiAlias;
 
         float s = PaintScale;
-        int trackW = TrackW;
-        int trackH = Math.Max(15, (int)Math.Round(18 * s));
-        int trackX = TrackX;
-        int trackY = (Height - trackH) / 2;
+        var track = Track;
 
-        var textRect = new Rectangle((int)Math.Round(4 * s), 0, Math.Max(0, trackX - (int)Math.Round(10 * s)), Height);
+        var textRect = new Rectangle((int)Math.Round(4 * s), 0, Math.Max(0, (int)Math.Round(track.Left - 10 * s)), Height);
         Color fore = _checked ? Theme.TextHi : Theme.TextMid;
         TextRenderer.DrawText(g, Text, Font, textRect, fore,
             TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
 
-        var trackRect = new Rectangle(trackX, trackY, trackW, trackH);
-        using var trackPath = Theme.RoundRect(trackRect, trackH / 2);
+        using var trackPath = new GraphicsPath();
+        trackPath.AddArc(track.Left, track.Top, track.Height, track.Height, 90, 180);
+        trackPath.AddArc(track.Right - track.Height, track.Top, track.Height, track.Height, 270, 180);
+        trackPath.CloseFigure();
         Color trackFill = _checked ? (_hover ? Theme.AccentHover : Theme.Accent)
                                    : (_hover ? Color.FromArgb(0x2A, 0x33, 0x45) : Theme.SurfaceAlt);
         using var trackBrush = new SolidBrush(trackFill);
@@ -483,12 +490,11 @@ internal sealed class AccentToggle : Control
             g.DrawPath(borderPen, trackPath);
         }
 
-        int knobPad = Math.Max(2, (int)Math.Round(2.5f * s));
-        int knobD = Math.Max(8, trackH - knobPad * 2);
-        int knobX = _checked ? trackRect.Right - knobPad - knobD : trackRect.Left + knobPad;
-        int knobY = trackRect.Top + (trackH - knobD) / 2;
+        float knobPad = Math.Max(2, 2.5f * s);
+        float knobD = track.Height - knobPad * 2;
+        float knobX = _checked ? track.Right - knobPad - knobD : track.Left + knobPad;
         using var knobBrush = new SolidBrush(_checked ? Theme.AccentText : _hover ? Theme.TextHi : Theme.TextMid);
-        g.FillEllipse(knobBrush, knobX, knobY, knobD, knobD);
+        g.FillEllipse(knobBrush, knobX, track.Top + knobPad, knobD, knobD);
     }
 }
 

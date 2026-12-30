@@ -2503,7 +2503,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
         _scalarBox.ForeColor = Theme.TextHi;
         _scalarBox.Font = new Font(Theme.FontFamily, 10F);
         _scalarBox.Anchor = AnchorStyles.None;
-        _scalarBox.Margin = new Padding(0, 6, 6, 3);   // text centered level with the 23 px number boxes
+        _scalarBox.Margin = new Padding(0, 0, 6, 0);
         DarkCombo.Apply(_scalarBox, center: true);
         for (int x = 1; x <= 10; x++) _scalarBox.Items.Add($"{x}X");
         SelectScalar(1);
@@ -2512,9 +2512,12 @@ internal sealed partial class MainForm : Form, IMessageFilter
             L.T("PBO Scalar: 1X is Auto. A higher multiplier lets the SMU use more voltage when boosting.\n" +
                 "Written only when changed and Apply is clicked; on 5000 series, writing it also enables PBO."));
 
+        // Anchor None centers the row in the card and each control in the row.
         var flow = new FlowLayoutPanel
         {
-            Dock = DockStyle.Fill,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            Anchor = AnchorStyles.None,
             BackColor = Theme.Surface,
             WrapContents = false,
             FlowDirection = FlowDirection.LeftToRight,
@@ -2530,12 +2533,17 @@ internal sealed partial class MainForm : Form, IMessageFilter
         apply.Size = new Size(84, 30);
         apply.Radius = 7;
         apply.BackColor = Theme.Surface;
-        apply.Margin = new Padding(12, 4, 0, 0);
+        apply.Anchor = AnchorStyles.None;
+        apply.Margin = new Padding(12, 0, 0, 0);
         apply.Click += (_, _) => OnPboApply();
         _tips.SetToolTip(apply, L.T("Writes Fmax / PPT / EDC / TDC and Scalar to the CPU"));
         flow.Controls.Add(apply);
 
-        return _pboDock = new DetachableCard(card, flow, SectionTitle(L.T("PBO Parameters")), () => _uiScale, _tips, row: true);
+        var body = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 1, BackColor = Theme.Surface };
+        body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        body.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        body.Controls.Add(flow, 0, 0);
+        return _pboDock = new DetachableCard(card, body, SectionTitle(L.T("PBO Parameters")), () => _uiScale, _tips, row: true);
     }
 
     private static void ConfigNumBox(NumericUpDown box, int min, int max, int inc, int width)
@@ -2544,6 +2552,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
         box.Maximum = max;
         box.Increment = inc;
         StyleUpDown(box, width);
+        box.Margin = new Padding(0, 0, 8, 0);
         DarkSpin.Apply(box);
     }
 
@@ -2579,7 +2588,8 @@ internal sealed partial class MainForm : Form, IMessageFilter
             ForeColor = Theme.TextLo,
             BackColor = Theme.Surface,
             Font = new Font(Theme.FontFamily, 8.75F),
-            Margin = new Padding(0, 11, 4, 0),
+            Anchor = AnchorStyles.None,
+            Margin = new Padding(0, 0, 4, 0),
         });
         parent.Controls.Add(box);
     }
@@ -2602,7 +2612,6 @@ internal sealed partial class MainForm : Form, IMessageFilter
             Padding = new Padding(0, 4, 0, 0),
         };
         bodyTable.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-        // The button column is centered in the space right of the grid (anchored Top only).
         bodyTable.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         bodyTable.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         bodyTable.Controls.Add(BuildCsGrid(), 0, 0);
@@ -3146,6 +3155,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
     private static Label SectionTitle(string text) => new()
     {
         Text = text,
+        UseMnemonic = false,
         Dock = DockStyle.Top,
         Height = 26,
         ForeColor = Theme.TextHi,

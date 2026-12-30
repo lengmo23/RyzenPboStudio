@@ -87,7 +87,7 @@ internal sealed partial class MainForm
         }
         AccentToggle Toggle(bool on, Action<bool> changed)
         {
-            var t = new AccentToggle { Checked = on, Size = new Size(48, 30), BackColor = Theme.Surface, Margin = new Padding(0, 2, 0, 2) };
+            var t = new AccentToggle { Checked = on, Size = new Size(48, 30), BackColor = Theme.Surface, Margin = new Padding(0, 0, 0, 4) };
             t.Click += (_, _) =>
             {
                 t.Checked = !t.Checked;
@@ -173,7 +173,7 @@ internal sealed partial class MainForm
         Row(general, L.T("Hide the window at startup"), hideAtStartup);
 
         // The server and the PBO ceiling need the startup reads.
-        var mcp = new AccentToggle { Checked = _aiEnabled, Enabled = _editorsReady, Size = new Size(48, 30), BackColor = Theme.Surface, Margin = new Padding(0, 2, 0, 2) };
+        var mcp = new AccentToggle { Checked = _aiEnabled, Enabled = _editorsReady, Size = new Size(48, 30), BackColor = Theme.Surface, Margin = new Padding(0, 0, 0, 4) };
         mcp.Click += async (_, _) =>
         {
             mcp.Enabled = false;
@@ -254,7 +254,7 @@ internal sealed partial class MainForm
         }
         Row(data, L.T("Data folders"), Flow(OpenDir("profiles", Workspace.ProfilesDir), OpenDir("logs", Workspace.LogsDir)));
 
-        var expert = new AccentToggle { Checked = settings.ExpertMode, Size = new Size(48, 30), BackColor = Theme.Surface, Margin = new Padding(0, 2, 0, 2) };
+        var expert = new AccentToggle { Checked = settings.ExpertMode, Size = new Size(48, 30), BackColor = Theme.Surface, Margin = new Padding(0, 0, 0, 4) };
         var expertHint = new Label
         {
             Text = L.T("Write to BIOS unlocked; laptops may need battery/CMOS removal if unbootable."),
