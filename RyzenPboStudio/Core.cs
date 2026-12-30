@@ -141,7 +141,7 @@ internal sealed class PboSnapshot
 {
     [JsonPropertyName("ts")] public string? Ts { get; set; }
     [JsonPropertyName("reason")] public string? Reason { get; set; }
-    [JsonPropertyName("fmax")] public uint? FMax { get; set; }
+    [JsonPropertyName("fmax")] public uint? Fmax { get; set; }
     [JsonPropertyName("ppt")] public int? Ppt { get; set; }
     [JsonPropertyName("edc")] public int? Edc { get; set; }
     [JsonPropertyName("tdc")] public int? Tdc { get; set; }

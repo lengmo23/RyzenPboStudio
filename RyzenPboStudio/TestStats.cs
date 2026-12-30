@@ -11,7 +11,7 @@ internal sealed record MonitorSnapshot(
 internal sealed record CoreFreq(int Core, int AvgMhz);
 
 /// <summary>Readings of one stress test under full load. Cores are the SMU slots in the test, null for all.
-/// TargetMhz is FMax at the real BCLK. HtfLimitedPercent is null when the CPU offers no HTFmax reading.</summary>
+/// TargetMhz is Fmax at the real BCLK. HtfLimitedPercent is null when the CPU offers no HTFmax reading.</summary>
 internal sealed record TestStatsData(
     string Test, List<int>? Cores, int Samples, int Seconds, List<CoreFreq> CoreFreq, double? TargetMhz,
     double? AvgTempC, double? MaxTempC, double? TempLimitC, double? AvgPptW, double? MaxPptW, double? PptLimitW,

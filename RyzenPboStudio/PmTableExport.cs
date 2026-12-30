@@ -142,7 +142,7 @@ internal static class PmTableExport
                           $"coreDisableMap [{string.Join(", ", (topo.coreDisableMap ?? Array.Empty<uint>()).Select(m => $"0x{m:X}"))}]");
             double? bclk = null;
             try { bclk = cpu.GetBclk(); } catch { }
-            sb.AppendLine($"# BCLK: {bclk?.ToString("F2", inv) ?? "n/a"} MHz; FMax {RyzenSmu.ReadFMax()} MHz; OS logical CPUs {Environment.ProcessorCount}");
+            sb.AppendLine($"# BCLK: {bclk?.ToString("F2", inv) ?? "n/a"} MHz; Fmax {RyzenSmu.ReadFmax()} MHz; OS logical CPUs {Environment.ProcessorCount}");
         }
         foreach (var p in phases)
             sb.AppendLine($"# {p.Name}: {p.Desc}; {p.Frames.Length} frames x {FrameMs} ms");

@@ -739,7 +739,7 @@ internal sealed class MonitorView : UserControl
                     tdcLimit = RyzenSmu.LastTdcLimit ?? 0;
                     edcLimit = RyzenSmu.LastEdcLimit ?? 0;
                 }
-                try { fmaxCur = cpu.GetFMax(); } catch { fmaxCur = 0; }
+                try { fmaxCur = cpu.GetFmax(); } catch { fmaxCur = 0; }
 
                 try
                 {

@@ -9,7 +9,7 @@ internal sealed partial class MainForm
     private bool _bootSequenceDone;           // Startup PBO and Per-Core Limit writes are finished; the limit guard may run.
 
     private static string BootApplyTip =>
-        L.T("After sign-in and after sleep or hibernation, writes the saved CO/CS and the FMax, PPT, EDC and TDC last applied on the PBO page\n" +
+        L.T("After sign-in and after sleep or hibernation, writes the saved CO/CS and the Fmax, PPT, EDC and TDC last applied on the PBO page\n" +
             "Only PBO values that differ from the current BIOS values are written");
 
     /// <summary>Binds the boot-apply toggle hosted in the left navigation rail.</summary>
@@ -128,7 +128,7 @@ internal sealed partial class MainForm
     private async Task OnAutostartShownAsync()
     {
         if (_autostartLaunch) Log.Write(L.T("Started by the startup task"));
-        // An interrupted test takes priority over boot-apply. The Per-Core Limit goes last, after FMax / PPT are written.
+        // An interrupted test takes priority over boot-apply. The Per-Core Limit goes last, after Fmax / PPT are written.
         bool resume = Workspace.WasInterrupted();
         if (!resume && _autostartLaunch && AutoStart.BootApplyEnabled)
             await BootApplySavedProfile();
@@ -162,7 +162,7 @@ internal sealed partial class MainForm
         else if (saved != null) BootStatus(L.F("Applied Per-Core Limit at startup: {0}", saved), Theme.Success);
     }
 
-    /// <summary>Writes saved per-core CO offsets and CS margins, then the FMax / PPT / EDC / TDC of the last PBO Apply
+    /// <summary>Writes saved per-core CO offsets and CS margins, then the Fmax / PPT / EDC / TDC of the last PBO Apply
     /// where they differ from the BIOS values the CPU booted with.</summary>
     private async Task BootApplySavedProfile()
     {
@@ -217,7 +217,7 @@ internal sealed partial class MainForm
             SetStatus(L.T("Applying at startup..."), Theme.Warn);
             var (okCo, okCs, okPbo) = await Task.Run(() =>
             {
-                // MaxPerf the board set (e.g. an ASUS frequency limit); an FMax / PPT write can replace it.
+                // MaxPerf the board set (e.g. an ASUS frequency limit); an Fmax / PPT write can replace it.
                 var cppcBefore = pbo != null ? CppcLimit.Snapshot() : null;
                 bool co = Tuning.Apply(profile.Offsets, "BOOT", null, "boot-apply");
                 Log.WriteCo(co ? L.T("Startup apply CO:") : L.T("Startup apply CO write failed:"), profile.Offsets, level: co ? "INFO" : "ERROR");

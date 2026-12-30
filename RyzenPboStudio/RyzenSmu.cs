@@ -232,24 +232,24 @@ internal static class RyzenSmu
         }
     }
 
-    /// <summary>Reads FMax in MHz; returns zero on failure.</summary>
-    public static uint ReadFMax()
+    /// <summary>Reads Fmax in MHz; returns zero on failure.</summary>
+    public static uint ReadFmax()
     {
-        try { lock (IoLock) return GetCpu().GetFMax(); }
+        try { lock (IoLock) return GetCpu().GetFmax(); }
         catch (Exception e)
         {
-            Log.Write(L.F("Failed to read FMax: {0}", e.Message), "WARN");
+            Log.Write(L.F("Failed to read Fmax: {0}", e.Message), "WARN");
             return 0;
         }
     }
 
-    /// <summary>Sets FMax in MHz.</summary>
-    public static bool SetFMax(uint frequency)
+    /// <summary>Sets Fmax in MHz.</summary>
+    public static bool SetFmax(uint frequency)
     {
-        try { lock (IoLock) return GetCpu().SetFMax(frequency); }
+        try { lock (IoLock) return GetCpu().SetFmax(frequency); }
         catch (Exception e)
         {
-            Log.Write(L.F("Error setting FMax: {0}", e.Message), "ERROR");
+            Log.Write(L.F("Error setting Fmax: {0}", e.Message), "ERROR");
             return false;
         }
     }
@@ -744,7 +744,7 @@ internal static class RyzenSmu
 
     /// <summary>Checks for the all-core boost-limit message before calling SetBoostLimitAllCore.
     /// Zen3 reports ID zero, which that command would otherwise send to the SMU.</summary>
-    public static bool IsFMaxWriteSupported()
+    public static bool IsFmaxWriteSupported()
     {
         try
         {
@@ -757,7 +757,7 @@ internal static class RyzenSmu
         }
         catch (Exception e)
         {
-            Log.Write(L.F("Failed to check FMax write support: {0}", e.Message), "WARN");
+            Log.Write(L.F("Failed to check Fmax write support: {0}", e.Message), "WARN");
             return false;
         }
     }
@@ -834,17 +834,17 @@ internal static class RyzenSmu
         }
     }
 
-    // Raphael and Granite Ridge SMN fuse storing the stock FMax boost baseline in 25 MHz units at bits [26:19].
+    // Raphael and Granite Ridge SMN fuse storing the stock Fmax boost baseline in 25 MHz units at bits [26:19].
     private const uint BoostFuse = 0x0005D584;
 
-    /// <summary>True on Zen 5 desktop (Granite Ridge), where FMax fuse decoding is verified.</summary>
+    /// <summary>True on Zen 5 desktop (Granite Ridge), where Fmax fuse decoding is verified.</summary>
     public static bool IsGraniteRidge()
     {
         try { lock (IoLock) return GetCpu().info.codeName == Cpu.CodeName.GraniteRidge; }
         catch { return false; }
     }
 
-    /// <summary>Reads the stock FMax in MHz on Zen 4 and Zen 5 desktop; an implausible value counts as unreadable.</summary>
+    /// <summary>Reads the stock Fmax in MHz on Zen 4 and Zen 5 desktop; an implausible value counts as unreadable.</summary>
     public static bool TryReadBoostBaseline(out int baselineMHz)
     {
         baselineMHz = 0;

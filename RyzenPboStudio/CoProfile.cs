@@ -3,7 +3,7 @@ using System.Text.Json.Serialization;
 
 namespace RyzenPboStudio;
 
-/// <summary>Saved per-core CO offsets for the manual editor; FMax belongs to the PBO limits, not here.</summary>
+/// <summary>Saved per-core CO offsets for the manual editor; Fmax belongs to the PBO limits, not here.</summary>
 internal sealed class CoProfile
 {
     [JsonPropertyName("offsets")] public List<int> Offsets { get; set; } = new();

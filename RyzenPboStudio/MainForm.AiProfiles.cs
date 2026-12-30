@@ -24,7 +24,7 @@ internal sealed partial class MainForm
         RequireReady();
         if (offsets != null && offsets.Where((v, i) => v == null && !disabled[i]).Any())
             throw new AiException("read_failed", "The current CO cannot be read from every core; nothing was saved.");
-        if (limits is { FMax: null, Ppt: null, Edc: null, Tdc: null })
+        if (limits is { Fmax: null, Ppt: null, Edc: null, Tdc: null })
             throw new AiException("read_failed", "The current PBO limits cannot be read; nothing was saved.");
         if (cs && grid == null)
             throw new AiException("read_failed", "Curve Shaper is not available or cannot be read back; nothing was saved.");
@@ -65,7 +65,7 @@ internal sealed partial class MainForm
             {
                 if (value is { } v) box.Value = Math.Clamp(v, box.Minimum, box.Maximum);
             }
-            Fill(_fmaxBox, limits.FMax);
+            Fill(_fmaxBox, limits.Fmax);
             Fill(_pptBox, limits.Ppt);
             Fill(_edcBox, limits.Edc);
             Fill(_tdcBox, limits.Tdc);
@@ -88,7 +88,7 @@ internal sealed partial class MainForm
         return new
         {
             co = co.Count > 0 ? co : null,
-            pbo = pbo == null ? null : new { fmax = pbo.FMax, ppt = pbo.Ppt, edc = pbo.Edc, tdc = pbo.Tdc },
+            pbo = pbo == null ? null : new { fmax = pbo.Fmax, ppt = pbo.Ppt, edc = pbo.Edc, tdc = pbo.Tdc },
             curve_shaper = cs.HasMargins ? CsCells(cs.ToGrid()) : null,
         };
     }

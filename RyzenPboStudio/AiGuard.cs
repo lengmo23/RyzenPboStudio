@@ -78,7 +78,7 @@ internal static class AiGuard
     }
 
     /// <summary>Highest PBO values AI may write: the ones in effect at the grant, on desktops at least the recommended power and
-    /// current limits. FMax and Scalar never go above the grant; a value the CPU does not offer stays null.</summary>
+    /// current limits. Fmax and Scalar never go above the grant; a value the CPU does not offer stays null.</summary>
     public static PboValues PboCeiling(PboValues granted, bool laptop, int ccds)
     {
         if (laptop) return granted;

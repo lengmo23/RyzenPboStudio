@@ -59,8 +59,8 @@ internal sealed partial class MainForm
         bool csSupported = _csApplyBtn.Enabled;
         var input = new AmdAcpi.PboBiosInput(
             CoOffsets: _coCells.Take(_coSlotCount).Select(c => (int)c.Value).ToList(),
-            FMaxMHz: (uint)_fmaxBox.Value,
-            FMaxWritable: _fmaxWritable,
+            FmaxMHz: (uint)_fmaxBox.Value,
+            FmaxWritable: _fmaxWritable,
             PptW: (uint)_pptBox.Value,
             TdcA: (uint)_tdcBox.Value,
             EdcA: (uint)_edcBox.Value,

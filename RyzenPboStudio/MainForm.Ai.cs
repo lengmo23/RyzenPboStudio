@@ -400,10 +400,10 @@ internal sealed partial class MainForm : IAiHost
     {
         var s = ReadPboSnapshot();
         int scalar = _scalarWritable ? (int)Math.Round(RyzenSmu.ReadPboScalar()) : 0;
-        return new PboValues((int?)s.FMax, s.Ppt, s.Edc, s.Tdc, scalar >= 1 ? scalar : null);
+        return new PboValues((int?)s.Fmax, s.Ppt, s.Edc, s.Tdc, scalar >= 1 ? scalar : null);
     }
 
-    private static PboSnapshot ToSnapshot(PboValues v) => new() { FMax = (uint?)v.Fmax, Ppt = v.Ppt, Edc = v.Edc, Tdc = v.Tdc };
+    private static PboSnapshot ToSnapshot(PboValues v) => new() { Fmax = (uint?)v.Fmax, Ppt = v.Ppt, Edc = v.Edc, Tdc = v.Tdc };
 
     private static List<object> CsCells(int[,] g)
     {
@@ -463,14 +463,14 @@ internal sealed partial class MainForm : IAiHost
             });
             // Crash recovery restores the last record, so it holds everything in effect, not only what changed.
             var rec = ToSnapshot(after);
-            if (done.FMax == true) rec.FMax = (uint?)plan.Fmax;
+            if (done.Fmax == true) rec.Fmax = (uint?)plan.Fmax;
             if (done.Ppt == true) rec.Ppt = plan.Ppt;
             if (done.Edc == true) rec.Edc = plan.Edc;
             if (done.Tdc == true) rec.Tdc = plan.Tdc;
             PboJournal.Record(rec, PboJournal.AiApply);
 
             var failed = new List<string>();
-            if (done.FMax == false) failed.Add("fmax");
+            if (done.Fmax == false) failed.Add("fmax");
             if (done.Ppt == false) failed.Add("ppt");
             if (done.Edc == false) failed.Add("edc");
             if (done.Tdc == false) failed.Add("tdc");
@@ -484,7 +484,7 @@ internal sealed partial class MainForm : IAiHost
                 {
                     if (ok == true && value is { } v) box.Value = Math.Clamp(v, box.Minimum, box.Maximum);
                 }
-                Show(_fmaxBox, done.FMax, plan.Fmax);
+                Show(_fmaxBox, done.Fmax, plan.Fmax);
                 Show(_pptBox, done.Ppt, plan.Ppt);
                 Show(_edcBox, done.Edc, plan.Edc);
                 Show(_tdcBox, done.Tdc, plan.Tdc);
@@ -493,7 +493,7 @@ internal sealed partial class MainForm : IAiHost
                     SelectScalar(plan.Scalar!.Value);
                     _scalarDirty = false;
                 }
-                SetStatus(done.Ok ? L.T("PBO limits applied (FMax/PPT/EDC/TDC/Scalar)") : L.T("PBO limits partly failed"),
+                SetStatus(done.Ok ? L.T("PBO limits applied (Fmax/PPT/EDC/TDC/Scalar)") : L.T("PBO limits partly failed"),
                           done.Ok ? Theme.Success : Theme.Danger);
             }
             return new { written = true, verified = done.Ok, failed, pbo = after };

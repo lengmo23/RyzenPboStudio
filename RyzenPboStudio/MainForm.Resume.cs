@@ -160,7 +160,7 @@ internal sealed partial class MainForm
         }
 
         bool ok = true;
-        var cppcBefore = pbo ? CppcLimit.Snapshot() : null;   // an FMax / PPT write can replace MaxPerf
+        var cppcBefore = pbo ? CppcLimit.Snapshot() : null;   // an Fmax / PPT write can replace MaxPerf
         if (co)
         {
             bool done = Tuning.Apply(savedCo, "BOOT", null, "resume-apply");
@@ -190,7 +190,7 @@ internal sealed partial class MainForm
     {
         bool?[] same =
         [
-            a.FMax is { } fa && b.FMax is { } fb ? fa == fb : null,
+            a.Fmax is { } fa && b.Fmax is { } fb ? fa == fb : null,
             Near(a.Ppt, b.Ppt), Near(a.Edc, b.Edc), Near(a.Tdc, b.Tdc),
         ];
         return same.Any(s => s == true) && same.All(s => s != false);

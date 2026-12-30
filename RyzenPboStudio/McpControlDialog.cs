@@ -19,7 +19,7 @@ internal static class McpControlDialog
             (L.T("Tests"), L.T("Start and stop tests")),
             ("CO / CS", L.T("Write CO and CS")),
             (L.T("Voltage Alignment"), L.T("Lower CO step by step automatically")),
-            ("PBO Limits", L.T("Change PBO Limits: FMax / PPT / TDC / EDC / Scalar")),
+            ("PBO Limits", L.T("Change PBO Limits: Fmax / PPT / TDC / EDC / Scalar")),
             (L.T("CCD limit"), L.T("Limit the maximum CCD frequency")),
             (L.T("Profiles"), L.T("Save and load profiles")),
             (L.T("Memory"), L.T("Fill in memory targets")),

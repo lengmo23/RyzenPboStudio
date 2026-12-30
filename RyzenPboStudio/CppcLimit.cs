@@ -328,7 +328,7 @@ internal static class CppcLimit
     }
 
     /// <summary>Writes back the MaxPerf values from <paramref name="before"/> that changed since, so a board-set limit
-    /// (e.g. ASUS) survives an FMax / PPT write: a limited thread gets its exact MaxPerf again, an unlimited one its
+    /// (e.g. ASUS) survives an Fmax / PPT write: a limited thread gets its exact MaxPerf again, an unlimited one its
     /// current Highest. Logs under <paramref name="context"/>; false when a write failed.</summary>
     public static bool RestoreSnapshot(Dictionary<int, (int MaxPerf, int Highest)> before, string context)
     {

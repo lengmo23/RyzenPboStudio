@@ -89,8 +89,8 @@ internal static class AmdAcpi
 
     internal sealed record PboBiosInput(
         IReadOnlyList<int> CoOffsets,
-        uint FMaxMHz,
-        bool FMaxWritable,
+        uint FmaxMHz,
+        bool FmaxWritable,
         uint PptW,
         uint TdcA,
         uint EdcA,
@@ -305,31 +305,31 @@ internal static class AmdAcpi
                 summary.Add($"Scalar: {input.Scalar}X");
             }
 
-            // FMax / Boost Override (signed MHz offset, 25 MHz step) — Granite Ridge only.
+            // Fmax / Boost Override (signed MHz offset, 25 MHz step) — Granite Ridge only.
             if (!isGraniteRidge)
             {
-                skipped.Add(L.T("FMax (Zen 5 only)"));
+                skipped.Add(L.T("Fmax (Zen 5 only)"));
             }
-            else if (!input.FMaxWritable || version < 6 || !ids.Contains(CmdBoost))
+            else if (!input.FmaxWritable || version < 6 || !ids.Contains(CmdBoost))
             {
-                skipped.Add(L.T("FMax (not exposed by BIOS)"));
+                skipped.Add(L.T("Fmax (not exposed by BIOS)"));
             }
             else if (!hasBoostBaseline)
             {
-                skipped.Add(L.T("FMax (cannot read stock boost fuse)"));
+                skipped.Add(L.T("Fmax (cannot read stock boost fuse)"));
             }
             else
             {
-                long offset = (long)input.FMaxMHz - boostBase;
+                long offset = (long)input.FmaxMHz - boostBase;
                 var (min, max, step) = QuerySignedOrUnsignedRange(mo, CmdBoost, signed: true);
                 if (offset % 25 != 0 || !InRange(offset, min, max, step))
                     throw new InvalidOperationException(
-                        L.F("FMax {0} MHz (offset {1:+#;-#;0} MHz) is outside BIOS range {2}..{3} MHz (step 25).",
-                            input.FMaxMHz, offset, boostBase + min, boostBase + max));
+                        L.F("Fmax {0} MHz (offset {1:+#;-#;0} MHz) is outside BIOS range {2}..{3} MHz (step 25).",
+                            input.FmaxMHz, offset, boostBase + min, boostBase + max));
                 string sign = offset >= 0 ? "+" : "";
-                commands.Add(new PboBiosCommand(CmdBoost, unchecked((uint)(int)offset), "FMax", $"{input.FMaxMHz} MHz ({sign}{offset} MHz)"));
-                limits.Add(("FMax", $"{input.FMaxMHz} MHz ({sign}{offset} MHz)"));
-                summary.Add($"FMax: {input.FMaxMHz} MHz ({sign}{offset} MHz)");
+                commands.Add(new PboBiosCommand(CmdBoost, unchecked((uint)(int)offset), "Fmax", $"{input.FmaxMHz} MHz ({sign}{offset} MHz)"));
+                limits.Add(("Fmax", $"{input.FmaxMHz} MHz ({sign}{offset} MHz)"));
+                summary.Add($"Fmax: {input.FmaxMHz} MHz ({sign}{offset} MHz)");
             }
 
             // Per-core Curve Optimizer — protocol v5/v6/v7.
