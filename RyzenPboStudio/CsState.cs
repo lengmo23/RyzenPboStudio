@@ -20,6 +20,12 @@ internal sealed class CsState
 
     public bool HasMargins => Margins.Count >= 15;
 
+    internal static bool? NeedsRestore(IReadOnlyList<int> saved, IReadOnlyList<int>? current, IReadOnlyList<int>? before = null)
+    {
+        if (current is not { Count: 15 } || saved.Count != 15) return null;
+        return !current.SequenceEqual(saved) && (before == null || !current.SequenceEqual(before));
+    }
+
     public static CsState Load()
     {
         try

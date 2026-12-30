@@ -899,7 +899,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
             _monitorView.Sampled += s => _testReport?.AddSample(s);
             var monitor = _monitorView;
             monitor.HtfTestClick += () => HtfTestDialog.Show(this, monitor,
-                () => _testTask is { IsCompleted: false } || _measureTask is { IsCompleted: false });
+                () => !Work.CanStart || !_editorsReady, cts => _manualHtf = cts);
             return _monitorView;
         }
         catch (Exception ex)
@@ -3533,6 +3533,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
         _restartRequested = false;
         _cts?.Cancel();
         _measureCts?.Cancel();
+        _manualHtf?.Cancel();
         SetStatus(L.T("Stopping..."), Theme.Warn);
         _stopBtn.Enabled = false;
     }
@@ -3585,8 +3586,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
     }
 
     /// <summary>
-    /// After a crash, writes back the last recorded CS margins unless the CPU already runs them. Old BIOS cannot read
-    /// CS back, so the record is written whenever a match cannot be confirmed; a record of unknown margins is skipped.
+    /// After a crash, restore recorded CS only when the CPU can confirm that its current grid differs.
     /// </summary>
     private void RestoreCsAfterCrash()
     {
@@ -3596,7 +3596,13 @@ internal sealed partial class MainForm : Form, IMessageFilter
             Log.Write(L.T("Crash recovery: the last CS record cannot be read back, CS not written"));
             return;
         }
-        if (ReadCsSnapshot().Margins is { } now && now.SequenceEqual(want))
+        var restore = CsState.NeedsRestore(want, ReadCsSnapshot().Margins);
+        if (restore == null)
+        {
+            Log.Write(L.T("Cannot verify current Curve Shaper values, CS skipped"), "WARN");
+            return;
+        }
+        if (restore == false)
         {
             Log.Write(L.T("Crash recovery: CS matches the record, not written"));
             return;

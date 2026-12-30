@@ -26,13 +26,13 @@ internal static class HtfTestDialog
     private sealed record Rec(double Sec, HtfSample S);
 
     /// <summary>One load per logical CPU at 0 %, with the duty windows spread over their period.</summary>
-    private static List<SyntheticLoad> StartLoads()
+    private static List<SyntheticLoad> StartLoads(CancellationToken ct)
     {
         int logical = Math.Min(Environment.ProcessorCount, 64);
         var loads = new List<SyntheticLoad>();
         try
         {
-            for (int i = 0; i < logical; i++)
+            for (int i = 0; i < logical && !ct.IsCancellationRequested; i++)
                 loads.Add(new SyntheticLoad(1UL << i, LoadHeavyPct, (double)i / logical) { DutyPct = 0 });
             return loads;
         }
@@ -60,6 +60,15 @@ internal static class HtfTestDialog
 
     private static int RampDuty(double elapsed) => (int)Math.Min(100, elapsed * 1000 * 100 / RampMs);
 
+    internal static bool Usable(HtfSample s) =>
+        s.Tctl > 0 && float.IsFinite(s.Tctl) && s.Limit > 0 && double.IsFinite(s.Limit);
+
+    internal static int? NextDuty(double elapsed, double? lastAt, int intervalMs)
+    {
+        if (elapsed - (lastAt ?? 0) > 10 + 3 * intervalMs / 1000.0) return null;
+        return lastAt == null ? 0 : RampDuty(elapsed);
+    }
+
     private static void LogSummary(List<Rec> records)
     {
         if (records.Count == 0) return;
@@ -69,36 +78,48 @@ internal static class HtfTestDialog
             : L.F("HTFmax test: no HTFmax limit seen, highest Tctl {0} °C", records.Max(r => r.S.Tctl).ToString("F1")));
     }
 
-    /// <summary>Runs the test without its window on the calling thread. When cancelled it returns what was recorded; null
-    /// when the monitor gives no readings, without which the temperature stop cannot work.</summary>
-    public static HtfResult? Run(MonitorView monitor, CancellationToken ct)
+    /// <summary>Shared load loop for the dialog and MCP. A stalled UI cannot stall the telemetry timeout.</summary>
+    public static HtfResult? Run(MonitorView monitor, CancellationToken ct, IProgress<int>? progress = null)
     {
         var records = new List<Rec>();
         var clock = System.Diagnostics.Stopwatch.StartNew();
+        bool invalid = false;
         void OnSample(HtfSample s)
         {
-            lock (records) records.Add(new Rec(clock.Elapsed.TotalSeconds, s));
+            lock (records)
+            {
+                if (!Usable(s)) invalid = true;
+                else records.Add(new Rec(clock.Elapsed.TotalSeconds, s));
+            }
         }
-        double silence = 10 + 3 * AppSettings.Current.MonitorIntervalMs / 1000.0;
+        int interval = AppSettings.Current.MonitorIntervalMs;
         List<SyntheticLoad> loads = [];
         List<Rec> got = [];
         monitor.HtfSampled += OnSample;
         try
         {
-            loads = StartLoads();
             double fullAt = -1;
+            int previous = -1;
             while (!ct.WaitHandle.WaitOne(500))
             {
                 double now = clock.Elapsed.TotalSeconds;
-                lock (records) got = new(records);
-                if (now - (got.Count > 0 ? got[^1].Sec : 0) > silence)
+                int? duty;
+                lock (records)
                 {
-                    Log.Write(L.T("HTFmax test stopped: no monitor readings; keep the program window open"), "ERROR");
+                    got = new(records);
+                    duty = invalid ? null : NextDuty(now, got.LastOrDefault()?.Sec, interval);
+                }
+                if (duty == null)
+                {
+                    Log.Write(L.T("HTFmax test stopped because temperature or frequency readings are missing or invalid"), "ERROR");
                     return null;
                 }
-                if (IsDone(got, got.Count > 0 ? got[^1].S : null, now, now, fullAt)) break;
-                int duty = RampDuty(now);
-                foreach (var l in loads) l.DutyPct = duty;
+                if (got.Count == 0) continue;
+                if (IsDone(got, got[^1].S, now, now, fullAt)) break;
+                if (loads.Count == 0) loads = StartLoads(ct);
+                if (ct.IsCancellationRequested) break;
+                foreach (var l in loads) l.DutyPct = duty.Value;
+                if (duty != previous) progress?.Report(previous = duty.Value);
                 if (duty == 100 && fullAt < 0) fullAt = now;
             }
         }
@@ -120,7 +141,7 @@ internal static class HtfTestDialog
         return m.Success ? m.Value : "CPU";
     }
 
-    public static void Show(IWin32Window owner, MonitorView monitor, Func<bool> busy)
+    public static void Show(IWin32Window owner, MonitorView monitor, Func<bool> busy, Action<CancellationTokenSource?> setHeating)
     {
         using var bodyFont = new Font(Theme.FontFamily, 9.5F);
         using var titleFont = new Font(Theme.FontFamily, 9.5F, FontStyle.Bold);
@@ -230,25 +251,16 @@ internal static class HtfTestDialog
         root.Controls.Add(bar);
 
         var phase = Phase.Idle;
-        var loads = new List<SyntheticLoad>();
+        CancellationTokenSource? heating = null;
+        bool closeAfterStop = false;
         var clock = System.Diagnostics.Stopwatch.StartNew();
-        double phaseStart = 0, fullAt = -1;
-        int duty = 0;
-        HtfSample? last = null;
         DateTime testStart = DateTime.Now;
 
         double Now() => clock.Elapsed.TotalSeconds;
 
-        void StopLoad()
-        {
-            foreach (var l in loads) l.Dispose();
-            loads.Clear();
-        }
-
         void SetPhase(Phase p, string text, Color color)
         {
             phase = p;
-            phaseStart = Now();
             status.Text = text;
             status.ForeColor = color;
             bool running = p != Phase.Idle;
@@ -258,36 +270,47 @@ internal static class HtfTestDialog
             chart.Invalidate();
         }
 
-        void Finish()
+        async Task HeatAsync()
         {
-            StopLoad();
-            LogSummary(records);
-        }
-
-        void SetDuty(int pct)
-        {
-            duty = pct;
-            foreach (var l in loads) l.DutyPct = pct;
-            status.Text = L.F("Heating · load {0}%", pct);
-        }
-
-        bool StartLoad()
-        {
+            using var cts = new CancellationTokenSource();
+            setHeating(heating = cts);
+            SetPhase(Phase.Heating, L.T("Preparing…"), Theme.Warn);
+            var progress = new Progress<int>(pct =>
+            {
+                if (heating == cts && !cts.IsCancellationRequested)
+                    status.Text = L.F("Heating · load {0}%", pct);
+            });
             try
             {
-                loads.AddRange(StartLoads());
-                return true;
+                var result = await Task.Run(() =>
+                {
+                    KeepAwake.Begin();
+                    try { return Run(monitor, cts.Token, progress); }
+                    finally { KeepAwake.End(); }
+                });
+                if (dlg.IsDisposed) return;
+                if (cts.IsCancellationRequested) SetPhase(Phase.Idle, L.T("Stopped"), Theme.TextMid);
+                else if (result == null) SetPhase(Phase.Idle, L.T("Failed, see the run log"), Theme.Danger);
+                else SetPhase(Phase.Idle, L.T("Done"), Theme.Success);
             }
             catch (Exception e)
             {
-                SetPhase(Phase.Idle, e.Message, Theme.Danger);
-                return false;
+                if (!dlg.IsDisposed) SetPhase(Phase.Idle, e.Message, Theme.Danger);
+            }
+            finally
+            {
+                setHeating(heating = null);
+                if (!dlg.IsDisposed && closeAfterStop) dlg.Close();
             }
         }
 
         void OnSample(HtfSample s)
         {
-            last = s;
+            if (!Usable(s))
+            {
+                tctlVal.Text = limVal.Text = "--";
+                return;
+            }
             tctlVal.Text = $"{s.Tctl:F1} °C";
             fmaxVal.Text = s.Fmax > 0 ? $"{s.Fmax:F0}" : "--";
             limVal.Text = $"{s.Limit:F0}";
@@ -305,48 +328,27 @@ internal static class HtfTestDialog
         }
         monitor.HtfSampled += OnSample;
 
-        // Drives the ramp and the stop conditions; samples arrive separately from the monitor.
-        var timer = new System.Windows.Forms.Timer { Interval = 500 };
-        timer.Tick += (_, _) =>
-        {
-            double now = Now();
-            if (phase == Phase.Heating)
-            {
-                if (IsDone(records, last, now, now - phaseStart, fullAt))
-                {
-                    Finish();
-                    SetPhase(Phase.Idle, L.T("Done"), Theme.Success);
-                }
-                else
-                {
-                    int want = RampDuty(now - phaseStart);
-                    if (want != duty) SetDuty(want);
-                    if (want == 100 && fullAt < 0) fullAt = now;
-                }
-            }
-        };
-        timer.Start();
-
         void Begin(Phase p)
         {
             records.Clear();
             testStart = DateTime.Now;
             onsetVal.Text = "--";
             chart.Invalidate();
-            fullAt = -1;
-            if (p == Phase.Heating)
-            {
-                SetPhase(Phase.Heating, "", Theme.Warn);
-                if (StartLoad()) SetDuty(0);
-            }
+            if (p == Phase.Heating) _ = HeatAsync();
             else SetPhase(Phase.Watching, L.T("Recording"), Theme.Telemetry);
         }
 
         start.Click += (_, _) =>
         {
-            if (phase != Phase.Idle)
+            if (heating != null)
             {
-                Finish();
+                heating.Cancel();
+                status.Text = L.T("Stopping...");
+                return;
+            }
+            if (phase == Phase.Watching)
+            {
+                LogSummary(records);
                 SetPhase(Phase.Idle, L.T("Stopped"), Theme.TextMid);
                 return;
             }
@@ -382,13 +384,16 @@ internal static class HtfTestDialog
             catch (Exception e) { ThemedDialog.Show(dlg, e.Message, L.T("HTFmax Test")); }
         };
 
+        dlg.FormClosing += (_, e) =>
+        {
+            if (heating == null) return;
+            heating.Cancel();
+            if (e.CloseReason == CloseReason.UserClosing) closeAfterStop = e.Cancel = true;
+        };
         dlg.FormClosed += (_, _) =>
         {
-            timer.Stop();
-            timer.Dispose();
             monitor.HtfSampled -= OnSample;
-            if (phase != Phase.Idle) Finish();
-            StopLoad();
+            if (phase == Phase.Watching) LogSummary(records);
         };
 
         dlg.ShowDialog(owner);

@@ -51,6 +51,7 @@ internal sealed partial class MainForm
             return false;
         }
         _bootApplyOn = on;
+        if (!on) _resumeGeneration++;
         _sideRail.BootApplyToggle.Checked = _bootApplyOn;
         Log.Write(on
             ? L.T("Apply PBO at startup on: the program starts after each Windows sign-in and writes the saved CO/CS and applied PBO values")
@@ -216,32 +217,39 @@ internal sealed partial class MainForm
             SetControlsEnabled(false);
             disabled = true;
             SetStatus(L.T("Applying at startup..."), Theme.Warn);
-            var (okCo, okCs, okPbo) = await Task.Run(() =>
+            var (okCo, okCs, wroteCs, okPbo, wrotePbo) = await Task.Run(() =>
             {
-                // MaxPerf the board set (e.g. an ASUS frequency limit); an Fmax / PPT write can replace it.
+                // Preserve the board's MaxPerf from before the whole startup apply.
                 var cppcBefore = pbo != null ? CppcLimit.Snapshot() : null;
                 bool co = Tuning.Apply(profile.Offsets, "BOOT", null, "boot-apply");
                 Log.WriteCo(co ? L.T("Startup apply CO:") : L.T("Startup apply CO write failed:"), profile.Offsets, level: co ? "INFO" : "ERROR");
-                bool cs = true;
+                bool cs = true, writeCs = false;
                 if (csGrid != null)
                 {
-                    cs = RyzenSmu.SetCurveShaper(csGrid);
-                    Log.Write(cs ? L.T("Startup apply Curve Shaper") : L.T("Startup apply Curve Shaper (write error, see above)"));
+                    var restore = CsState.NeedsRestore(csGrid.Cast<int>().ToArray(), ReadCsSnapshot().Margins);
+                    if (restore == null)
+                    {
+                        cs = false;
+                        Log.Write(L.T("Cannot verify current Curve Shaper values, CS skipped"), "WARN");
+                    }
+                    else if (restore == true)
+                    {
+                        writeCs = true;
+                        cs = RyzenSmu.SetCurveShaper(csGrid);
+                        Log.Write(cs ? L.T("Startup apply Curve Shaper") : L.T("Startup apply Curve Shaper (write error, see above)"));
+                    }
                 }
                 else if (csSupported)
                 {
                     Log.Write(L.T("No saved Curve Shaper profile, CS skipped"));
                 }
 
-                bool p = true;
+                bool p = true, sent = false;
                 if (pbo != null)
-                {
-                    p = RestorePbo(pbo, L.T("Startup apply"), out _);
-                    if (cppcBefore != null) p &= CppcLimit.RestoreSnapshot(cppcBefore, L.T("Startup apply"));
-                }
+                    p = RestorePbo(pbo, L.T("Startup apply"), out sent, cppcBefore);
                 else
                     Log.Write(L.T("Startup apply: nothing applied on the PBO page yet, PBO skipped"));
-                return (co, cs, p);
+                return (co, cs, writeCs, p, sent);
             });
             if (IsDisposed) return;
             SetControlsEnabled(true);
@@ -251,7 +259,7 @@ internal sealed partial class MainForm
             if (csGrid != null && !IsDisposed) await OnCsRefresh();
             if (IsDisposed) return;
 
-            string what = (csGrid != null ? "CO/CS" : "CO") + (pbo != null ? "/PBO" : "");
+            string what = (wroteCs ? "CO/CS" : "CO") + (wrotePbo ? "/PBO" : "");
             bool ok = okCo && okCs && okPbo;
             BootStatus(ok ? L.F("Applied {0} at startup", what) : L.T("Startup apply partly failed, see the log"), ok ? Theme.Success : Theme.Danger);
         }

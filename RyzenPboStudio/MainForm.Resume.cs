@@ -20,8 +20,10 @@ internal sealed partial class MainForm
 
     private SmuState? _beforeSleep;           // null when it could not be read in time
     private bool _stoppedBySleep, _resumed, _resumeBusy;
+    private volatile int _resumeGeneration;
 
-    private WorkState Work => new(_testActive, _measureTask is { IsCompleted: false },
+    private CancellationTokenSource? _manualHtf;
+    private WorkState Work => new(_testActive, _measureTask is { IsCompleted: false } || _manualHtf != null,
         (_memOcPage?.IsWriting ?? false) || _pboBiosWriting, _bootApplying || _coApplying || _csApplying || _pboApplying || _installingUpdate);
     private bool TaskRunning => Work.Running;
 
@@ -47,6 +49,7 @@ internal sealed partial class MainForm
             _ = AfterResumeAsync();
             return;
         }
+        _resumeGeneration++;
         _beforeSleep = null;
         if (!Work.CanStart || !_editorsReady || !AutoStart.BootApplyEnabled) return;
         var read = Task.Run(ReadSmuState);
@@ -96,17 +99,24 @@ internal sealed partial class MainForm
             ThemedDialog.Show(this, text, L.T("Test stopped by system sleep"));
     }
 
+    internal static bool ResumeAllowed(bool enabled, bool interrupted, int scheduled, int current) =>
+        enabled && !interrupted && scheduled == current;
+
     /// <summary>Writes the saved CO / CS and the last applied PBO limits again where the CPU no longer runs what it ran
     /// before sleep. Values that survived stay, even when they differ from the saved ones.</summary>
     private async Task ReapplyAfterResumeAsync()
     {
+        int generation = _resumeGeneration;
+        bool StillEnabled() => !IsDisposed &&
+            ResumeAllowed(AutoStart.BootApplyEnabled, Workspace.WasInterrupted(), generation, _resumeGeneration);
+
         while (!_editorsReady || !_bootSequenceDone || _bootApplying || _coApplying || _csApplying || _pboApplying || (_memOcPage?.IsWriting ?? false) || _pboBiosWriting)
         {
             await Task.Delay(300);
-            if (IsDisposed) return;
+            if (IsDisposed || _resumed || generation != _resumeGeneration) return;
         }
         // An interrupted test restores the values itself when it continues.
-        if (TaskRunning || _installingUpdate || Workspace.WasInterrupted()) return;
+        if (!Work.CanStart || !StillEnabled()) return;
 
         _bootApplying = true;
         SetControlsEnabled(false);
@@ -114,7 +124,7 @@ internal sealed partial class MainForm
         try
         {
             await Task.Delay(ResumeSettleMs);
-            if (IsDisposed || _resumed) return;   // slept again: start over
+            if (_resumed || !StillEnabled() || TaskRunning || _installingUpdate || (_memOcPage?.IsWriting ?? false) || _pboBiosWriting) return;
 
             var profile = CoProfile.Load();
             if (profile.Offsets.Count == 0 || profile.Offsets.Count != RyzenSmu.SlotCount)
@@ -127,8 +137,8 @@ internal sealed partial class MainForm
             var before = _beforeSleep;
             _beforeSleep = null;
             var csState = _csState;
-            var (ok, written) = await Task.Run(() => WriteAfterResume(profile.Offsets, csState, before));
-            if (IsDisposed) return;
+            var (ok, written) = await Task.Run(() => WriteAfterResume(profile.Offsets, csState, before, StillEnabled));
+            if (IsDisposed || generation != _resumeGeneration) return;
             if (written.Count > 0)
             {
                 await OnCoRefresh();
@@ -152,67 +162,73 @@ internal sealed partial class MainForm
         if (!Visible) _tray?.ShowBalloonTip(8000, "AMD Ryzen PBO Studio", text, ToolTipIcon.Warning);
     }
 
-    private (bool ok, List<string> written) WriteAfterResume(List<int> savedCo, CsState csState, SmuState? before)
+    internal static (List<int> Values, List<int> Slots, bool Complete) ResumeCo(
+        IReadOnlyList<int> saved, IReadOnlyList<int?>? before, IReadOnlyList<int?> now, IReadOnlyList<bool> disabled)
+    {
+        var values = RyzenSmu.CompleteOffsets(now, disabled);
+        if (values == null || now.Count != saved.Count || before?.Count != now.Count) return ([], [], false);
+        var slots = new List<int>();
+        bool complete = true;
+        for (int i = 0; i < now.Count; i++)
+        {
+            if (disabled[i] || now[i] == saved[i]) continue;
+            if (before[i] == null) { complete = false; continue; }
+            if (now[i] == before[i]) continue;
+            values[i] = saved[i];
+            slots.Add(i);
+        }
+        return (values, slots, complete);
+    }
+
+    private (bool ok, List<string> written) WriteAfterResume(List<int> savedCo, CsState csState, SmuState? before,
+                                                            Func<bool> stillEnabled)
     {
         var written = new List<string>();
         RyzenSmu.RelocatePowerTable();   // hibernation runs the BIOS again, which may place the table elsewhere
         var now = ReadSmuState();
         var savedPbo = PboJournal.ReadLastSaved();
 
-        bool co = (before == null || !now.Co.SequenceEqual(before.Co))
-                  && Enumerable.Range(0, savedCo.Count).Any(i => !RyzenSmu.IsSlotDisabled(i) && now.Co[i] != savedCo[i]);
-        // Old BIOS cannot read CS back, so it is written whenever a match cannot be confirmed.
-        bool cs = RyzenSmu.IsCurveShaperSupported() && csState.HasMargins
-                  && (now.Cs == null || !(before?.Cs is { } b && now.Cs.SequenceEqual(b)) && !now.Cs.SequenceEqual(csState.Margins));
-        bool pbo = savedPbo != null && !(before != null && SamePbo(now.Pbo, before.Pbo)) && !SamePbo(now.Pbo, savedPbo);
-        if (!co && !cs && !pbo)
+        var co = ResumeCo(savedCo, before?.Co, now.Co, Enumerable.Range(0, savedCo.Count).Select(RyzenSmu.IsSlotDisabled).ToArray());
+        bool? cs = RyzenSmu.IsCurveShaperSupported() && csState.HasMargins
+            ? CsState.NeedsRestore(csState.Margins, now.Cs, before?.Cs) : false;
+        if (!co.Complete) Log.Write(L.T("After resume: incomplete CO readings, unverified cores skipped"), "WARN");
+        if (cs == null) Log.Write(L.T("Cannot verify current Curve Shaper values, CS skipped"), "WARN");
+        bool ok = co.Complete && cs != null;
+        var target = savedPbo == null ? null : PboControl.ResumeTarget(savedPbo, before?.Pbo, now.Pbo);
+        bool pbo = target?.HasValues == true;
+        if (co.Slots.Count == 0 && cs != true && !pbo)
         {
-            Log.Write(L.T("After resume: CO/CS and PBO values unchanged, not written"));
-            return (true, written);
+            if (ok) Log.Write(L.T("After resume: CO/CS and PBO values unchanged, not written"));
+            return (ok, written);
         }
+        if (!stillEnabled()) return (false, written);
         if (!AutoStart.MarkBootApplyPending())
         {
             Log.Write(L.T("Cannot write the startup apply guard flag; to be safe, CO/CS and PBO values were not applied"), "WARN");
             return (false, written);
         }
 
-        bool ok = true;
-        var cppcBefore = pbo ? CppcLimit.Snapshot() : null;   // an Fmax / PPT write can replace MaxPerf
-        if (co)
+        var cppcBefore = pbo ? CppcLimit.Snapshot() : null;
+        if (co.Slots.Count > 0 && stillEnabled())
         {
-            bool done = Tuning.Apply(savedCo, "BOOT", null, "resume-apply");
-            Log.WriteCo(done ? L.T("After resume, CO applied:") : L.T("After resume, CO write failed:"), savedCo, level: done ? "INFO" : "ERROR");
+            bool done = Tuning.Apply(co.Values, "BOOT", null, "resume-apply", co.Slots);
+            Log.WriteCo(done ? L.T("After resume, CO applied:") : L.T("After resume, CO write failed:"), co.Values, level: done ? "INFO" : "ERROR");
             ok &= done;
             written.Add("CO");
         }
-        if (cs)
+        if (cs == true && stillEnabled())
         {
             bool done = RyzenSmu.SetCurveShaper(csState.ToGrid());
             Log.Write(done ? L.T("After resume: Curve Shaper applied") : L.T("After resume: Curve Shaper write failed, see above"), done ? "INFO" : "ERROR");
             ok &= done;
             written.Add("CS");
         }
-        if (pbo)
+        if (pbo && stillEnabled())
         {
-            ok &= RestorePbo(savedPbo!, L.T("After resume"), out _);
-            if (cppcBefore != null) ok &= CppcLimit.RestoreSnapshot(cppcBefore, L.T("After resume"));
-            written.Add("PBO");
+            ok &= RestorePbo(target!, L.T("After resume"), out bool sent, cppcBefore, before?.Pbo);
+            if (sent) written.Add("PBO");
         }
         return (ok, written);
-    }
-
-    /// <summary>Whether the values known on both sides match; false when none are. PM Table limits are rounded floats, so
-    /// a 1 W / 1 A difference is reading noise.</summary>
-    private static bool SamePbo(PboSnapshot a, PboSnapshot b)
-    {
-        bool?[] same =
-        [
-            a.Fmax is { } fa && b.Fmax is { } fb ? fa == fb : null,
-            Near(a.Ppt, b.Ppt), Near(a.Edc, b.Edc), Near(a.Tdc, b.Tdc),
-        ];
-        return same.Any(s => s == true) && same.All(s => s != false);
-
-        static bool? Near(int? x, int? y) => x is { } p && y is { } q ? Math.Abs(p - q) <= 1 : null;
     }
 }
 
