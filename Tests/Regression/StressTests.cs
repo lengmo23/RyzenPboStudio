@@ -1,0 +1,44 @@
+namespace RyzenPboStudio;
+
+internal static class StressTests
+{
+    public static void Run()
+    {
+        Check.That(RyzenSmu.CompleteOffsets([-20, null], [false, false]) == null, "unreadable active CO blocks backoff");
+        Check.That(RyzenSmu.CompleteOffsets([-20, null], [false, true]) is [-20, 0], "disabled slot may be unreadable");
+        Check.That(RyzenSmu.CompleteOffsets([-20, 0], [false, false]) is [-20, 0], "active CO zero is a real reading");
+        Check.That(RyzenSmu.CompleteOffsets([-20], [false, false]) == null, "incomplete topology blocks backoff");
+
+        static bool Disabled(int slot) => slot == 2;
+        List<int> co = [-20, -15, 0, 29, 30];
+        var slots = YCruncher.RaiseCo(co, [0, 1], [0, 0], Disabled);
+        Check.That(slots is [0] && co is [-18, -15, 0, 29, 30], "one change and write per failing slot");
+        Check.That(YCruncher.RaiseCo(co, [0], [0, 1], Disabled) == null, "out-of-scope error rejects the entire step");
+        Check.That(YCruncher.RaiseCo(co, null, [2], Disabled) == null, "disabled core cannot be targeted");
+        Check.That(YCruncher.RaiseCo(co, null, [5], Disabled) == null, "bad slot cannot be targeted");
+        Check.That(YCruncher.RaiseCo(co, null, [0, 4], Disabled) is [], "one failing core at the limit stops the step");
+        Check.That(co is [-18, -15, 0, 29, 30], "rejected steps leave the baseline intact");
+        slots = YCruncher.RaiseCo(co, [1, 2, 3, 4], null, Disabled);
+        Check.That(slots is [1, 3] && co is [-18, -13, 0, 30, 30], "crash writes only participating active slots with room");
+        Check.That(YCruncher.RaiseCo(co, [3, 4], null, Disabled) is [], "no backoff beyond the cap");
+        Check.That(YCruncher.RaiseCo(co, [], null, Disabled) is [], "empty scope never expands to all cores");
+
+        var early = new YCruncher.StressOutput(10);
+        early.Add("Iteration: 2");
+        early.Add("Test Finished");
+        Check.That(!early.Passed(0, false) && !early.Passed(1, false), "early finish fails regardless of exit code");
+        var natural = new YCruncher.StressOutput(10);
+        natural.Add("Iteration: 10");
+        Check.That(!natural.Passed(0, false), "natural exit requires a finish marker");
+        natural.Add("Test finished");
+        Check.That(natural.Passed(0, false) && !natural.Passed(1, false), "natural finish requires successful exit");
+        var stopped = new YCruncher.StressOutput(10);
+        stopped.Add("Iteration: 10");
+        Check.That(stopped.Passed(1, true), "explicit stop at target can pass");
+        stopped.Add("Error on logical core 3");
+        stopped.Add("Error on logical core 4");
+        Check.That(!stopped.Passed(1, true) && stopped.Failed.SetEquals([3, 4]), "late errors override target stop");
+        natural.Add("y-cruncher has crashed");
+        Check.That(!natural.Passed(0, false), "late crash overrides normal finish");
+    }
+}
