@@ -28,7 +28,7 @@ internal sealed partial class MainForm : IAiHost
         if (on)
         {
             if (!settings.McpControl && !McpControlDialog.Ask(owner)) return;
-            var ceiling = await Task.Run(() => AiGuard.PboCeiling(ReadPboValues(), SystemInfo.IsLaptop(), CoreTopology.CcdCount));
+            var ceiling = await Task.Run(() => AiGuard.PboCeiling(PboControl.Read().Values, SystemInfo.IsLaptop(), CoreTopology.CcdCount));
             if (owner.IsDisposed) return;
             _aiPboCeiling = ceiling;
         }
@@ -210,13 +210,13 @@ internal sealed partial class MainForm : IAiHost
     private object AiTuning()
     {
         var co = RyzenSmu.TryReadOffsets(_coSlotCount);
-        var pbo = ReadPboValues();
+        var pbo = PboControl.Read();
         bool csSupported = RyzenSmu.IsCurveShaperSupported(), csReadable = false;
         int[,]? cs = csSupported ? RyzenSmu.ReadCurveShaper(out csReadable) : null;
         return new
         {
             co = co.Select((v, i) => new { core = i, co = v, enabled = !RyzenSmu.IsSlotDisabled(i) }).ToList(),
-            pbo,
+            pbo = pbo.Values, pbo_status = pbo.Status,
             curve_shaper = new { supported = csSupported, readable = csReadable, cells = csReadable ? CsCells(cs!) : null },
             ccd_limits = CcdLimits(),
             limits = new
@@ -395,16 +395,6 @@ internal sealed partial class MainForm : IAiHost
 
     private static int FmaxMin() => (int)Math.Max(1000, SystemInfo.GetBaseFrequencyMHz());
 
-    /// <summary>PBO values the CPU runs; null where one cannot be read or this CPU cannot write it.</summary>
-    private PboValues ReadPboValues()
-    {
-        var s = ReadPboSnapshot();
-        int scalar = _scalarWritable ? (int)Math.Round(RyzenSmu.ReadPboScalar()) : 0;
-        return new PboValues((int?)s.Fmax, s.Ppt, s.Edc, s.Tdc, scalar >= 1 ? scalar : null);
-    }
-
-    private static PboSnapshot ToSnapshot(PboValues v) => new() { Fmax = (uint?)v.Fmax, Ppt = v.Ppt, Edc = v.Edc, Tdc = v.Tdc };
-
     private static List<object> CsCells(int[,] g)
     {
         var cells = new List<object>();
@@ -449,54 +439,22 @@ internal sealed partial class MainForm : IAiHost
         try
         {
             var ceiling = _aiPboCeiling ?? throw new AiException("not_allowed", "PBO writes have no ceiling; the user must switch MCP control off and on again.");
-            var (current, fmaxMin) = await Task.Run(() => (ReadPboValues(), FmaxMin()));
-            var plan = AiGuard.PlanPbo(p, current, ceiling, fmaxMin);
-            if (plan is { Fmax: null, Ppt: null, Edc: null, Tdc: null, Scalar: null })
-                return new { written = false, verified = true, failed = Array.Empty<string>(), pbo = current };
-
-            SetStatus(L.T("Writing PBO limits..."), Theme.Warn);
-            var done = await WritePboAsync(new PboWrite((uint?)plan.Fmax, (uint?)plan.Ppt, (uint?)plan.Edc, (uint?)plan.Tdc, (uint?)plan.Scalar), L.T("PBO Apply"));
-            var after = await Task.Run(() =>
+            var (current, fmaxMin) = await Task.Run(() => (PboControl.ReadRequested(p), FmaxMin()));
+            var plan = AiGuard.PlanPbo(p, current.Values, ceiling, fmaxMin, current.Status);
+            if (plan.Fields().Values.Any(v => v != null)) SetStatus(L.T("Writing PBO limits..."), Theme.Warn);
+            var done = await Task.Run(() => PboControl.Apply(p, plan, current, L.T("PBO Apply")));
+            if (done.Written)
             {
-                Thread.Sleep(300);   // The PM table shows new limits after its next refresh.
-                return ReadPboValues();
-            });
-            // Crash recovery restores the last record, so it holds everything in effect, not only what changed.
-            var rec = ToSnapshot(after);
-            if (done.Fmax == true) rec.Fmax = (uint?)plan.Fmax;
-            if (done.Ppt == true) rec.Ppt = plan.Ppt;
-            if (done.Edc == true) rec.Edc = plan.Edc;
-            if (done.Tdc == true) rec.Tdc = plan.Tdc;
-            PboJournal.Record(rec, PboJournal.AiApply);
-
-            var failed = new List<string>();
-            if (done.Fmax == false) failed.Add("fmax");
-            if (done.Ppt == false) failed.Add("ppt");
-            if (done.Edc == false) failed.Add("edc");
-            if (done.Tdc == false) failed.Add("tdc");
-            if (done.Scalar == false) failed.Add("scalar");
-            if (!done.Cppc) failed.Add("cppc_max_perf_restore");
-            string written = DescribePbo(ToSnapshot(plan)) + (plan.Scalar is { } x ? $" / Scalar {x}X" : "");
-            Log.Write(L.F("AI PBO apply: {0}", written) + (done.Ok ? "" : L.T(" (some writes failed, see above)")), done.Ok ? "INFO" : "ERROR");
-            if (!IsDisposed)
-            {
-                void Show(NumericUpDown box, bool? ok, int? value)
+                // Never promote a request to a reading. An empty frame also fences off older recovery records.
+                PboJournal.Record(done.Live.Snapshot, PboJournal.AiApply);
+                Log.Write(L.F("AI PBO apply: {0}", DescribePbo(done.Live)), done.Verified ? "INFO" : "WARN");
+                if (!IsDisposed)
                 {
-                    if (ok == true && value is { } v) box.Value = Math.Clamp(v, box.Minimum, box.Maximum);
+                    ShowPboReadback(done);
+                    ShowPboStatus(done);
                 }
-                Show(_fmaxBox, done.Fmax, plan.Fmax);
-                Show(_pptBox, done.Ppt, plan.Ppt);
-                Show(_edcBox, done.Edc, plan.Edc);
-                Show(_tdcBox, done.Tdc, plan.Tdc);
-                if (done.Scalar == true)
-                {
-                    SelectScalar(plan.Scalar!.Value);
-                    _scalarDirty = false;
-                }
-                SetStatus(done.Ok ? L.T("PBO limits applied (Fmax/PPT/EDC/TDC/Scalar)") : L.T("PBO limits partly failed"),
-                          done.Ok ? Theme.Success : Theme.Danger);
             }
-            return new { written = true, verified = done.Ok, failed, pbo = after };
+            return done.Response();
         }
         finally
         {

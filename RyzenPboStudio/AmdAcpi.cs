@@ -89,11 +89,11 @@ internal static class AmdAcpi
 
     internal sealed record PboBiosInput(
         IReadOnlyList<int> CoOffsets,
-        uint FmaxMHz,
+        uint? FmaxMHz,
         bool FmaxWritable,
-        uint PptW,
-        uint TdcA,
-        uint EdcA,
+        uint? PptW,
+        uint? TdcA,
+        uint? EdcA,
         uint Scalar,
         bool ScalarWritable,
         int[,]? CsGrid,
@@ -250,8 +250,13 @@ internal static class AmdAcpi
             var skipped = new List<string>();
 
             // PPT / TDC / EDC (mW / mA) — protocol v6/v7.
-            void AddLimit(uint cmdId, string label, uint uiVal, string unit)
+            void AddLimit(uint cmdId, string label, uint? target, string unit)
             {
+                if (target is not uint uiVal)
+                {
+                    skipped.Add($"{label} ({L.T("not read")})");
+                    return;
+                }
                 if (version < 6 || !ids.Contains(cmdId))
                 {
                     skipped.Add(L.F("{0} (not exposed by BIOS)", label));
@@ -314,13 +319,17 @@ internal static class AmdAcpi
             {
                 skipped.Add(L.T("Fmax (not exposed by BIOS)"));
             }
+            else if (input.FmaxMHz is not uint fmax)
+            {
+                skipped.Add($"Fmax ({L.T("not read")})");
+            }
             else if (!hasBoostBaseline)
             {
                 skipped.Add(L.T("Fmax (cannot read stock boost fuse)"));
             }
             else
             {
-                long offset = (long)input.FmaxMHz - boostBase;
+                long offset = (long)fmax - boostBase;
                 var (min, max, step) = QuerySignedOrUnsignedRange(mo, CmdBoost, signed: true);
                 if (offset % 25 != 0 || !InRange(offset, min, max, step))
                     throw new InvalidOperationException(

@@ -145,6 +145,7 @@ internal sealed class PboSnapshot
     [JsonPropertyName("ppt")] public int? Ppt { get; set; }
     [JsonPropertyName("edc")] public int? Edc { get; set; }
     [JsonPropertyName("tdc")] public int? Tdc { get; set; }
+    [JsonIgnore] public bool HasValues => Fmax != null || Ppt != null || Edc != null || Tdc != null;
 }
 
 /// <summary>One applied_cs.ndjson record of the Curve Shaper margins in effect, flattened as tier * 3 + column like
@@ -343,7 +344,7 @@ internal static class Workspace
 /// <summary>Flushes writes to disk before atomic replacement or append.</summary>
 internal static class DurableIO
 {
-    public static void WriteAllText(string path, string text)
+    public static void WriteAllText(string path, string text, string? backup = null)
     {
         string tmp = path + ".tmp";
         using (var fs = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None,
@@ -354,7 +355,8 @@ internal static class DurableIO
             w.Flush();
             fs.Flush(flushToDisk: true); // Flush through the OS cache to disk.
         }
-        File.Move(tmp, path, overwrite: true); // Same-volume replacement prevents a partial state file.
+        if (backup != null) File.Replace(tmp, path, backup);
+        else File.Move(tmp, path, overwrite: true); // Same-volume replacement prevents a partial state file.
     }
 
     public static void AppendLine(string path, string line)
@@ -482,37 +484,49 @@ internal static class NdjsonJournal
 
 /// <summary>
 /// PBO limit history: a record at each test start and after each PBO Apply, including mid-test changes.
-/// Crash recovery restores the last record and boot-apply the last PBO Apply; CO stays in applied_offsets.ndjson,
-/// whose every line needs offsets.
+/// Crash recovery uses the latest observation, including an explicit unreadable baseline.
+/// Startup uses only a saved manual Apply or an explicit AI save.
 /// </summary>
 internal static class PboJournal
 {
-    public static string FilePath => Path.Combine(Workspace.ProfilesDir, "applied_pbo.ndjson");
+    internal const string FileName = "applied_pbo.ndjson";
+    public static string FilePath => Path.Combine(Workspace.ProfilesDir, FileName);
 
     public const string ManualApply = "manual-apply";
+    public const string ManualReadback = "manual-readback"; // Partial apply: recovery only.
     public const string AiApply = "ai-apply"; // Restored after a crash but not at boot.
     public const string AiSave = "ai-save";   // Saved by AI for boot, like a manual Apply.
     public const string TestStart = "test-start";
 
-    public static void Record(PboSnapshot snap, string reason)
+    // An explicit unreadable recovery baseline blocks reuse of an earlier test's values.
+    internal static bool Valid(PboSnapshot s, string? reason) =>
+        (s.Fmax is null or >= 1000 and <= 7000) && (s.Ppt is null or >= 1 and <= 1000)
+        && (s.Edc is null or >= 1 and <= 1000) && (s.Tdc is null or >= 1 and <= 1000)
+        && (reason is TestStart or AiApply or ManualReadback || s.HasValues && (reason is null or ManualApply or AiSave));
+
+    public static bool Record(PboSnapshot snap, string reason, string? path = null)
     {
+        if (!Valid(snap, reason)) return false;
         try
         {
             snap.Ts = NdjsonJournal.Now();
             snap.Reason = reason;
-            DurableIO.AppendLine(FilePath, JsonSerializer.Serialize(snap));
+            DurableIO.AppendLine(path ?? FilePath, JsonSerializer.Serialize(snap));
+            return true;
         }
         catch (Exception e)
         {
             Log.Write(L.F("Failed to write the PBO log: {0}", e.Message), "WARN");
+            return false;
         }
     }
 
-    public static PboSnapshot? ReadLast() => NdjsonJournal.ReadLast<PboSnapshot>(FilePath, _ => true);
+    public static PboSnapshot? ReadLast(string? path = null) =>
+        NdjsonJournal.ReadLast<PboSnapshot>(path ?? FilePath, s => Valid(s, s.Reason));
 
     /// <summary>The last record the startup apply may write.</summary>
-    public static PboSnapshot? ReadLastSaved() =>
-        NdjsonJournal.ReadLast<PboSnapshot>(FilePath, s => s.Reason is ManualApply or AiSave);
+    public static PboSnapshot? ReadLastSaved(string? path = null) =>
+        NdjsonJournal.ReadLast<PboSnapshot>(path ?? FilePath, s => (s.Reason is ManualApply or AiSave) && Valid(s, s.Reason));
 }
 
 /// <summary>

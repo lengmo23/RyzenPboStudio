@@ -41,15 +41,16 @@ internal sealed partial class MainForm : Form, IMessageFilter
     private const int CoSlotsPerColumn = 8;
     private readonly List<NumericUpDown> _coCells = new();
     private int _coSlotCount;
-    private readonly NumericUpDown _fmaxBox = new();
+    private readonly PboLimitBox _fmaxBox = new();
     private bool _fmaxWritable = true;
 
     // PBO limit controls
-    private readonly NumericUpDown _pptBox = new();
-    private readonly NumericUpDown _edcBox = new();
-    private readonly NumericUpDown _tdcBox = new();
+    private readonly PboLimitBox _pptBox = new();
+    private readonly PboLimitBox _edcBox = new();
+    private readonly PboLimitBox _tdcBox = new();
     private readonly ComboBox _scalarBox = new();
     private bool _scalarWritable = true;
+    private bool _scalarKnown;
     private bool _scalarDirty; // Avoid writing unchanged Scalar, which would enable PBO on Zen3.
     private bool _scalarLoading; // Programmatic Scalar refresh is not a user change.
 
@@ -61,7 +62,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
     private PillButton _csSaveBtn = null!;
     private Label _csTitleLabel = null!;
     private DetachableCard? _coDock, _csDock, _pboDock;
-    private CsState _csState = new();
+    private volatile CsState _csState = new();
 
     // Run state
     private readonly ConcurrentQueue<string> _logQueue = new();
@@ -2490,9 +2491,6 @@ internal sealed partial class MainForm : Form, IMessageFilter
         ConfigNumBox(_pptBox, 30, 1000, 5, 62);
         ConfigNumBox(_edcBox, 10, 1000, 5, 62);
         ConfigNumBox(_tdcBox, 10, 1000, 5, 62);
-        _pptBox.Value = 142; // Replaced with live CPU limits during initialization.
-        _edcBox.Value = 180;
-        _tdcBox.Value = 160;
 
         // Scalar 1X maps to Auto.
         _scalarBox.Width = 70;
@@ -2506,7 +2504,6 @@ internal sealed partial class MainForm : Form, IMessageFilter
         _scalarBox.Margin = new Padding(0, 0, 6, 0);
         DarkCombo.Apply(_scalarBox, center: true);
         for (int x = 1; x <= 10; x++) _scalarBox.Items.Add($"{x}X");
-        SelectScalar(1);
         _scalarBox.SelectedIndexChanged += (_, _) => { if (!_scalarLoading) _scalarDirty = true; };
         _tips.SetToolTip(_scalarBox,
             L.T("PBO Scalar: 1X is Auto. A higher multiplier lets the SMU use more voltage when boosting.\n" +
@@ -2536,7 +2533,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
         apply.Anchor = AnchorStyles.None;
         apply.Margin = new Padding(12, 0, 0, 0);
         apply.Click += (_, _) => OnPboApply();
-        _tips.SetToolTip(apply, L.T("Writes Fmax / PPT / EDC / TDC and Scalar to the CPU"));
+        _tips.SetToolTip(apply, L.T("Applies only edited or loaded PBO settings. Unreadable limits stay blank."));
         flow.Controls.Add(apply);
 
         var body = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 1, BackColor = Theme.Surface };
@@ -2546,11 +2543,12 @@ internal sealed partial class MainForm : Form, IMessageFilter
         return _pboDock = new DetachableCard(card, body, SectionTitle(L.T("PBO Parameters")), () => _uiScale, _tips, row: true);
     }
 
-    private static void ConfigNumBox(NumericUpDown box, int min, int max, int inc, int width)
+    private static void ConfigNumBox(PboLimitBox box, int min, int max, int inc, int width)
     {
         box.Minimum = min;
         box.Maximum = max;
         box.Increment = inc;
+        box.SetReading(null);
         StyleUpDown(box, width);
         box.Margin = new Padding(0, 0, 8, 0);
         DarkSpin.Apply(box);
@@ -2569,11 +2567,12 @@ internal sealed partial class MainForm : Form, IMessageFilter
         box.Margin = new Padding(0, 7, 8, 3);
     }
 
-    /// <summary>Selects and clamps the Scalar multiplier to 1–10.</summary>
-    private void SelectScalar(int scalar)
+    private void SelectScalar(int? scalar)
     {
         _scalarLoading = true;
-        _scalarBox.SelectedIndex = Math.Clamp(scalar, 1, 10) - 1;
+        _scalarKnown = scalar is >= 1 and <= 10;
+        _scalarBox.SelectedIndex = _scalarKnown ? scalar.GetValueOrDefault() - 1 : -1;
+        _scalarDirty = false;
         _scalarLoading = false;
     }
 
@@ -2854,7 +2853,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
             var (off, fmax) = await Task.Run(() => (RyzenSmu.ReadOffsets(n), RyzenSmu.ReadFmax()));
             if (IsDisposed) return;
             for (int i = 0; i < _coSlotCount && i < off.Count; i++) SetCell(i, off[i]);
-            if (fmax > 0) _fmaxBox.Value = Math.Clamp(fmax, (uint)_fmaxBox.Minimum, (uint)_fmaxBox.Maximum);
+            _fmaxBox.SetReading(fmax);
         }
         catch (Exception e)
         {
@@ -2864,10 +2863,12 @@ internal sealed partial class MainForm : Form, IMessageFilter
 
     private void OnCoSave()
     {
-        new CoProfile
+        var profile = new CoProfile { Offsets = _coCells.Take(_coSlotCount).Select(c => (int)c.Value).ToList() };
+        if (!profile.Save())
         {
-            Offsets = _coCells.Take(_coSlotCount).Select(c => (int)c.Value).ToList(),
-        }.Save();
+            SetStatus(L.T("Could not save settings, see the log"), Theme.Danger);
+            return;
+        }
         Log.Write(L.T("CO profile saved to co_profile.json"));
         SetStatus(L.T("CO profile saved"), Theme.Success);
     }
@@ -2880,30 +2881,40 @@ internal sealed partial class MainForm : Form, IMessageFilter
     }
 
     /// <summary>PBO values to write; null leaves one unchanged.</summary>
-    private sealed record PboWrite(uint? Fmax, uint? Ppt, uint? Edc, uint? Tdc, uint? Scalar);
-
-    /// <summary>Result per value, null when it was not written; Cppc is false when MaxPerf could not be put back.</summary>
-    private sealed record PboWriteResult(bool? Fmax, bool? Ppt, bool? Edc, bool? Tdc, bool? Scalar, bool Cppc)
+    internal sealed record PboWrite(uint? Fmax, uint? Ppt, uint? Edc, uint? Tdc, uint? Scalar)
     {
-        public bool Ok => Fmax != false && Ppt != false && Edc != false && Tdc != false && Scalar != false && Cppc;
+        public bool Empty => Fmax == null && Ppt == null && Edc == null && Tdc == null && Scalar == null;
+        public PboValues Values => new((int?)Fmax, (int?)Ppt, (int?)Edc, (int?)Tdc, (int?)Scalar);
+
+        // Rewriting Fmax can replace the board's per-core limits. Require a fresh, different value.
+        public PboWrite Changes(PboSnapshot live) => new(
+            Fmax is > 0 && live.Fmax is > 0 && live.Fmax != Fmax ? Fmax : null,
+            Ppt == live.Ppt ? null : Ppt, Edc == live.Edc ? null : Edc, Tdc == live.Tdc ? null : Tdc, Scalar);
     }
 
-    /// <summary>Writes off the UI thread: the writes wait for IoLock, which a CO write or the monitor may hold.</summary>
-    private static Task<PboWriteResult> WritePboAsync(PboWrite w, string context) => Task.Run(() =>
+    private void ShowPboReadback(PboResult result)
     {
-        // CPPC MaxPerf in effect (board limit, Per-Core Limit); an Fmax / PPT write can replace it.
-        var cppcBefore = CppcLimit.Snapshot();
-        static bool? Put(uint? value, Func<uint, bool> set) => value is { } v ? set(v) : null;
-        var r = new PboWriteResult(
-            Put(w.Fmax, RyzenSmu.SetFmax),
-            Put(w.Ppt, RyzenSmu.SetPptLimit),
-            Put(w.Edc, RyzenSmu.SetEdcLimit),
-            Put(w.Tdc, RyzenSmu.SetTdcLimit),
-            Put(w.Scalar, RyzenSmu.SetPboScalar), true);
-        return r with { Cppc = cppcBefore == null || CppcLimit.RestoreSnapshot(cppcBefore, context) };
-    });
+        void Show(string name, PboLimitBox box)
+        {
+            if (result.Verification.TryGetValue(name, out var check)) box.SetReading(check.Actual);
+        }
+        Show("fmax", _fmaxBox);
+        Show("ppt", _pptBox);
+        Show("edc", _edcBox);
+        Show("tdc", _tdcBox);
+        if (result.Verification.TryGetValue("scalar", out var scalar)) SelectScalar(scalar.Actual);
+    }
 
-    /// <summary>Applies Fmax, PPT, EDC, and TDC limits together.</summary>
+    private void ShowPboStatus(PboResult result)
+    {
+        if (!result.Verified)
+        {
+            SetStatus(L.T("PBO verification failed, see the log"), Theme.Danger);
+            return;
+        }
+        SetStatus(result.Written ? L.T("PBO limits verified") : L.F("{0} unchanged", "PBO"), Theme.Success);
+    }
+
     private bool _pboApplying;
 
     private async void OnPboApply()
@@ -2912,35 +2923,32 @@ internal sealed partial class MainForm : Form, IMessageFilter
         _pboApplying = true;
         try
         {
-            uint fmax = (uint)_fmaxBox.Value;
-            uint ppt = (uint)_pptBox.Value;
-            uint edc = (uint)_edcBox.Value;
-            uint tdc = (uint)_tdcBox.Value;
-            uint scalar = SelectedScalar();   // Auto = 1X
-            string scalarText = _scalarBox.Text;
-            bool writeScalar = _scalarWritable && _scalarDirty;
-            bool fmaxWritable = _fmaxWritable;
+            var requested = new PboWrite(_fmaxWritable ? _fmaxBox.Change : null,
+                _pptBox.Change, _edcBox.Change, _tdcBox.Change, _scalarWritable && _scalarDirty ? SelectedScalar() : null);
             SetStatus(L.T("Writing PBO limits..."), Theme.Warn);
-            // Zen3 has no Fmax write message; sending message ID 0 would be unsafe.
-            var done = await WritePboAsync(new PboWrite(fmaxWritable ? fmax : null, ppt, edc, tdc, writeScalar ? scalar : null), L.T("PBO Apply"));
-            if (done.Scalar == true) _scalarDirty = false;
-            bool ok = done.Ok;
-            // Record what was written so crash recovery restores the latest limits, even when changed mid-test.
-            var rec = PboJournal.ReadLast() ?? new PboSnapshot();
-            if (done.Fmax == true) rec.Fmax = fmax;
-            if (done.Ppt == true) rec.Ppt = (int)ppt;
-            if (done.Edc == true) rec.Edc = (int)edc;
-            if (done.Tdc == true) rec.Tdc = (int)tdc;
-            PboJournal.Record(rec, PboJournal.ManualApply);
-            string fmaxPart = fmaxWritable ? $"Fmax {fmax} MHz / " : L.T("Fmax skipped (unsupported) / ");
-            string scalarPart = !_scalarWritable ? L.T(" / Scalar skipped (unsupported)")
-                              : writeScalar ? $" / Scalar {scalarText}" : L.T(" / Scalar unchanged");
-            Log.Write(L.T("Applied PBO limits: ") + $"{fmaxPart}PPT {ppt} W / EDC {edc} A / TDC {tdc} A{scalarPart}" +
-                      (ok ? "" : L.T(" (some writes failed, see above)")));
-            if (done is { Ppt: false, Edc: false, Tdc: false }) Log.Write(RyzenSmu.InterfaceLockedHint, "WARN");
+            var before = await Task.Run(() => requested.Scalar == null ? PboControl.ReadLimits() : PboControl.Read());
             if (IsDisposed) return;
-            SetStatus(ok ? L.T("PBO limits applied (Fmax/PPT/EDC/TDC/Scalar)") : L.T("PBO limits partly failed"),
-                      ok ? Theme.Success : Theme.Danger);
+            var plan = requested.Changes(before.Snapshot);
+            if (plan.Scalar == before.Values.Scalar) plan = plan with { Scalar = null };
+            if (requested.Fmax != null && before.Values.Fmax == null)
+                Log.Write(L.T("Fmax could not be read, Fmax not written"), "WARN");
+
+            var done = await Task.Run(() => PboControl.Apply(requested.Values, plan.Values, before, L.T("PBO Apply")));
+            var live = done.Live.Snapshot;
+            // A partial apply may change the current test, but must not replace a valid startup profile.
+            bool saved = done.CanSave && PboJournal.Record(live, PboJournal.ManualApply);
+            if (!done.CanSave && done.WroteLimits) PboJournal.Record(live, PboJournal.ManualReadback);
+            if (IsDisposed) return;
+            _fmaxBox.Confirm(requested.Fmax, live.Fmax);
+            _pptBox.Confirm(requested.Ppt, live.Ppt);
+            _edcBox.Confirm(requested.Edc, live.Edc);
+            _tdcBox.Confirm(requested.Tdc, live.Tdc);
+            if (requested.Scalar != null && SelectedScalar() == requested.Scalar && done.Live.Values.Scalar == requested.Scalar)
+                SelectScalar(done.Live.Values.Scalar);
+            Log.Write(L.T("Current PBO values: ") + DescribePbo(done.Live), done.Verified ? "INFO" : "WARN");
+            if (!saved && done.WroteLimits && done.Verified)
+                SetStatus(L.T("Could not save settings, see the log"), Theme.Warn);
+            else ShowPboStatus(done);
         }
         catch (Exception e)
         {
@@ -3061,8 +3069,14 @@ internal sealed partial class MainForm : Form, IMessageFilter
     /// <summary>Saves editor CS values without writing hardware.</summary>
     private void OnCsSave()
     {
-        _csState.FromGrid(CsGridFromCells());
-        _csState.Save();
+        var profile = new CsState { ReadBroken = _csState.ReadBroken };
+        profile.FromGrid(CsGridFromCells());
+        if (!profile.Save())
+        {
+            SetStatus(L.T("Could not save settings, see the log"), Theme.Danger);
+            return;
+        }
+        _csState = profile;
         Log.Write(L.T("CS profile saved to cs_state.json"));
         SetStatus(L.T("CS profile saved"), Theme.Success);
     }
@@ -3110,31 +3124,22 @@ internal sealed partial class MainForm : Form, IMessageFilter
         try
         {
             // Off the UI thread: the reads wait for IoLock, which the monitor may hold.
-            var (limits, fmaxWritable, s, scalarWritable) = await Task.Run(() =>
-                (RyzenSmu.ReadPboLimits(), RyzenSmu.IsFmaxWriteSupported(), RyzenSmu.ReadPboScalar(), RyzenSmu.IsPboScalarWriteSupported()));
+            var live = await Task.Run(PboControl.Read);
             if (IsDisposed) return;
+            _pptBox.SetReading(live.Values.Ppt);
+            _edcBox.SetReading(live.Values.Edc);
+            _tdcBox.SetReading(live.Values.Tdc);
+            _pptBox.Enabled = live.Status["ppt"] != "unsupported";
+            _edcBox.Enabled = live.Status["edc"] != "unsupported";
+            _tdcBox.Enabled = live.Status["tdc"] != "unsupported";
 
-            var (ppt, edc, tdc) = limits;
-            if (ppt > 0) _pptBox.Value = Math.Clamp(ppt, (int)_pptBox.Minimum, (int)_pptBox.Maximum);
-            if (edc > 0) _edcBox.Value = Math.Clamp(edc, (int)_edcBox.Minimum, (int)_edcBox.Maximum);
-            if (tdc > 0) _tdcBox.Value = Math.Clamp(tdc, (int)_tdcBox.Minimum, (int)_tdcBox.Maximum);
+            _fmaxWritable = _fmaxBox.Enabled = live.Status["fmax"] != "unsupported";
+            if (_fmaxWritable) _fmaxBox.SetReading(live.Values.Fmax);
+            else Log.Write($"Fmax · {L.T("unavailable")}");
 
-            // Zen3 cannot write Fmax; leave the other PBO limits available.
-            _fmaxWritable = fmaxWritable;
-            if (!_fmaxWritable)
-            {
-                _fmaxBox.Enabled = false;
-                Log.Write(L.T("This CPU's SMU has no Fmax write command, so Fmax is disabled; PPT / TDC / EDC are unaffected"));
-            }
-
-            // Scalar zero means OC mode or an unavailable reading, so show Auto.
-            SelectScalar(s >= 1 ? (int)Math.Round(s) : 1);
-            _scalarWritable = scalarWritable;
-            if (!_scalarWritable)
-            {
-                _scalarBox.Enabled = false;
-                Log.Write(L.T("This CPU's SMU has no PBO Scalar write command, so Scalar is disabled"));
-            }
+            SelectScalar(live.Values.Scalar);
+            _scalarWritable = _scalarBox.Enabled = live.Status["scalar"] != "unsupported";
+            if (!_scalarWritable) Log.Write($"PBO Scalar · {L.T("unavailable")}");
         }
         catch (Exception e)
         {
@@ -3519,95 +3524,41 @@ internal sealed partial class MainForm : Form, IMessageFilter
         _stopBtn.Enabled = false;
     }
 
-    /// <summary>Reads the Fmax and PPT/EDC/TDC limits the CPU is running; values that cannot be read stay null.</summary>
-    private PboSnapshot ReadPboSnapshot()
-    {
-        var snap = new PboSnapshot();
-        if (_fmaxWritable && RyzenSmu.ReadFmax() is var fmax and > 0) snap.Fmax = fmax;
-        if (RyzenSmu.ReadLivePboLimits() is { } lim)
-        {
-            snap.Ppt = lim.ppt;
-            snap.Edc = lim.edc;
-            snap.Tdc = lim.tdc;
-        }
-        return snap;
-    }
+    private static PboSnapshot ReadPboSnapshot() => PboControl.ReadLimits().Snapshot;
 
-    private static string DescribePbo(PboSnapshot s)
+    private static string DescribePbo(PboReading reading)
     {
+        var s = reading.Values;
         var parts = new List<string>();
         if (s.Fmax is { } f) parts.Add($"Fmax {f} MHz");
         if (s.Ppt is { } p) parts.Add($"PPT {p} W");
         if (s.Edc is { } e) parts.Add($"EDC {e} A");
         if (s.Tdc is { } t) parts.Add($"TDC {t} A");
+        if (s.Scalar is { } x) parts.Add($"Scalar {x}X");
         return parts.Count > 0 ? string.Join(" / ", parts) : L.T("not read");
     }
 
-    /// <summary>
-    /// Writes back only the recorded PBO limits that differ from what the CPU runs now (after a crash, or at boot the
-    /// BIOS values). Writing Fmax disturbs some power-plan states and board-level core frequency limits (e.g. ASUS), so
-    /// matching values are left alone, and a value that cannot be read now is not written blindly. The unlocked-PBO
-    /// value (999, or 1000 on ASUS) is compared like any other. Written values are shown in the PBO editor. Returns false when a
-    /// write fails. context prefixes the log lines.
-    /// </summary>
-    private bool RestorePbo(PboSnapshot saved, string context)
+    private bool RestorePbo(PboSnapshot saved, string context, out bool written,
+                            Dictionary<int, (int MaxPerf, int Highest)>? cppc = null, PboSnapshot? beforeSleep = null)
     {
-        if (saved.Fmax == null && saved.Ppt == null && saved.Edc == null && saved.Tdc == null)
+        written = false;
+        if (!saved.HasValues)
         {
             Log.Write(L.F("{0}: no PBO record to compare, PBO values not written", context));
             return true;
         }
-        var now = ReadPboSnapshot();
-        var changes = new List<string>();
-        var written = new List<(NumericUpDown box, decimal value)>();
-        bool compared = false, ok = true;
-
-        if (saved.Fmax is uint f && now.Fmax is uint nf)
-        {
-            compared = true;
-            if (nf != f)
-            {
-                bool done = RyzenSmu.SetFmax(f);
-                ok &= done;
-                if (done) written.Add((_fmaxBox, f));
-                changes.Add($"Fmax {nf} → {f} MHz");
-            }
-        }
-        // PM Table limits are rounded floats; a 1 W / 1 A difference is reading noise.
-        void Limit(string name, string unit, int? want, int? have, Func<uint, bool> set, NumericUpDown box)
-        {
-            if (want is not int w || have is not int h) return;
-            compared = true;
-            if (Math.Abs(h - w) <= 1) return;
-            bool done = set((uint)w);
-            ok &= done;
-            if (done) written.Add((box, w));
-            changes.Add($"{name} {h} → {w} {unit}");
-        }
-        Limit("PPT", "W", saved.Ppt, now.Ppt, RyzenSmu.SetPptLimit, _pptBox);
-        Limit("EDC", "A", saved.Edc, now.Edc, RyzenSmu.SetEdcLimit, _edcBox);
-        Limit("TDC", "A", saved.Tdc, now.Tdc, RyzenSmu.SetTdcLimit, _tdcBox);
-
-        if (!compared)
-            Log.Write(L.F("{0}: cannot read the current PBO values, PBO values not written", context), "WARN");
-        else if (changes.Count == 0)
-            {
-                string pboNow = DescribePbo(now);
-                Log.Write(L.F("{0}: PBO values match the record ({1}), not written", context, pboNow));
-            }
+        var before = PboControl.ReadLimits();
+        var (requested, plan) = PboControl.RestorePlan(saved, before, beforeSleep);
+        var done = PboControl.Apply(requested, plan, before, context, cppc);
+        written = done.Written;
+        if (done.Verification.Count == 0)
+            Log.Write(L.F("{0}: no PBO changes needed", context));
         else
-            {
-                string changed = string.Join(L.T(", "), changes);
-                Log.Write(L.F("{0}: PBO values written: {1}", context, changed) + (ok ? "" : L.T(" (some writes failed)")), ok ? "INFO" : "WARN");
-            }
-
-        if (written.Count > 0)
-            Ui(() =>
-            {
-                foreach (var (box, value) in written)
-                    box.Value = Math.Clamp(value, box.Minimum, box.Maximum);
-            });
-        return ok;
+        {
+            Log.Write($"{context} · " + L.T("Current PBO values: ") + DescribePbo(done.Live), done.Verified ? "INFO" : "WARN");
+            Ui(() => ShowPboReadback(done));
+        }
+        return done.Verified;
     }
 
     /// <summary>Reads the CS margins the CPU runs; null margins when old BIOS cannot read them back.</summary>
@@ -3746,7 +3697,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
                 return false;
             }
             RestoreCsAfterCrash();
-            if (PboJournal.ReadLast() is { } savedPbo) RestorePbo(savedPbo, L.T("Crash recovery"));
+            if (PboJournal.ReadLast() is { } savedPbo) RestorePbo(savedPbo, L.T("Crash recovery"), out _);
 
             if (_testMode == "SEQ" && !string.IsNullOrEmpty(seqResumePhase))
                 Log.Write(L.F("Resuming: sequential test from the interrupted {0} stage", seqResumePhase));
@@ -3768,8 +3719,8 @@ internal sealed partial class MainForm : Form, IMessageFilter
             offsets = RyzenSmu.ReadOffsets(numCores);
             testRound = 0;
             Log.WriteCo(L.T("Current CO:"), offsets);
-            var pbo = ReadPboSnapshot();
-            PboJournal.Record(pbo, PboJournal.TestStart);
+            var pbo = PboControl.ReadLimits();
+            PboJournal.Record(pbo.Snapshot, PboJournal.TestStart);
             if (RyzenSmu.IsCurveShaperSupported()) CsJournal.Record(ReadCsSnapshot(), CsJournal.TestStart);
             Log.Write(L.T("Current PBO values: ") + DescribePbo(pbo));
 

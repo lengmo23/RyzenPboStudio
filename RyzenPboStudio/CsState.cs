@@ -15,7 +15,8 @@ internal sealed class CsState
     /// <summary>Last applied margins flattened as tier * 3 + temperature column.</summary>
     [JsonPropertyName("margins")] public List<int> Margins { get; set; } = new();
 
-    private static string FilePath => Path.Combine(Workspace.ProfilesDir, "cs_state.json");
+    internal const string FileName = "cs_state.json";
+    private static string FilePath => Path.Combine(Workspace.ProfilesDir, FileName);
 
     public bool HasMargins => Margins.Count >= 15;
 
@@ -39,17 +40,7 @@ internal sealed class CsState
         return new CsState();
     }
 
-    public void Save()
-    {
-        try
-        {
-            DurableIO.WriteAllText(FilePath, JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true }));
-        }
-        catch (Exception e)
-        {
-            Log.Write(L.F("Failed to save the CS backup state: {0}", e.Message), "WARN");
-        }
-    }
+    public bool Save() => ProfileStore.Save(null, null, this);
 
     /// <summary>Expands saved margins to a 5-by-3 grid, padding missing values with zero.</summary>
     public int[,] ToGrid()

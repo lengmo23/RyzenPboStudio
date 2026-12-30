@@ -55,15 +55,21 @@ internal static class AiGuard
     }
 
     /// <summary>The values that differ from the CPU's; null marks one that is not written.</summary>
-    public static PboValues PlanPbo(PboValues p, PboValues current, PboValues ceiling, int fmaxMin)
+    public static PboValues PlanPbo(PboValues p, PboValues current, PboValues ceiling, int fmaxMin,
+                                    IReadOnlyDictionary<string, string>? status = null)
     {
         if (p is { Fmax: null, Ppt: null, Edc: null, Tdc: null, Scalar: null }) throw Bad("Give at least one of fmax, ppt, edc, tdc, scalar.");
         if (p.Fmax is { } f && f % FmaxStep != 0) throw OutOfRange($"fmax must be a multiple of {FmaxStep} MHz.");
 
-        static int? Check(string name, int? want, int? now, int? max, int min)
+        int? Check(string name, int? want, int? now, int? max, int min)
         {
             if (want is not { } w) return null;
-            if (now is not { } n) throw new AiException("unsupported", $"{name} cannot be read or written on this CPU.");
+            if (now is not { } n)
+            {
+                if (status != null && status[name] != "unsupported")
+                    throw new AiException("read_failed", $"{name} could not be read ({status[name]}). Nothing was written.");
+                throw new AiException("unsupported", $"{name} cannot be read or written on this CPU.");
+            }
             if (max is not { } m) throw new AiException("above_ceiling", $"{name} had no readable value when writes were allowed, so it has no ceiling.");
             if (w < min) throw OutOfRange($"{name} {w} is below the minimum {min}.");
             if (w > m) throw new AiException("above_ceiling", $"{name} {w} is above {m}, the highest value AI may write. Only the user can set more.");

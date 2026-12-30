@@ -216,6 +216,37 @@ internal static class RyzenSmu
         catch { return Enumerable.Repeat<int?>(null, numCores).ToList(); }
     }
 
+    /// <summary>A write baseline must include every active slot, even for a scoped test.</summary>
+    public static List<int>? ReadCompleteOffsets(int numCores) => ReadCompleteOffsets(numCores, out _);
+
+    internal static List<int>? ReadCompleteOffsets(int numCores, out List<int?>? readings)
+    {
+        readings = null;
+        try
+        {
+            lock (IoLock)
+            {
+                EnsureSlotMap(GetCpu());
+                if (numCores != _slotDisabled!.Length) return null;
+                readings = ReadMargins(numCores);
+                return CompleteOffsets(readings, _slotDisabled);
+            }
+        }
+        catch { return null; }
+    }
+
+    internal static List<int>? CompleteOffsets(IReadOnlyList<int?> readings, IReadOnlyList<bool> disabled)
+    {
+        if (readings.Count != disabled.Count) return null;
+        var values = new List<int>(readings.Count);
+        for (int i = 0; i < readings.Count; i++)
+        {
+            if (!disabled[i] && readings[i] == null) return null;
+            values.Add(readings[i] ?? 0);
+        }
+        return values;
+    }
+
     private static List<int?> ReadMargins(int numCores)
     {
         lock (IoLock)
@@ -247,68 +278,119 @@ internal static class RyzenSmu
         }
     }
 
-    /// <summary>Sets Fmax in MHz.</summary>
-    public static bool SetFmax(uint frequency)
+    // The tuning interface needs both a write command and a way to verify its effect.
+    internal static bool SupportsPbo(SMU smu, string name)
     {
-        try { lock (IoLock) return GetCpu().SetFmax(frequency); }
-        catch (Exception e)
+        var r = smu.Rsmu;
+        var m = smu.Mp1Smu;
+        return name switch
         {
-            Log.Write(L.F("Error setting Fmax: {0}", e.Message), "ERROR");
-            return false;
-        }
+            "fmax" => r.SMU_MSG_GetBoostLimitFrequency != 0 &&
+                      (r.SMU_MSG_SetBoostLimitFrequencyAllCores != 0 || m.SMU_MSG_SetBoostLimitFrequencyAllCores != 0),
+            "ppt" => r.SMU_MSG_SetFastLimit != 0 || m.SMU_MSG_SetFastLimit != 0,
+            "edc" => r.SMU_MSG_SetEDCVDDLimit != 0 || m.SMU_MSG_SetEDCVDDLimit != 0,
+            "tdc" => r.SMU_MSG_SetTDCVDDLimit != 0 || m.SMU_MSG_SetTDCVDDLimit != 0,
+            "scalar" => r.SMU_MSG_GetPBOScalar != 0 && (r.SMU_MSG_SetPBOScalar != 0 || m.SMU_MSG_SetPBOScalar != 0),
+            _ => false,
+        };
     }
 
-    /// <summary>Reads PBO Scalar (1–10); zero means OC mode or an unavailable value.</summary>
-    public static float ReadPboScalar()
+    internal static int? ScalarReading(float raw) =>
+        raw is >= 1 and <= 10 && Math.Abs(raw - Math.Round(raw)) < 0.01 ? (int)Math.Round(raw) : null;
+
+    internal static PboReading ReadPboOnce()
     {
-        try { lock (IoLock) return GetCpu().GetPBOScalar(); }
-        catch (Exception e)
+        var status = new Dictionary<string, string>();
+        var details = new List<string>();
+        if (!Monitor.TryEnter(IoLock, 80)) return PboReading.Failed("IoLock busy");
+        try
         {
-            Log.Write(L.F("Failed to read PBO Scalar: {0}", e.Message), "WARN");
-            return 0;
+            Cpu cpu;
+            try { cpu = GetCpu(); }
+            catch (Exception e) { return PboReading.Failed(e.Message); }
+
+            int? Read(string name, Func<(SMU.Status Code, double Raw, int? Value)> get)
+            {
+                if (!SupportsPbo(cpu.smu, name)) { status[name] = "unsupported"; return null; }
+                try
+                {
+                    // The SMU uses the same recursive PCI mutex, normally with a five-second timeout.
+                    using var bus = new PciBusLock(40);
+                    var (code, raw, value) = get();
+                    status[name] = code switch
+                    {
+                        SMU.Status.OK => value.HasValue ? "ok" : "invalid_data",
+                        SMU.Status.UNKNOWN_CMD => "unsupported",
+                        _ => "read_failed",
+                    };
+                    if (status[name] != "ok") details.Add($"{name} SMU={code} raw={raw:G6}");
+                    return code == SMU.Status.OK ? value : null;
+                }
+                catch (Exception e)
+                {
+                    status[name] = "read_failed";
+                    details.Add($"{name} {e.Message}");
+                    return null;
+                }
+            }
+
+            int? fmax = Read("fmax", () =>
+            {
+                var code = cpu.GetFmax(out uint mhz);
+                return (code, mhz, mhz is >= 1000 and <= 7000 ? (int)mhz : null);
+            });
+            int? scalar = Read("scalar", () =>
+            {
+                var code = cpu.GetPBOScalar(out float raw);
+                return (code, raw, ScalarReading(raw));
+            });
+
+            var limits = ReadLivePboLimits();
+            int? Limit(string name, int? value)
+            {
+                if (!SupportsPbo(cpu.smu, name)) { status[name] = "unsupported"; return null; }
+                status[name] = value.HasValue ? "ok" : limits.Error ?? "invalid_data";
+                return value;
+            }
+            var values = new PboValues(fmax, Limit("ppt", limits.Ppt), Limit("edc", limits.Edc),
+                                       Limit("tdc", limits.Tdc), scalar);
+            if (limits.Detail != null) details.Add(limits.Detail);
+            return new(values, status, string.Join(" / ", details));
         }
+        finally { Monitor.Exit(IoLock); }
     }
 
-    /// <summary>Sets PBO Scalar; Zen2/Zen3 first enable PBO through MP1 SetPBO_EN.</summary>
-    public static bool SetPboScalar(uint scalar)
+    internal static string WritePbo(string name, int value)
     {
         try
         {
             lock (IoLock)
             {
-                var status = GetCpu().SetPBOScalar(scalar);
-                if (status != SMU.Status.OK) Log.Write(L.F("Setting PBO Scalar returned {0}", status), "WARN");
-                return status == SMU.Status.OK;
+                var cpu = GetCpu();
+                if (!SupportsPbo(cpu.smu, name)) return nameof(SMU.Status.UNKNOWN_CMD);
+                uint v = checked((uint)value);
+                // ZenStates accepts MHz, W, A and an integer multiplier. It scales the mailbox arguments.
+                if (name == "scalar")
+                {
+                    var status = cpu.SetPBOScalar(v, out var enable);
+                    return enable is null or SMU.Status.OK ? status.ToString() : $"SetPBO_EN={enable}, Scalar={status}";
+                }
+                return (name switch
+                {
+                    "fmax" => cpu.SetFmaxStatus(v),
+                    "ppt" => cpu.SetPPTLimit(v),
+                    "edc" => cpu.SetEDCVDDLimit(v),
+                    "tdc" => cpu.SetTDCVDDLimit(v),
+                    _ => SMU.Status.UNKNOWN_CMD,
+                }).ToString();
             }
         }
         catch (Exception e)
         {
-            Log.Write(L.F("Error setting PBO Scalar: {0}", e.Message), "ERROR");
-            return false;
+            Log.Write(L.F("{0} error: {1}", name, e.Message), "ERROR");
+            return "EXCEPTION";
         }
     }
-
-    /// <summary>Checks for a nonzero RSMU or MP1 Scalar write message before enabling the UI.</summary>
-    public static bool IsPboScalarWriteSupported()
-    {
-        try
-        {
-            lock (IoLock)
-            {
-                var smu = GetCpu().smu;
-                return smu.Rsmu.SMU_MSG_SetPBOScalar != 0 || smu.Mp1Smu.SMU_MSG_SetPBOScalar != 0;
-            }
-        }
-        catch (Exception e)
-        {
-            Log.Write(L.F("Failed to check PBO Scalar write support: {0}", e.Message), "WARN");
-            return false;
-        }
-    }
-
-    // Cache manually applied TDC/EDC limits because the SMU has no readback command.
-    public static int? LastTdcLimit { get; private set; }
-    public static int? LastEdcLimit { get; private set; }
 
     /// <summary>PM Table offsets vary by generation and model.
     /// Probe EDC, per-core segments, and VDDCR_CPU telemetry at runtime.</summary>
@@ -324,7 +406,7 @@ internal static class RyzenSmu
         public int CpuVidIdx; // Start of {VID, TEL, I, P} telemetry group.
         public int CpuTelIdx; // TEL is measured voltage and satisfies TEL * I = P.
         public int PerCoreVoltIdx = -1; // Per-core voltage segment; -1 when absent.
-        public int PerCoreFreqIdx { get; set; } = -1; // Only valid for the current frame.
+        public int PerCoreFreqIdx { get; private set; } = -1; // Only valid for the current frame.
         public int FreqLimitIdx = -1; // Global frequency limit (HWiNFO "Frequency Limit - Global"); -1 when absent.
 
         private (int Volt, int Freq) _confirmed = (-1, -1), _pending = (-1, -1);
@@ -591,28 +673,6 @@ internal static class RyzenSmu
         return highest;
     }
 
-    /// <summary>Skips fused-off slots, whose PM Table per-core entries are zero.
-    /// Treats all slots as valid until the slot map exists.</summary>
-    private static bool IsSlotMaskedNoLock(int slot) =>
-        _slotDisabled is { } d && slot >= 0 && slot < d.Length && d[slot];
-
-    /// <summary>Probes Zen4/Zen5 and then Zen3 PM Table layouts; returns null on failure.
-    /// An incomplete per-core layout retains a negative index so callers can retry.
-    /// <paramref name="bclk"/> is the CPU-domain BCLK in MHz, used to match CORE_FREQ against FREQEFF.
-    /// </summary>
-    internal static PtLayout? ProbePtLayout(float[]? t, int cores, double bclk = 100)
-    {
-        if (t == null || cores <= 0 || t.Length < 70) return null;
-
-        var lay = ProbeHeader(t, 0, out _);
-        if (lay == null) return null;
-
-        float scale = bclk is > 50 and < 200 ? (float)(bclk / 100.0) : 1f;
-        lay.PerCoreVoltIdx = ProbePerCoreVolt(t, cores, scale);
-        lay.PerCoreFreqIdx = ProbePerCoreFreq(t, lay.PerCoreVoltIdx, cores, scale);
-        return lay;
-    }
-
     private static PtLayout? ProbeHeader(float[] t, uint version, out bool confirm)
     {
         confirm = false;
@@ -755,48 +815,6 @@ internal static class RyzenSmu
         };
     }
 
-    /// <summary>Finds a per-core voltage segment followed by an equal-length temperature segment, preferring the first
-    /// candidate whose frequency segment is also found. Constant blocks can pass the voltage/temperature test alone
-    /// (9800X3D: 0.624 V then 25 °C), and idle per-core power below 1.6 W directly before the real segment looks
-    /// like a voltage. Skips fused-off slots and returns -1 when absent.</summary>
-    private static int ProbePerCoreVolt(float[] t, int cores, float bclkScale)
-    {
-        int voltOnly = -1;
-        for (int i = 24; i + 2 * cores <= t.Length; i++)
-        {
-            bool ok = true;
-            for (int k = 0; k < cores && ok; k++) ok = IsSlotMaskedNoLock(k) || IsPtVolt(t[i + k]);
-            for (int k = 0; k < cores && ok; k++) ok = IsSlotMaskedNoLock(k) || IsPtTemp(t[i + cores + k]);
-            if (!ok) continue;
-            if (ProbePerCoreFreq(t, i, cores, bclkScale) >= 0) return i;
-            if (voltOnly < 0 && !IsPtVolt(t[i - 1])) voltOnly = i;   // fallback for tables without a frequency segment
-        }
-        return voltOnly;
-    }
-
-    /// <summary>Finds per-core frequency and effective-frequency segments after temperature.
-    /// Allows 10% sampling slack when comparing the adjacent segments; CORE_FREQ is reported at 100 MHz BCLK and
-    /// FREQEFF at the actual BCLK, so CORE_FREQ is scaled by <paramref name="bclkScale"/> first.
-    /// Skips fused-off slots and returns -1 when absent.</summary>
-    private static int ProbePerCoreFreq(float[] t, int voltIdx, int cores, float bclkScale)
-    {
-        if (voltIdx < 0) return -1;
-        for (int seg = 2; seg <= 6; seg++)
-        {
-            int f = voltIdx + seg * cores;
-            if (f + 2 * cores > t.Length) break;
-            bool ok = true;
-            for (int k = 0; k < cores && ok; k++)
-            {
-                if (IsSlotMaskedNoLock(k)) continue;
-                float freq = t[f + k], eff = t[f + cores + k];
-                ok = freq is >= 0.2f and <= 7.5f && eff >= -0.01f && eff <= freq * bclkScale * 1.10f;
-            }
-            if (ok) return f;
-        }
-        return -1;
-    }
-
     private static PtLayout? ProbeCezanneHeader(float[] t)
     {
         // 0x400005 has separate CPU and SoC limits. The PPT setter uses the fast pair, not STAPM or slow PPT.
@@ -926,98 +944,41 @@ internal static class RyzenSmu
         catch (Exception e) { Log.Write(L.F("Failed to read the fused default limits: {0}", e.Message), "WARN"); return (0, 0); }
     }
 
-    /// <summary>Sets the sustained PPT power limit in watts.</summary>
-    public static bool SetPptLimit(uint watts)
-    {
-        try { lock (IoLock) return GetCpu().SetPPTLimit(watts) == SMU.Status.OK; }
-        catch (Exception e) { Log.Write(L.F("Error setting PPT: {0}", e.Message), "ERROR"); return false; }
-    }
-
-    /// <summary>Sets the sustained TDC current limit in amperes.</summary>
-    public static bool SetTdcLimit(uint amps)
-    {
-        try
-        {
-            lock (IoLock)
-            {
-                bool ok = GetCpu().SetTDCVDDLimit(amps) == SMU.Status.OK;
-                if (ok) LastTdcLimit = (int)amps;
-                return ok;
-            }
-        }
-        catch (Exception e) { Log.Write(L.F("Error setting TDC: {0}", e.Message), "ERROR"); return false; }
-    }
-
-    /// <summary>Sets the peak EDC current limit in amperes.</summary>
-    public static bool SetEdcLimit(uint amps)
-    {
-        try
-        {
-            lock (IoLock)
-            {
-                bool ok = GetCpu().SetEDCVDDLimit(amps) == SMU.Status.OK;
-                if (ok) LastEdcLimit = (int)amps;
-                return ok;
-            }
-        }
-        catch (Exception e) { Log.Write(L.F("Error setting EDC: {0}", e.Message), "ERROR"); return false; }
-    }
-
-    /// <summary>Reads current PPT, EDC, and TDC limits; Granite Ridge prefers live PM Table values.</summary>
-    public static (int pptLimit, int edcLimit, int tdcLimit) ReadPboLimits()
-    {
-        try
-        {
-            lock (IoLock)
-            {
-                var cpu = GetCpu();
-                var topo = cpu.info.topology;
-                int coreCount = (int)(topo.physicalCores > 0 ? topo.physicalCores : topo.cores);
-                if (cpu.RefreshPowerTable() == SMU.Status.OK
-                    && cpu.powerTable?.Table is { } tbl
-                    && ProbePtLayout(tbl, coreCount) is { } lay && tbl.Length > lay.EdcLimitIdx)
-                {
-                    // 999 (1000 on ASUS) means the board set the limit unlocked; show it as is.
-                    float ppt = tbl[lay.PptLimitIdx], edc = tbl[lay.EdcLimitIdx], tdc = tbl[lay.TdcLimitIdx];
-                    return ((int)Math.Round(ppt), (int)Math.Round(edc), (int)Math.Round(tdc));
-                }
-
-                var sys = cpu.GetSystemPowerLimit();
-                var fused = cpu.GetPboFusedLimits();
-                return (sys?.PowerLimit ?? fused?.PowerLimit ?? 0,
-                        LastEdcLimit ?? 0,
-                        LastTdcLimit ?? fused?.VrmVddTdcCurrent ?? 0);
-            }
-        }
-        catch (Exception e) { Log.Write(L.F("Failed to read the PBO limits: {0}", e.Message), "WARN"); return (0, 0, 0); }
-    }
-
-    /// <summary>Reads PPT, EDC, and TDC limits live from the PM Table only, since the fallbacks in ReadPboLimits are not
-    /// what the CPU is running. Returns null when the table is unavailable; a non-positive item is null on its own.
-    /// The unlocked-PBO value (999, or 1000 on ASUS) is returned as is: it is the limit in effect, not a failed read.</summary>
-    public static (int? ppt, int? edc, int? tdc)? ReadLivePboLimits()
-    {
-        try
-        {
-            lock (IoLock)
-            {
-                var cpu = GetCpu();
-                var topo = cpu.info.topology;
-                int coreCount = (int)(topo.physicalCores > 0 ? topo.physicalCores : topo.cores);
-                if (cpu.RefreshPowerTable() != SMU.Status.OK
-                    || cpu.powerTable?.Table is not { } tbl
-                    || ProbePtLayout(tbl, coreCount) is not { } lay || tbl.Length <= lay.EdcLimitIdx)
-                    return null;
-                static int? Limit(float v) => v > 0 ? (int)Math.Round(v) : null;
-                return (Limit(tbl[lay.PptLimitIdx]), Limit(tbl[lay.EdcLimitIdx]), Limit(tbl[lay.TdcLimitIdx]));
-            }
-        }
-        catch (Exception e) { Log.Write(L.F("Failed to read the PBO limits: {0}", e.Message), "WARN"); return null; }
-    }
+    internal readonly record struct LivePboLimits(int? Ppt, int? Edc, int? Tdc, string? Error, string? Detail = null);
 
     // The editor and PBO history use whole W/A. Keep unlocked limits (999/1000) including float noise.
     internal static int? PtLimit(float value) =>
         value is > 0.5f and < 1000.5f ? (int)Math.Round(value) : null;
+
+    internal static LivePboLimits ReadTableLimits(float[] t, PtLayout lay)
+    {
+        float p = t[lay.PptLimitIdx], e = t[lay.EdcLimitIdx], d = t[lay.TdcLimitIdx];
+        int? ppt = PtLimit(p), edc = PtLimit(e), tdc = PtLimit(d);
+        return ppt != null && edc != null && tdc != null
+            ? new(ppt, edc, tdc, null)
+            : new(ppt, edc, tdc, "invalid_data", $"PM Table PPT={p:G7} EDC={e:G7} TDC={d:G7}");
+    }
+
+    /// <summary>One fresh frame per attempt. Snapshot and verification retries run outside IoLock.</summary>
+    public static LivePboLimits ReadLivePboLimits()
+    {
+        try
+        {
+            lock (IoLock)
+            {
+                var cpu = GetCpu();
+                var pt = cpu.powerTable;
+                var status = pt?.RefreshNow() ?? SMU.Status.FAILED;
+                if (status != SMU.Status.OK || pt?.Table is not { } t)
+                    return new(null, null, null, "read_failed", $"PM Table refresh={status} address=0x{pt?.DramBaseAddress ?? 0:X}");
+                if (PtCache.Resolve(t, cpu.smu.TableVersion, pt.DramBaseAddress) is not { } lay)
+                    return new(null, null, null, "layout_unknown",
+                        $"PM Table 0x{cpu.smu.TableVersion:X6}, {t.Length} floats: header or telemetry mirror not recognized");
+                return ReadTableLimits(t, lay);
+            }
+        }
+        catch (Exception e) { return new(null, null, null, "read_failed", $"PM Table: {e.Message}"); }
+    }
 
     private const int CoReadbackPolls = 3;          // readbacks after each write
     private const int CoMinWaitMs = 75;             // first wait between readbacks / rewrites
@@ -1077,26 +1038,6 @@ internal static class RyzenSmu
         catch (Exception e)
         {
             Log.Write(L.F("Error setting CO: {0}", e.Message), "ERROR");
-            return false;
-        }
-    }
-
-    /// <summary>Checks for the all-core boost-limit message before calling SetBoostLimitAllCore.
-    /// Zen3 reports ID zero, which that command would otherwise send to the SMU.</summary>
-    public static bool IsFmaxWriteSupported()
-    {
-        try
-        {
-            lock (IoLock)
-            {
-                var smu = GetCpu().smu;
-                return smu.Rsmu.SMU_MSG_SetBoostLimitFrequencyAllCores != 0
-                    || smu.Mp1Smu.SMU_MSG_SetBoostLimitFrequencyAllCores != 0;
-            }
-        }
-        catch (Exception e)
-        {
-            Log.Write(L.F("Failed to check Fmax write support: {0}", e.Message), "WARN");
             return false;
         }
     }

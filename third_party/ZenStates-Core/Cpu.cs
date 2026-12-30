@@ -974,10 +974,18 @@ namespace ZenStates.Core
 
         public float GetPBOScalar()
         {
-            var cmd = new GetPBOScalar(smu);
-            cmd.Execute();
+            GetPBOScalar(out float scalar);
+            return scalar < Constants.PBO_SCALAR_MIN || scalar > Constants.PBO_SCALAR_MAX
+                ? Constants.PBO_SCALAR_DEFAULT : scalar;
+        }
 
-            return cmd.Scalar;
+        // Verification needs the raw response, without the legacy out-of-range fallback.
+        public SMU.Status GetPBOScalar(out float scalar)
+        {
+            var cmd = new GetPBOScalar(smu);
+            var status = cmd.Execute().status;
+            scalar = cmd.Scalar;
+            return status;
         }
 
         public bool SendTestMessage(uint arg = 1, Mailbox mbox = null)
@@ -1145,7 +1153,15 @@ namespace ZenStates.Core
 
         public SMU.Status SetPowerSavingMode(bool maxPerformance) => new SetPowerSavingMode(smu).Execute(maxPerformance).status;
 
-        public SMU.Status SetPBOScalar(uint scalar) => new SetPBOScalar(smu).Execute(scalar).status;
+        public SMU.Status SetPBOScalar(uint scalar) => SetPBOScalar(scalar, out _);
+
+        public SMU.Status SetPBOScalar(uint scalar, out SMU.Status? enableStatus)
+        {
+            var cmd = new SetPBOScalar(smu);
+            var status = cmd.Execute(scalar).status;
+            enableStatus = cmd.EnableStatus;
+            return status;
+        }
 
         public SMU.Status RefreshPowerTable() => powerTable != null ? powerTable.Refresh() : SMU.Status.FAILED;
 

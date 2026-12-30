@@ -11,7 +11,7 @@ internal sealed partial class MainForm
         var (co, pbo, cs) = AiGuard.PlanProfile(p);
         RequireReady();
         int n = _coSlotCount;
-        var (offsets, disabled, limits, grid) = await Task.Run(() =>
+        var (offsets, limits, grid) = await Task.Run(() =>
         {
             int[,]? g = null;
             if (cs && RyzenSmu.IsCurveShaperSupported())
@@ -19,33 +19,20 @@ internal sealed partial class MainForm
                 g = RyzenSmu.ReadCurveShaper(out bool readable);
                 if (!readable) g = null;
             }
-            return (co ? RyzenSmu.TryReadOffsets(n) : null, DisabledSlots(), pbo ? ReadPboSnapshot() : null, g);
+            return (co ? RyzenSmu.ReadCompleteOffsets(n) : null, pbo ? PboControl.ReadLimits() : null, g);
         });
         RequireReady();
-        if (offsets != null && offsets.Where((v, i) => v == null && !disabled[i]).Any())
+        if (co && offsets == null)
             throw new AiException("read_failed", "The current CO cannot be read from every core; nothing was saved.");
-        if (limits is { Fmax: null, Ppt: null, Edc: null, Tdc: null })
-            throw new AiException("read_failed", "The current PBO limits cannot be read; nothing was saved.");
+        limits?.RequireProfile();
         if (cs && grid == null)
             throw new AiException("read_failed", "Curve Shaper is not available or cannot be read back; nothing was saved.");
 
-        if (offsets != null)
-        {
-            var values = offsets.Select(v => v ?? 0).ToList();
-            new CoProfile { Offsets = values }.Save();
-            if (!CoProfile.Load().Offsets.SequenceEqual(values)) throw NotSaved("CO");
-        }
-        if (limits != null)
-        {
-            PboJournal.Record(limits, PboJournal.AiSave);
-            if (PboJournal.ReadLastSaved()?.Ts != limits.Ts) throw NotSaved("PBO");
-        }
-        if (grid != null)
-        {
-            _csState.FromGrid(grid);
-            _csState.Save();
-            if (!CsState.Load().Margins.SequenceEqual(_csState.Margins)) throw NotSaved("Curve Shaper");
-        }
+        var coProfile = offsets == null ? null : new CoProfile { Offsets = offsets };
+        var csProfile = grid == null ? null : new CsState { ReadBroken = _csState.ReadBroken };
+        if (grid != null) csProfile!.FromGrid(grid);
+        if (!ProfileStore.Save(coProfile, limits?.Snapshot, csProfile)) throw NotSaved("Profile");
+        if (csProfile != null) _csState = csProfile;
         string what = string.Join(" / ", new[] { co ? "CO" : null, pbo ? "PBO" : null, cs ? "CS" : null }.OfType<string>());
         Log.Write(L.F("AI saved the current settings: {0}", what));
         SetStatus(L.F("AI saved the current settings: {0}", what), Theme.Success);
@@ -61,9 +48,9 @@ internal sealed partial class MainForm
         if (co) for (int i = 0; i < _coSlotCount && i < offsets.Count; i++) SetCell(i, offsets[i]);
         if (pbo && PboJournal.ReadLastSaved() is { } limits)
         {
-            static void Fill(NumericUpDown box, decimal? value)
+            static void Fill(PboLimitBox box, decimal? value)
             {
-                if (value is { } v) box.Value = Math.Clamp(v, box.Minimum, box.Maximum);
+                if (box.Enabled && value is { } v) box.SetTarget(v);
             }
             Fill(_fmaxBox, limits.Fmax);
             Fill(_pptBox, limits.Ppt);

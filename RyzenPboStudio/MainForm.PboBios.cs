@@ -55,13 +55,13 @@ internal sealed partial class MainForm
         bool csSupported = _csApplyBtn.Enabled;
         var input = new AmdAcpi.PboBiosInput(
             CoOffsets: _coCells.Take(_coSlotCount).Select(c => (int)c.Value).ToList(),
-            FmaxMHz: (uint)_fmaxBox.Value,
+            FmaxMHz: _fmaxBox.Target,
             FmaxWritable: _fmaxWritable,
-            PptW: (uint)_pptBox.Value,
-            TdcA: (uint)_tdcBox.Value,
-            EdcA: (uint)_edcBox.Value,
+            PptW: _pptBox.Target,
+            TdcA: _tdcBox.Target,
+            EdcA: _edcBox.Target,
             Scalar: SelectedScalar(),
-            ScalarWritable: _scalarWritable,
+            ScalarWritable: _scalarWritable && (_scalarKnown || _scalarDirty),
             CsGrid: csSupported ? CsGridFromCells() : null,
             CsSupported: csSupported);
 

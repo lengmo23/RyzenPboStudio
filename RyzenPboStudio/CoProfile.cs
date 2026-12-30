@@ -8,7 +8,8 @@ internal sealed class CoProfile
 {
     [JsonPropertyName("offsets")] public List<int> Offsets { get; set; } = new();
 
-    private static string FilePath => Path.Combine(Workspace.ProfilesDir, "co_profile.json");
+    internal const string FileName = "co_profile.json";
+    private static string FilePath => Path.Combine(Workspace.ProfilesDir, FileName);
 
     public static CoProfile Load()
     {
@@ -29,15 +30,5 @@ internal sealed class CoProfile
         return new CoProfile();
     }
 
-    public void Save()
-    {
-        try
-        {
-            DurableIO.WriteAllText(FilePath, JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true }));
-        }
-        catch (Exception e)
-        {
-            Log.Write(L.F("Failed to save the CO profile: {0}", e.Message), "WARN");
-        }
-    }
+    public bool Save() => ProfileStore.Save(this, null, null);
 }

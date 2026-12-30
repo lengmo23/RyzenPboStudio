@@ -194,7 +194,7 @@ internal sealed partial class MainForm
         }
         if (pbo)
         {
-            ok &= RestorePbo(savedPbo!, L.T("After resume"));
+            ok &= RestorePbo(savedPbo!, L.T("After resume"), out _);
             if (cppcBefore != null) ok &= CppcLimit.RestoreSnapshot(cppcBefore, L.T("After resume"));
             written.Add("PBO");
         }

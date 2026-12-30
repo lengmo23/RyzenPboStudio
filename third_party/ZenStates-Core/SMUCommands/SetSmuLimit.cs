@@ -26,10 +26,11 @@
                 else
                 {
                     status = smu.SendRsmuCommand(cmdRsmu, ref result.args);
-                    if (status != SMU.Status.OK)
+                    if (status != SMU.Status.OK && cmdMp1 != 0)
                     {
                         result.args = Utils.MakeCmdArgs(limit);
-                        status = smu.SendMp1Command(cmdMp1, ref result.args);
+                        var fallback = smu.SendMp1Command(cmdMp1, ref result.args);
+                        if (fallback != SMU.Status.UNKNOWN_CMD) status = fallback;
                     }
                 }
 

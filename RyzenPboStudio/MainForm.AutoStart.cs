@@ -236,7 +236,7 @@ internal sealed partial class MainForm
                 bool p = true;
                 if (pbo != null)
                 {
-                    p = RestorePbo(pbo, L.T("Startup apply"));
+                    p = RestorePbo(pbo, L.T("Startup apply"), out _);
                     if (cppcBefore != null) p &= CppcLimit.RestoreSnapshot(cppcBefore, L.T("Startup apply"));
                 }
                 else
