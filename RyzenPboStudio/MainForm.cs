@@ -3552,6 +3552,17 @@ internal sealed partial class MainForm : Form, IMessageFilter
         return parts.Count > 0 ? string.Join(" / ", parts) : L.T("not read");
     }
 
+    /// <summary>Curve Shaper for the log, or null when the CPU has none. An old BIOS cannot read CS back, so the values
+    /// recorded by this program stand in.</summary>
+    private string? CsLogText()
+    {
+        if (!RyzenSmu.IsCurveShaperSupported()) return null;
+        var grid = RyzenSmu.ReadCurveShaper(out bool readable);
+        if (readable) return CsState.LogText(grid, true);
+        var state = _csState;
+        return state.HasMargins ? CsState.LogText(state.ToGrid(), false) : $"Curve Shaper · {L.T("not read")}";
+    }
+
     private bool RestorePbo(PboSnapshot saved, string context, out bool written,
                             Dictionary<int, (int MaxPerf, int Highest)>? cppc = null, PboSnapshot? beforeSleep = null)
     {
@@ -3802,6 +3813,10 @@ internal sealed partial class MainForm : Form, IMessageFilter
             Journal.Record(offsets, _testMode, null, offsets.Count > 0 ? "baseline" : Journal.UnreadBaseline);
         }
 
+        Log.Write(L.T("Test conditions: ") + (_autoAdjust ? L.F("Auto mode CO step: +{0}", Config.StepOnError) : L.T("Manual"))
+                  + (CppcLimit.ActiveSummary() is { } limit ? $" / {L.T("Per-Core Limit")} {limit}" : ""));
+        if (CsLogText() is { } startCs) Log.Write(startCs);
+
         // The Pi benchmark always runs on all cores
         if (_testMode == YCruncher.BenchMode && _testScope != "ALL")
         {
@@ -4006,19 +4021,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
 
         Log.Write("\n" + new string('=', 50));
         if (offsets.Count > 0) Log.WriteCo(L.T("Passing PBO values:"), offsets);
-        if (RyzenSmu.IsCurveShaperSupported())
-        {
-            int[,]? cs = RyzenSmu.ReadCurveShaper(out bool csReadable);
-            // Old BIOS cannot read CS back; the last applied values stand in
-            if (!csReadable) cs = _csState.HasMargins ? _csState.ToGrid() : null;
-            if (cs != null)
-            {
-                string[] tiers = { "MIN", "LOW", "MED", "HIGH", "MAX" };
-                // The timestamp shifts the first line, so the column header goes on its own line
-                Log.Write($"Curve Shaper\n{"",-6}{"LOW",6}{"MED",6}{"HIGH",6}" + string.Concat(
-                    Enumerable.Range(0, 5).Select(t => $"\n{tiers[t],-6}{cs[t, 0],6}{cs[t, 1],6}{cs[t, 2],6}")));
-            }
-        }
+        if (CsLogText() is { } cs) Log.Write(cs);
 
         try
         {
@@ -4336,8 +4339,50 @@ internal sealed partial class MainForm : Form, IMessageFilter
         _resultsPanel.LogBox.Clear();
     }
 
-    /// <summary>Saves this session's full log, including entries cleared from the display.</summary>
-    private void ExportLog()
+    /// <summary>Machine and current settings above the exported log. Reads the hardware, so call it off the UI thread.</summary>
+    private string ExportHeader()
+    {
+        var sb = new StringBuilder();
+        // One failed reading must not stop the export.
+        void Line(string label, Func<string?> read)
+        {
+            string? text = null;
+            try { text = read(); } catch { }
+            if (string.IsNullOrWhiteSpace(text)) text = L.T("not read");
+            sb.AppendLine(label + (text.StartsWith('\n') ? ":" : ": ") + text);
+        }
+
+        sb.AppendLine(Log.Section($"AMD Ryzen PBO Studio {HeaderBar.DisplayVersion} · {DateTime.Now:yyyy-MM-dd HH:mm:ss}"));
+        Line("CPU", SystemInfo.GetCpuName);
+        Line("SMU", () =>
+        {
+            var cpu = RyzenSmu.SharedCpu;
+            uint v = cpu.smu.Version;
+            int active = Enumerable.Range(0, RyzenSmu.SlotCount).Count(i => !RyzenSmu.IsSlotDisabled(i));
+            return $"{(v >> 16) & 0xFF}.{(v >> 8) & 0xFF}.{v & 0xFF} · PM Table 0x{cpu.smu.TableVersion:X6} · " +
+                   $"{cpu.info.codeName} Stepping {cpu.info.stepping} · {cpu.info.topology.ccds} CCD / {active} PHY CORES";
+        });
+        Line(L.T("Motherboard"), SystemInfo.GetMotherboard);
+        Line("BIOS", () => $"{SystemInfo.GetBiosVersion()} · AGESA {SystemInfo.GetAgesaVersion()}");
+        Line(L.T("Memory"), () =>
+        {
+            var speeds = ZenStates.Core.SystemInfo.SMBios.MemoryDevices
+                .Where(d => d.Size > 0 && d.ConfiguredSpeed > 0).Select(d => $"{d.ConfiguredSpeed} MT/s").Distinct();
+            return $"{SystemInfo.GetMemoryVendor()} {SystemInfo.GetInstalledMemory()} {string.Join(" / ", speeds)}".Trim();
+        });
+        Line("OS", SystemInfo.GetOsVersion);
+
+        sb.AppendLine().AppendLine(Log.Section(L.T("Settings at export")));
+        Line("CO", () => RyzenSmu.ReadCompleteOffsets(RyzenSmu.SlotCount) is { Count: > 0 } co
+            ? "\n  " + string.Join("\n  ", Log.CoRows(co)) : null);
+        Line("PBO", () => DescribePbo(PboControl.ReadLimits()));
+        Line(L.T("Per-Core Limit"), () => CppcLimit.ActiveSummary() ?? L.T("unavailable"));
+        try { if (CsLogText() is { } cs) sb.AppendLine(cs.Replace("\n", "\n  ")); } catch { }
+        return sb.AppendLine().ToString().ReplaceLineEndings();
+    }
+
+    /// <summary>Saves the machine info, the current settings and the full log, including entries cleared from the display.</summary>
+    private async void ExportLog()
     {
         using var dlg = new SaveFileDialog
         {
@@ -4348,11 +4393,13 @@ internal sealed partial class MainForm : Form, IMessageFilter
         if (dlg.ShowDialog(this) != DialogResult.OK) return;
         try
         {
-            Log.Export(dlg.FileName, _logBox.Text);
-            Log.Write(L.F("Run log exported: {0}", Path.GetFileName(dlg.FileName)));
+            string path = dlg.FileName, displayed = _logBox.Text;
+            await Task.Run(() => Log.Export(path, displayed, ExportHeader()));
+            Log.Write(L.F("Run log exported: {0}", Path.GetFileName(path)));
         }
         catch (Exception e)
         {
+            if (IsDisposed) return;
             ThemedDialog.Show(this, L.F("Cannot export the log: {0}", e.Message), L.T("Export full log"));
         }
     }

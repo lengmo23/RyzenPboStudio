@@ -61,6 +61,17 @@ internal sealed class CsState
         return g;
     }
 
+    /// <summary>All 15 margins as a table for the log, or one line when the CPU reads back all zeros.</summary>
+    internal static string LogText(int[,] g, bool readable)
+    {
+        if (readable && g.Cast<int>().All(v => v == 0)) return L.T("Curve Shaper off");
+        string[] tiers = { "MIN", "LOW", "MED", "HIGH", "MAX" };
+        // The timestamp shifts the first line, so the column header goes on its own line
+        return (readable ? "Curve Shaper" : L.T("Curve Shaper (recorded values, cannot be read back)"))
+            + $"\n{"",-6}{"LOW",6}{"MED",6}{"HIGH",6}" + string.Concat(
+                Enumerable.Range(0, 5).Select(t => $"\n{tiers[t],-6}{g[t, 0],6}{g[t, 1],6}{g[t, 2],6}"));
+    }
+
     /// <summary>Stores a 5-by-3 margin grid in flat order.</summary>
     public void FromGrid(int[,] g)
     {

@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
 
 namespace RyzenPboStudio;
 
@@ -69,21 +70,47 @@ internal static class Log
         }
     }
 
-    /// <summary>Copies this session's full log to <paramref name="path"/>. The displayed text is used when the log file
-    /// could not be written.</summary>
-    public static void Export(string path, string displayed)
+    private const int EarlierLogCount = 2;
+
+    /// <summary>Saves <paramref name="header"/>, this session's full log and the latest earlier ones as one file. The
+    /// displayed text is used when the log file could not be written.</summary>
+    public static void Export(string path, string displayed, string header)
     {
+        string current;
         lock (FileLock)
+            current = _writer == null || _writeFailureReported ? displayed : ReadShared(RunFile);
+        File.WriteAllText(path, Compose(header, current, Workspace.LogsDir, RunFile), new UTF8Encoding(false));
+    }
+
+    internal static string Compose(string header, string current, string logsDir, string runFile)
+    {
+        var sb = new StringBuilder(header);
+        sb.AppendLine(Section(L.T("Log of this session"))).AppendLine(current.TrimEnd());
+        int left = EarlierLogCount;
+        // File names start with the time, so the name order is the session order.
+        string[] files = Directory.Exists(logsDir) ? Directory.GetFiles(logsDir, "run_*.log") : [];
+        foreach (string file in files.OrderByDescending(Path.GetFileName, StringComparer.Ordinal))
         {
-            if (_writer == null || _writeFailureReported)
-            {
-                File.WriteAllText(path, displayed, new UTF8Encoding(false));
-                return;
-            }
-            using var source = new FileStream(RunFile, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-            using var target = new FileStream(path, FileMode.Create, FileAccess.Write);
-            source.CopyTo(target);
+            if (left == 0) break;
+            if (Path.GetFileName(file) == Path.GetFileName(runFile)) continue;
+            string text;
+            try { text = ReadShared(file).TrimEnd(); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { continue; }
+            // A session that only started has one line and would push out the one that crashed.
+            if (!text.Contains('\n')) continue;
+            sb.AppendLine().AppendLine(Section(L.F("Earlier log: {0}", Path.GetFileName(file)))).AppendLine(text);
+            left--;
         }
+        // Paths can contain the Windows user name.
+        return Regex.Replace(sb.ToString(), @"\b[A-Z]:\\Users\\[^\\\r\n]+", "%USERPROFILE%", RegexOptions.IgnoreCase);
+    }
+
+    internal static string Section(string title) => $"===== {title} =====";
+
+    private static string ReadShared(string path)
+    {
+        using var reader = new StreamReader(new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite), Encoding.UTF8);
+        return reader.ReadToEnd();
     }
 
     /// <summary>
@@ -104,16 +131,22 @@ internal static class Log
         var lines = new List<string> { title };
         if (before != null)
             lines.AddRange(slots.Select(i => i < before.Count ? $"Core {i:D2}  {before[i],3} → {co[i],3}" : $"Core {i:D2}  {co[i],3}"));
-        else
-        {
-            // The SMU numbers CCD1's slots after CCD0's.
-            int half = CoreTopology.CcdCount == 2 ? co.Count / 2 : co.Count;
-            var left = slots.Where(i => i < half).Select(i => $"Core {i:D2}  {co[i],3}").ToList();
-            var right = slots.Where(i => i >= half).Select(i => $"Core {i:D2}  {co[i],3}").ToList();
-            for (int r = 0; r < Math.Max(left.Count, right.Count); r++)
-                lines.Add(r >= right.Count ? left[r] : (r < left.Count ? left[r] : "").PadRight(16) + right[r]);
-        }
+        else lines.AddRange(CoRows(co));
         Write(string.Join("\n", lines), level);
+    }
+
+    /// <summary>One aligned line per core, with CCD1 beside CCD0; fused-off slots are skipped.</summary>
+    internal static List<string> CoRows(IReadOnlyList<int> co)
+    {
+        var slots = Enumerable.Range(0, co.Count).Where(i => !RyzenSmu.IsSlotDisabled(i)).ToList();
+        // The SMU numbers CCD1's slots after CCD0's.
+        int half = CoreTopology.CcdCount == 2 ? co.Count / 2 : co.Count;
+        var left = slots.Where(i => i < half).Select(i => $"Core {i:D2}  {co[i],3}").ToList();
+        var right = slots.Where(i => i >= half).Select(i => $"Core {i:D2}  {co[i],3}").ToList();
+        var rows = new List<string>();
+        for (int r = 0; r < Math.Max(left.Count, right.Count); r++)
+            rows.Add(r >= right.Count ? left[r] : (r < left.Count ? left[r] : "").PadRight(16) + right[r]);
+        return rows;
     }
 }
 
