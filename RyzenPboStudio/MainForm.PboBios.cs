@@ -47,11 +47,7 @@ internal sealed partial class MainForm
             || _pboBiosWriting || _coApplying || _pboApplying || _csApplying || _bootApplying || (_memOcPage?.IsWriting ?? false))
             return;
 
-        if (_testTask is { IsCompleted: false } || _measureTask is { IsCompleted: false })
-        {
-            ThemedDialog.Show(this, L.T("Cannot write to BIOS while a test or measurement is running."), L.T("Write to BIOS"));
-            return;
-        }
+        if (!CanWriteBios()) return;
 
         // Commit any typed-but-unblurred NumericUpDown input before snapshotting values.
         ValidateChildren();
@@ -69,9 +65,10 @@ internal sealed partial class MainForm
             CsGrid: csSupported ? CsGridFromCells() : null,
             CsSupported: csSupported);
 
+        _pboBiosWriting = true;
         _pboBiosBtn.SoftDisabled = true;
         SetStatus(L.T("Checking BIOS capabilities..."), Theme.Warn);
-        AmdAcpi.PboBiosPlan plan;
+        AmdAcpi.PboBiosPlan? plan = null;
         try
         {
             plan = await Task.Run(() => AmdAcpi.PreparePboWrite(input));
@@ -82,12 +79,17 @@ internal sealed partial class MainForm
             Log.Write(L.F("PBO BIOS write unavailable: {0}", e.Message), "WARN");
             SetStatus(L.T("PBO BIOS write unavailable"), Theme.Warn);
             ThemedDialog.Show(this, e.Message, L.T("Write to BIOS"));
-            RefreshPboBiosButton();
             return;
+        }
+        finally
+        {
+            _pboBiosWriting = false;
+            if (plan == null && !IsDisposed) RefreshPboBiosButton();
         }
         if (IsDisposed) return;
 
-        if (!ConfirmPboBiosWrite(plan))
+        if (!CanWriteBios() || !ConfirmPboBiosWrite(plan) || !AppSettings.Current.ExpertMode ||
+            !AppSettings.Current.PboBiosUnlocked || !CanWriteBios())
         {
             SetStatus(L.T("Ready"), Theme.Success);
             RefreshPboBiosButton();

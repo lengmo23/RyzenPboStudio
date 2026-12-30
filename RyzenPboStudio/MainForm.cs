@@ -917,7 +917,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
 
     private void OpenFreqLimit(int ccd)
     {
-        if (_testTask is { IsCompleted: false } || _measureTask is { IsCompleted: false } || (_memOcPage?.IsWriting ?? false) || _pboBiosWriting)
+        if (!Work.CanStart)
         {
             ThemedDialog.Show(this, L.T("Cannot change the frequency limit while a test, measurement or write is running."),
                 L.F("CCD{0} Per-Core Limit", ccd));
@@ -1994,7 +1994,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
                 ThemedDialog.Show(Form.ActiveForm ?? this, L.T("Cannot update while a test is running.\n\nStop the test, let it finish cleaning up, then try again."), L.T("Testing"));
             return true;
         }
-        if (_measureTask is { IsCompleted: false } || (_memOcPage?.IsWriting ?? false) || _pboBiosWriting)
+        if (Work.Measuring || Work.BiosWriting)
         {
             if (notify)
                 ThemedDialog.Show(Form.ActiveForm ?? this, L.T("Cannot update while a measurement or a BIOS write is running.\n\nWait for it to finish, then try again."), L.T("Update"));
@@ -2757,7 +2757,12 @@ internal sealed partial class MainForm : Form, IMessageFilter
     /// <summary>Reports that the running measurement must finish before tuning values can change.</summary>
     private bool BlockedByMeasurement()
     {
-        if (_measureTask is not { IsCompleted: false }) return false;
+        if (Work.BiosWriting)
+        {
+            SetStatus(L.T("Settings are being written; wait for it to finish"), Theme.Warn);
+            return true;
+        }
+        if (!Work.Measuring) return false;
         SetStatus(L.T("A measurement is running; apply after it finishes"), Theme.Warn);
         return true;
     }
@@ -3431,8 +3436,8 @@ internal sealed partial class MainForm : Form, IMessageFilter
     private void StartTest(object? sender, EventArgs e)
     {
         // Fmax support is still unknown until the startup reads finish.
-        if (!_editorsReady || _testActive) return;
-        if (sender == _startBtn && (_coApplying || _pboApplying || _csApplying))
+        if (!_editorsReady || TaskRunning) return;
+        if (!Work.CanStart)
         {
             SetStatus(L.T("Settings are being written; wait for it to finish"), Theme.Warn);
             return;
@@ -3464,6 +3469,12 @@ internal sealed partial class MainForm : Form, IMessageFilter
             return;
         }
 
+        if (!Work.CanStart)
+        {
+            if (!TaskRunning && !_bootApplying) _startBtn.Enabled = true;
+            SetStatus(L.T("Settings are being written; wait for it to finish"), Theme.Warn);
+            return;
+        }
         if (sender == _startBtn) AutoStart.ResetResumeCount();   // manual start resets the auto-resume streak
         bool restarted = _testReport?.Snapshot().Outcome == TestOutcome.Restarted;
         BeginTest(duration, singleRounds, (_aiPlan ?? _multi).Clone(),
@@ -4140,8 +4151,8 @@ internal sealed partial class MainForm : Form, IMessageFilter
     /// with stress tests; the stop button cancels it. The offset poll timer is paused so it does not wake cores.</summary>
     private bool StartMeasure(string title, Func<ResultsPanel, CancellationToken, bool> work, Action<MeasureOutcome>? finished = null)
     {
-        if (_testActive || _measureTask is { IsCompleted: false }) return false;
-        if (_coApplying || _pboApplying || _csApplying)
+        if (TaskRunning || !_editorsReady) return false;
+        if (!Work.CanStart)
         {
             SetStatus(L.T("Settings are being written; wait for it to finish"), Theme.Warn);
             return false;
@@ -4340,14 +4351,13 @@ internal sealed partial class MainForm : Form, IMessageFilter
         }
 
         string title = L.T("Export PM Table");
-        if (_testActive || _measureTask is { IsCompleted: false } || (_memOcPage?.IsWriting ?? false) || _pboBiosWriting
-            || _coApplying || _pboApplying || _csApplying)
+        if (!Work.CanStart)
         {
             ThemedDialog.Show(this, L.T("Cannot export the PM table while a test, measurement or write is running."), title);
             return;
         }
         if (!ThemedDialog.Ask(this, L.T("Takes about 35 seconds and loads the CPU briefly. Close other programs first."),
-                title, title, L.T("Cancel")))
+                title, title, L.T("Cancel")) || !Work.CanStart)
             return;
 
         var cts = new CancellationTokenSource();

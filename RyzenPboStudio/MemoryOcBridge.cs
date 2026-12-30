@@ -108,6 +108,8 @@ public interface IMemoryOcHost
 
     void ShowDialog(string message, string title);
     bool AskDialog(string message, string title, string okText, string cancelText, string? warning = null);
+    /// <summary>False, after telling the user, while a test, a measurement or a write is running.</summary>
+    bool CanWriteBios();
 
     /// <summary>Converts a size measured while building a layout to 96-DPI pixels.</summary>
     int DesignPx(int measured);
@@ -528,6 +530,7 @@ internal sealed partial class MainForm
         public void ShowDialog(string message, string title) => ThemedDialog.Show(_owner, message, title);
         public bool AskDialog(string message, string title, string okText, string cancelText, string? warning = null) =>
             ThemedDialog.Ask(_owner, message, title, okText, cancelText, warning);
+        public bool CanWriteBios() => _owner.CanWriteBios();
 
         public int DesignPx(int measured) => DpiForm.DesignPx(measured);
         public void FitHeight(Control box, int designWidth, Control content, int pad, int min = 0, int max = 10000) =>

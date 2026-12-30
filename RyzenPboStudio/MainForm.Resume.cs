@@ -2,6 +2,13 @@ using System.Runtime.InteropServices;
 
 namespace RyzenPboStudio;
 
+// UI thread only. A manual CO/CS change may be made during stress, but BIOS writes and new tests are exclusive.
+internal readonly record struct WorkState(bool Testing = false, bool Measuring = false, bool BiosWriting = false, bool Applying = false)
+{
+    public bool Running => Testing || Measuring;
+    public bool CanStart => !Running && !BiosWriting && !Applying;
+}
+
 /// <summary>Sleep and hibernation: the CPU loses power and can come back with the BIOS values. A running test is stopped,
 /// since it would go on without the CO under test; otherwise boot-apply writes the saved values again.</summary>
 internal sealed partial class MainForm
@@ -14,7 +21,17 @@ internal sealed partial class MainForm
     private SmuState? _beforeSleep;           // null when it could not be read in time
     private bool _stoppedBySleep, _resumed, _resumeBusy;
 
-    private bool TaskRunning => _testActive || _measureTask is { IsCompleted: false };
+    private WorkState Work => new(_testActive, _measureTask is { IsCompleted: false },
+        (_memOcPage?.IsWriting ?? false) || _pboBiosWriting, _bootApplying || _coApplying || _csApplying || _pboApplying || _installingUpdate);
+    private bool TaskRunning => Work.Running;
+
+    private bool CanWriteBios()
+    {
+        if (Work.CanStart) return true;
+        ThemedDialog.Show(this, TaskRunning ? L.T("Cannot write to BIOS while a test or measurement is running.")
+            : L.T("Settings are being written; wait for it to finish"), L.T("Write to BIOS"));
+        return false;
+    }
 
     private void OnPowerBroadcast(int powerEvent)
     {
@@ -31,7 +48,7 @@ internal sealed partial class MainForm
             return;
         }
         _beforeSleep = null;
-        if (TaskRunning || !_editorsReady || _bootApplying || !AutoStart.BootApplyEnabled) return;
+        if (!Work.CanStart || !_editorsReady || !AutoStart.BootApplyEnabled) return;
         var read = Task.Run(ReadSmuState);
         try { if (read.Wait(SuspendReadMs)) _beforeSleep = read.Result; }
         catch (AggregateException) { }

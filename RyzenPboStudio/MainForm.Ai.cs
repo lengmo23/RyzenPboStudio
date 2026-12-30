@@ -118,7 +118,7 @@ internal sealed partial class MainForm : IAiHost
     /// <summary>What keeps AI from starting a test, a measurement or a write; null when nothing does.</summary>
     private string? AiBlocker() =>
         _testActive ? "a stress test is running"
-        : _measureTask is { IsCompleted: false } ? "a single-core measurement is running"
+        : Work.Measuring ? "a measurement is running"
         : UpdateBlocked(notify: false) ? "settings are being written to the BIOS"
         : _coApplying || _pboApplying || _csApplying ? "settings are being written"
         : !_editorsReady || _bootApplying || !_bootSequenceDone ? "the program is still starting"
