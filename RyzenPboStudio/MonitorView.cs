@@ -20,9 +20,6 @@ internal sealed class MonitorView : UserControl
     private readonly double regBaseMHz; // Boot-time registry frequency already includes BCLK.
     private readonly string installedMemory;
     private readonly double p0BaseMHz; // P0 base frequency for the no-TSC FREQ fallback.
-    // PM Table segment positions vary by CPU and are probed by RyzenSmu.ProbePtLayout.
-    // The per-core voltage segment is shown as Core VID.
-    private RyzenSmu.PtLayout? ptLayout;
     private const int PtGiveUpMs = 3000; // Consecutive failing windows before acting on a PM Table problem.
     private const int PtMaxRelocates = 2; // Times the PM Table is located again before the problem is reported.
 
@@ -186,7 +183,7 @@ internal sealed class MonitorView : UserControl
         root.RowStyles.Add(new RowStyle(SizeType.Absolute, 70));
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
 
-        _kpiStrip = new KpiTelemetryStrip
+        _kpiStrip = new KpiTelemetryStrip(cpu.info.codeName)
         {
             Dock = DockStyle.Fill,
             Margin = new Padding(0, 0, 0, 8),
@@ -233,6 +230,10 @@ internal sealed class MonitorView : UserControl
         _kpiStrip?.UpdateBclk(bclk, bclkPll);
     }
 
+    // Event 55 numbers only active OS cores. SMU slots include disabled cores on each CCD.
+    internal static uint[] CppcBySlot(int[] slotOs, uint[] fromLog) =>
+        Array.ConvertAll(slotOs, os => os >= 0 && os < fromLog.Length ? fromLog[os] : 0u);
+
     /// <summary>Builds CCD tile panels and CPPC-based core ranking.</summary>
     private Control BuildCcdRow()
     {
@@ -255,7 +256,8 @@ internal sealed class MonitorView : UserControl
         if (perf.All(v => v == 0))
         {
             int tpc = (int)Math.Max(1u, cpu.info.topology.threadsPerCore);
-            if (CppcReader.Read((int)cores, tpc) is { } fromLog) perf = fromLog;
+            int activeCores = slotOs.Count(os => os >= 0);
+            if (CppcReader.Read(activeCores, tpc) is { } fromLog) perf = CppcBySlot(slotOs, fromLog);
         }
 
         // Equal CPPC values cannot rank cores; show "-" instead of assigning gold/silver markers.
@@ -426,12 +428,6 @@ internal sealed class MonitorView : UserControl
             L.T("PawnIO driver error")));
     }
 
-    /// <summary>True when the probed layout loses no per-core segment the current layout already has.</summary>
-    private static bool KeepsSegments(RyzenSmu.PtLayout probed, RyzenSmu.PtLayout? current) =>
-        current == null
-        || ((probed.PerCoreVoltIdx >= 0 || current.PerCoreVoltIdx < 0)
-            && (probed.PerCoreFreqIdx >= 0 || current.PerCoreFreqIdx < 0));
-
     // Prefer PM Table per-core frequency, effective frequency, and C0 activity without waking idle cores.
     // If its frequency segment is absent, use HW P-state or APERF/MPERF for FREQ and APERF/TSC for EFFREQ.
     // Pinned MSR reads wake idle cores, so sample counters only at the window boundaries when needed.
@@ -453,6 +449,8 @@ internal sealed class MonitorView : UserControl
 
         int ptFails = 0, noVoltWins = 0, ptRelocates = 0;
         bool ptReported = false; // Report once per session.
+        string? ptError = null;
+        RyzenSmu.PtLayout? ptLayout = null;
 
         while (Polling)
         {
@@ -464,6 +462,7 @@ internal sealed class MonitorView : UserControl
             if (q) quietAck = true;
             // Avoid pinned counter reads during Single Core Boost or when PM Table frequency is available.
             bool readCounters = !q && ptLayout is not { PerCoreFreqIdx: >= 0 };
+            uint fmaxCur = RyzenSmu.ReadFmax(logFailure: false);
 
             int lp = n * tpc;
             var startA = new ulong[lp]; var startM = new ulong[lp]; var startT = new ulong[lp];
@@ -472,6 +471,9 @@ internal sealed class MonitorView : UserControl
             var maxVolt = new double[n];
             var psSnap = new ulong[n];
             float[]? ptSnap = null;
+            DateTime? ptTime = null;
+            uint ptVersion = 0;
+            double fclk = 0, uclk = 0;
             double maxCpuVid = 0, maxCpuTel = 0; // Peak VID paired with TEL from the same frame.
 
             // Capture each SMT thread's counters at the start of the window.
@@ -493,18 +495,21 @@ internal sealed class MonitorView : UserControl
             {
                 lock (RyzenSmu.IoLock)
                 {
-                    bool pmRefreshed = false;
-                    try { pmRefreshed = cpu.RefreshPowerTable() == SMU.Status.OK; }
-                    catch { /* PM Table unavailable in this window. */ }
-                    if (pmRefreshed && cpu.powerTable?.Table is { } tbl)
+                    try
                     {
-                        // Keep probing incomplete PM Table layouts; fused-off or sleeping cores can hide a segment for one frame.
-                        if (ptLayout is not { PerCoreVoltIdx: >= 0, PerCoreFreqIdx: >= 0 }
-                            && RyzenSmu.ProbePtLayout(tbl, n, bclk) is { } probed && KeepsSegments(probed, ptLayout))
-                            ptLayout = probed;
+                        var status = cpu.powerTable?.RefreshNow() ?? SMU.Status.FAILED;
+                        ptError = status == SMU.Status.OK ? null : status.ToString();
+                    }
+                    catch (Exception e) { ptError = e.Message; }
+                    if (ptError == null && cpu.powerTable?.Table is { } tbl)
+                    {
+                        ptTime = DateTime.Now;
+                        ptLayout = RyzenSmu.MonitorLayout(cpu, tbl, n, bclk, fmaxCur);
+                        ptVersion = cpu.smu.TableVersion;
+                        fclk = cpu.powerTable.FCLK;
+                        uclk = cpu.powerTable.UCLK;
                         if (ptLayout is { } lay)
                         {
-                            if (lay.FreqLimitIdx < 0) lay.FreqLimitIdx = RyzenSmu.ProbeFreqLimit(tbl);
                             if (lay.PerCoreVoltIdx >= 0 && tbl.Length > lay.PerCoreVoltIdx + n)
                                 for (int i = 0; i < n; i++)
                                 {
@@ -542,7 +547,11 @@ internal sealed class MonitorView : UserControl
                 else
                 {
                     ptReported = true;
-                    if (ptFails >= giveUp) ReportPawnIoFault();
+                    if (ptFails >= giveUp)
+                    {
+                        Log.Write($"PM Table refresh: {ptError}, relocations={ptRelocates}", "WARN");
+                        ReportPawnIoFault();
+                    }
                     else Log.Write(L.T("No Core VID data found; this CPU's PM table layout may not be supported"), "WARN");
                     RyzenSmu.LogPowerTableInfo();
                 }
@@ -600,10 +609,9 @@ internal sealed class MonitorView : UserControl
                 for (int t = 0; t < tpc; t++)
                 {
                     int x = i * tpc + t;
-                    // Reject non-monotonic counters to avoid unsigned underflow and bogus MHz readings.
-                    ulong dA = lastA[x] >= startA[x] ? lastA[x] - startA[x] : 0;
-                    ulong dM = lastM[x] >= startM[x] ? lastM[x] - startM[x] : 0;
-                    ulong dT = lastT[x] >= startT[x] ? lastT[x] - startT[x] : 0;
+                    ulong dA = RyzenSmu.CounterDelta(startA[x], lastA[x]);
+                    ulong dM = RyzenSmu.CounterDelta(startM[x], lastM[x]);
+                    ulong dT = RyzenSmu.CounterDelta(startT[x], lastT[x]);
                     // Use each thread's own sample interval; serial per-core reads skew a shared interval.
                     double sec = (lastTick[x] - startTick[x]) / (double)Stopwatch.Frequency;
 
@@ -660,7 +668,7 @@ internal sealed class MonitorView : UserControl
 
                 // Without counters, read EFFREQ and C0 activity from the adjacent PM Table segments.
                 // FREQEFF already includes the actual BCLK, unlike CORE_FREQ.
-                if (!readCounters && pts.Length > ptl.PerCoreFreqIdx + 3 * n)
+                if (!readCounters && pts.Length >= ptl.PerCoreFreqIdx + 3 * n)
                     for (int i = 0; i < n; i++)
                     {
                         effFreq[i] = pts[ptl.PerCoreFreqIdx + n + i] * 1000.0;
@@ -676,18 +684,17 @@ internal sealed class MonitorView : UserControl
                 && flt[fll.FreqLimitIdx] is >= 0.2f and <= 7.5f)
             {
                 freqLimit = flt[fll.FreqLimitIdx] * 1000.0;
-                int htfIdx = RyzenSmu.HtfCapIdx(cpu.smu.TableVersion, fll.FreqLimitIdx);
+                int htfIdx = RyzenSmu.HtfCapIdx(ptVersion, fll.FreqLimitIdx);
                 htfLimit = RyzenSmu.IsHtfLimiting(flt, fll.FreqLimitIdx, htfIdx);
                 if (htfIdx >= 0 && flt.Length > htfIdx && flt[htfIdx] is >= 0.2f and <= 7.5f) htfCap = flt[htfIdx] * 1000.0;
             }
 
             int[] co;
             float[] ccdTemp;
-            float tctl;
+            float tctl, smnTctl;
             float pptCurrent, tdcCurrent, edcCurrent;
+            float? edcEstimate = null;
             int pptLimit, tdcLimit, edcLimit, thmLimit;
-            uint fmaxCur;
-            double fclk, uclk;
             lock (RyzenSmu.IoLock)
             {
                 // CO is a set value, so reuse its cached reading between two-second refreshes.
@@ -715,32 +722,24 @@ internal sealed class MonitorView : UserControl
                     try { ccdTemp[c] = RyzenSmu.ReadCcdTemperature(c); }
                     catch { ccdTemp[c] = 0; }
                 }
-                try { tctl = cpu.GetCpuTemperature() ?? 0; }
-                catch { tctl = 0; }
+                try { smnTctl = cpu.GetCpuTemperature() ?? 0; }
+                catch { smnTctl = 0; }
+                tctl = smnTctl;
 
                 pptCurrent = tdcCurrent = edcCurrent = 0;
                 pptLimit = tdcLimit = edcLimit = thmLimit = 0;
-                if (ptLayout is { } ptLay && cpu.powerTable?.Table is { } tbl && tbl.Length > ptLay.EdcCurrentIdx)
+                // Pair the layout with this window's own frame, even if someone else has refreshed the shared buffer.
+                if (ptLayout is { } ptLay && ptSnap is { } tbl)
                 {
                     pptCurrent = tbl[ptLay.PptCurrentIdx];
-                    pptLimit   = (int)Math.Round(tbl[ptLay.PptLimitIdx]);
+                    pptLimit   = RyzenSmu.PtLimit(tbl[ptLay.PptLimitIdx]) ?? 0;
                     tdcCurrent = tbl[ptLay.TdcCurrentIdx];
-                    tdcLimit   = (int)Math.Round(tbl[ptLay.TdcLimitIdx]);
-                    edcCurrent = tbl[ptLay.EdcCurrentIdx];
-                    edcLimit   = (int)Math.Round(tbl[ptLay.EdcLimitIdx]);
+                    tdcLimit   = RyzenSmu.PtLimit(tbl[ptLay.TdcLimitIdx]) ?? 0;
+                    (edcCurrent, edcEstimate) = ptLay.ReadEdc(tbl, ptVersion, slotDisabled);
+                    edcLimit   = RyzenSmu.PtLimit(tbl[ptLay.EdcLimitIdx]) ?? 0;
+                    tctl       = ptLay.ReadTemperature(tbl, ptVersion, smnTctl);
                     thmLimit   = (int)Math.Round(tbl[ptLay.ThmLimitIdx]);
                 }
-                else
-                {
-                    Cpu.SystemPowerLimit? sysLim = null;
-                    try { sysLim = cpu.GetSystemPowerLimit(); } catch { /* ignore */ }
-                    pptLimit = sysLim?.PowerLimit ?? 0;
-                    thmLimit = sysLim?.TemperatureLimit ?? 0;
-                    tdcLimit = RyzenSmu.LastTdcLimit ?? 0;
-                    edcLimit = RyzenSmu.LastEdcLimit ?? 0;
-                }
-                try { fmaxCur = cpu.GetFmax(); } catch { fmaxCur = 0; }
-
                 try
                 {
                     var (livePll, liveCore) = ResolveBclk();
@@ -748,9 +747,6 @@ internal sealed class MonitorView : UserControl
                     if (livePll is > 50 and < 200) bclkPll = livePll;
                 }
                 catch { /* Keep the last valid BCLK. */ }
-
-                fclk = cpu.powerTable?.FCLK ?? 0;
-                uclk = cpu.powerTable?.UCLK ?? 0;
             }
 
             // Read global requested VID and measured TEL from the PM Table.
@@ -766,12 +762,13 @@ internal sealed class MonitorView : UserControl
             var fFreq = busyFreq; var fEff = effFreq; var fVolt = maxVolt; var fCo = co; var fOcc = occ; var fTemp = ccdTemp;
             var curBclk = bclk; var curBclkPll = bclkPll;
             static double? R(double v, int digits) => double.IsFinite(v) && v > 0 ? Math.Round(v, digits) : null;
-            var sample = new MonitorSnapshot(DateTime.Now,
+            var sample = new MonitorSnapshot(ptTime ?? DateTime.Now,
                 Enumerable.Range(0, n).Where(i => !slotDisabled[i]).Select(i => new MonitorCore(
                     i, i / (int)coresPerCcd, R(fFreq[i], 0), R(fEff[i], 0), R(fVolt[i], 3), double.IsFinite(fOcc[i]) ? Math.Round(fOcc[i], 1) : 0)).ToList(),
                 fTemp.Select(t => R(t, 1)).ToList(), R(tctl, 1), R(thmLimit, 0),
                 R(pptCurrent, 1), R(pptLimit, 0), R(tdcCurrent, 1), R(tdcLimit, 0), R(edcCurrent, 1), R(edcLimit, 0),
-                R(peakVid, 3), R(telVolt, 3), R(fmaxCur, 0), R(freqLimit, 0), htfLimit, R(htfCap, 0), R(curBclk, 2), R(fclk, 0), R(uclk, 0));
+                R(peakVid, 3), R(telVolt, 3), R(fmaxCur, 0), R(freqLimit, 0), htfLimit, R(htfCap, 0), R(curBclk, 2), R(fclk, 0), R(uclk, 0),
+                edcEstimate is float estimate ? R(estimate, 1) : null);
             _latest = sample;
             Sampled?.Invoke(sample);
             try
@@ -787,10 +784,11 @@ internal sealed class MonitorView : UserControl
                         telVolt, peakVid, vdroopValid,
                         tctl, thmLimit,
                         tdcCurrent, tdcLimit,
-                        edcCurrent, edcLimit,
+                        edcCurrent, edcLimit, edcEstimate,
                         pptCurrent, pptLimit,
                         fmaxCur, freqLimit, htfLimit);
-                    if (freqLimit > 0) HtfSampled?.Invoke(new HtfSample(tctl, fmaxCur, freqLimit, htfCap, htfLimit, thmLimit));
+                    // A display fallback must not mask loss of the sensor used by the heating test.
+                    if (freqLimit > 0) HtfSampled?.Invoke(new HtfSample(smnTctl, fmaxCur, freqLimit, htfCap, htfLimit, thmLimit));
                     for (uint c = 0; c < ccds; c++)
                     {
                         double sum = 0; int cnt = 0;
@@ -814,13 +812,15 @@ internal sealed class KpiTelemetryStrip : Control
     private double _telVolt, _peakVid;
     private bool _vdroopValid;
     private float _tctl, _pptCur, _tdcCur, _edcCur;
+    private readonly bool _showTempTenths;
+    private float? _edcEstimate;
     private int _thmLim, _pptLim, _tdcLim, _edcLim;
     private uint _fmax;
     private double _freqLimit;
     private bool _htfLimit;
     private readonly ToolTip _tip = new() { AutoPopDelay = 12000, InitialDelay = 350, ReshowDelay = 120 };
-    private Rectangle _limRect;
-    private bool _limHover;
+    private Rectangle _limRect, _edcRect;
+    private bool _limHover, _edcHover;
     private string _tipText = "";
 
     /// <summary>Raised when the Freq Limit column is clicked while it shows a value.</summary>
@@ -831,8 +831,9 @@ internal sealed class KpiTelemetryStrip : Control
     private Font? _pillFont;
     private Font? _heroFont;
 
-    public KpiTelemetryStrip()
+    public KpiTelemetryStrip(Cpu.CodeName cpu)
     {
+        _showTempTenths = cpu is Cpu.CodeName.Vermeer or Cpu.CodeName.Cezanne;
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint
                | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
         BackColor = Theme.Bg;
@@ -877,7 +878,7 @@ internal sealed class KpiTelemetryStrip : Control
         double telVolt, double peakVid, bool vdroopValid,
         float tctl, int thmLim,
         float tdcCur, int tdcLim,
-        float edcCur, int edcLim,
+        float edcCur, int edcLim, float? edcEstimate,
         float pptCur, int pptLim,
         uint fmax, double freqLimit, bool htfLimit)
     {
@@ -892,19 +893,22 @@ internal sealed class KpiTelemetryStrip : Control
         _tdcLim = tdcLim;
         _edcCur = edcCur;
         _edcLim = edcLim;
+        _edcEstimate = edcEstimate;
         _pptCur = pptCur;
         _pptLim = pptLim;
         _fmax = fmax;
         _freqLimit = freqLimit;
         _htfLimit = htfLimit;
-        if (_limHover) RefreshLimitTip();
+        if (_limHover || _edcHover) RefreshLimitTip();
         Invalidate();
     }
 
     private void RefreshLimitTip()
     {
         string text = "";
-        if (_limHover && _freqLimit > 0)
+        if (_edcHover && _edcEstimate.HasValue)
+            text = L.T("EDC estimated from core activity") + $"\nPM Table · {_edcCur:F1} A";
+        else if (_limHover && _freqLimit > 0)
         {
             string limit = L.F("Current CPU frequency limit: {0} MHz @ 100 MHz BCLK", _freqLimit.ToString("F0"));
             text = _htfLimit ? L.T("High-Temperature Fmax active") + "\n" + limit
@@ -919,9 +923,11 @@ internal sealed class KpiTelemetryStrip : Control
     {
         base.OnMouseMove(e);
         bool hover = _limRect.Contains(e.Location);
+        bool edc = _edcRect.Contains(e.Location);
         Cursor = hover && _freqLimit > 0 ? Cursors.Hand : Cursors.Default;
-        if (hover == _limHover) return;
+        if (hover == _limHover && edc == _edcHover) return;
         _limHover = hover;
+        _edcHover = edc;
         RefreshLimitTip();
     }
 
@@ -935,8 +941,8 @@ internal sealed class KpiTelemetryStrip : Control
     {
         base.OnMouseLeave(e);
         Cursor = Cursors.Default;
-        if (!_limHover) return;
-        _limHover = false;
+        if (!_limHover && !_edcHover) return;
+        _limHover = _edcHover = false;
         RefreshLimitTip();
     }
 
@@ -991,7 +997,7 @@ internal sealed class KpiTelemetryStrip : Control
         {
             ("PPT", _pptCur, _pptLim, "W"),
             ("TDC", _tdcCur, _tdcLim, "A"),
-            ("EDC", _edcCur, _edcLim, "A"),
+            ("EDC", _edcEstimate ?? _edcCur, _edcLim, "A"),
             ("THM", _tctl, _thmLim, "°C"),
         };
 
@@ -1008,7 +1014,13 @@ internal sealed class KpiTelemetryStrip : Control
             int x = card.Left + padX + i * (colW + colGap);
             var it = items[i];
 
-            string curStr = it.cur > 0 ? it.cur.ToString("F0") : "--";
+            string format = it.label == "THM" && _showTempTenths ? "F1" : "F0";
+            string curStr = it.cur > 0 ? it.cur.ToString(format) : "--";
+            if (it.label == "EDC")
+            {
+                _edcRect = new Rectangle(x, card.Top, colW, card.Height);
+                if (_edcEstimate.HasValue) curStr = "≈" + curStr;
+            }
             string limStr = it.lim > 0 ? it.lim.ToString() : "--";
             string valText = $"{curStr}/{limStr}{it.unit}";
 

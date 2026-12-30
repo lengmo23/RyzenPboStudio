@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace RyzenPboStudio;
 
 internal sealed record MonitorCore(int Core, int Ccd, double? FreqMhz, double? EffFreqMhz, double? CoreVid, double LoadPercent);
@@ -5,8 +7,13 @@ internal sealed record MonitorCore(int Core, int Ccd, double? FreqMhz, double? E
 /// <summary>One poll round of the monitor; null marks a value that could not be read.</summary>
 internal sealed record MonitorSnapshot(
     DateTime Time, List<MonitorCore> Cores, List<double?> CcdTempC, double? TctlC, double? TempLimitC,
-    double? PptW, double? PptLimitW, double? TdcA, double? TdcLimitA, double? EdcA, double? EdcLimitA,
-    double? Vid, double? Tel, double? FmaxMhz, double? FreqLimitMhz, bool HtfLimited, double? HtfCapMhz, double? BclkMhz, double? FclkMhz, double? UclkMhz);
+    double? PptW, double? PptLimitW, double? TdcA, double? TdcLimitA, double? EdcRawA, double? EdcLimitA,
+    double? Vid, double? Tel, double? FmaxMhz, double? FreqLimitMhz, bool HtfLimited, double? HtfCapMhz, double? BclkMhz, double? FclkMhz, double? UclkMhz,
+    [property: JsonIgnore] double? EdcEstimateA = null)
+{
+    public double? EdcA => EdcEstimateA ?? EdcRawA;
+    public bool EdcEstimated => EdcEstimateA.HasValue;
+}
 
 internal sealed record CoreFreq(int Core, int AvgMhz);
 
@@ -15,14 +22,15 @@ internal sealed record CoreFreq(int Core, int AvgMhz);
 internal sealed record TestStatsData(
     string Test, List<int>? Cores, int Samples, int Seconds, List<CoreFreq> CoreFreq, double? TargetMhz,
     double? AvgTempC, double? MaxTempC, double? TempLimitC, double? AvgPptW, double? MaxPptW, double? PptLimitW,
-    double? MaxTdcA, double? TdcLimitA, double? MaxEdcA, double? EdcLimitA, double? HtfLimitedPercent);
+    double? MaxTdcA, double? TdcLimitA, double? MaxEdcA, double? EdcLimitA, double? HtfLimitedPercent,
+    double? MaxEdcRawA, bool MaxEdcEstimated);
 
 /// <summary>Averages the monitor's samples while a stress test loads its cores.</summary>
 internal sealed class TestStats(string test, IReadOnlyList<int>? cores)
 {
     /// <summary>Skipped after the load starts, while temperature and clocks settle.</summary>
     public const int WarmupSeconds = 20;
-    private const double LoadedPercent = 50;   // Gaps between tests stay far below.
+    internal const double LoadedPercent = 50;   // Gaps between tests stay far below.
 
     private struct Reading
     {
@@ -46,7 +54,7 @@ internal sealed class TestStats(string test, IReadOnlyList<int>? cores)
     private DateTime? _loadedAt;
     private DateTime _first;
     private MonitorSnapshot? _last;
-    private Reading _temp, _ppt, _tdc, _edc, _htf;
+    private Reading _temp, _ppt, _tdc, _edcRaw, _edcEstimate, _htf;
     private int _samples;
 
     public bool Is(string otherTest, IReadOnlyList<int>? otherCores) =>
@@ -70,7 +78,9 @@ internal sealed class TestStats(string test, IReadOnlyList<int>? cores)
         _temp.Add(s.TctlC);
         _ppt.Add(s.PptW);
         _tdc.Add(s.TdcA);
-        _edc.Add(s.EdcA);
+        // A frame without C0 or AVG_CORE_COUNT must not inflate the estimated peak.
+        _edcRaw.Add(s.EdcRawA);
+        _edcEstimate.Add(s.EdcEstimateA);
         if (s.HtfCapMhz != null) _htf.Add(s.HtfLimited ? 100 : 0);
     }
 
@@ -79,5 +89,6 @@ internal sealed class TestStats(string test, IReadOnlyList<int>? cores)
         test, _cores, _samples, (int)(s.Time - _first).TotalSeconds,
         _freq.Where(f => f.Value.Avg != null).Select(f => new CoreFreq(f.Key, (int)Math.Round(f.Value.Avg!.Value))).ToList(),
         s.FmaxMhz is { } fmax ? Math.Round(fmax * (s.BclkMhz ?? 100) / 100) : null,
-        _temp.Avg, _temp.Max, s.TempLimitC, _ppt.Avg, _ppt.Max, s.PptLimitW, _tdc.Max, s.TdcLimitA, _edc.Max, s.EdcLimitA, _htf.Avg);
+        _temp.Avg, _temp.Max, s.TempLimitC, _ppt.Avg, _ppt.Max, s.PptLimitW, _tdc.Max, s.TdcLimitA,
+        _edcEstimate.Max ?? _edcRaw.Max, s.EdcLimitA, _htf.Avg, _edcRaw.Max, _edcEstimate.Max.HasValue);
 }

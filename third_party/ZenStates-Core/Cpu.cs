@@ -1340,9 +1340,22 @@ namespace ZenStates.Core
             return ret;
         }
 
-        public uint GetFmax() => new GetBoostLimitFrequency(smu).Execute().args[0];
+        public uint GetFmax()
+        {
+            GetFmax(out uint mhz);
+            return mhz;
+        }
 
-        public bool SetFmax(uint frequency) => new SetBoostLimitAllCore(smu).Execute(frequency).Success;
+        public SMU.Status GetFmax(out uint mhz)
+        {
+            var result = new GetBoostLimitFrequency(smu).Execute();
+            mhz = result.args[0];
+            return result.status;
+        }
+
+        public bool SetFmax(uint frequency) => SetFmaxStatus(frequency) == SMU.Status.OK;
+
+        public SMU.Status SetFmaxStatus(uint frequency) => new SetBoostLimitAllCore(smu).Execute(frequency).status;
 
         public int GetCurrentHwVid()
         {

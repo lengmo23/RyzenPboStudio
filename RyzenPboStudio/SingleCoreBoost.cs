@@ -60,7 +60,7 @@ internal sealed class SingleCoreBoost : IDisposable
     private readonly int[] ccdRank;
     private readonly double bclk;
     private readonly double refMHz;
-    private RyzenSmu.PtLayout? layout;
+    private readonly RyzenSmu.CoreTableReader reader;
     private int powIdx = -1, c0Idx = -1;
     private bool tableRead; // The PM table was read at least once, whether or not its layout was recognized.
     private SyntheticLoad? load;
@@ -111,6 +111,7 @@ internal sealed class SingleCoreBoost : IDisposable
         }
 
         bclk = ResolveBclk(monitor);
+        reader = new RyzenSmu.CoreTableReader(bclk);
 
         tscMHzCache ??= CalibrateTsc();
         refMHz = tscMHzCache > 0 ? tscMHzCache.Value : SystemInfo.GetBaseFrequencyMHz();
@@ -147,12 +148,12 @@ internal sealed class SingleCoreBoost : IDisposable
             // Retry until the frequency and power segments are found; a sleeping core can hide one for a frame.
             for (int k = 0; k < 5; k++)
             {
-                scb.ProbeLayout();
-                if (scb.layout is { PerCoreVoltIdx: >= 0, PerCoreFreqIdx: >= 0 } && scb.powIdx >= 0) break;
-                if (k == 2 && scb.layout == null) RyzenSmu.RelocatePowerTable();
+                scb.ReadTable();
+                if (scb.reader.Layout is { PerCoreFreqIdx: >= 0 } && scb.powIdx >= 0) break;
+                if (k == 2 && scb.reader.Layout == null) RyzenSmu.RelocatePowerTable();
                 if (k < 4) Thread.Sleep(300);
             }
-            if (scb.layout == null)
+            if (scb.reader.Layout == null)
             {
                 Log.Write(scb.tableRead
                     ? L.T("PM table layout not recognized, cannot measure")
@@ -220,39 +221,14 @@ internal sealed class SingleCoreBoost : IDisposable
 
     private float[]? ReadTable()
     {
-        lock (RyzenSmu.IoLock)
-        {
-            try
-            {
-                if (cpu.RefreshPowerTable() != SMU.Status.OK) return null;
-                var t = cpu.powerTable?.Table;
-                return t is { Length: > 0 } && !Utils.AllZero(t) ? (float[])t.Clone() : null;
-            }
-            catch { return null; }
-        }
-    }
-
-    /// <summary>Probes the PM table via RyzenSmu.ProbePtLayout and derives the per-core power segment (directly before
-    /// per-core voltage) and C0 segment (two segments after per-core frequency), as measured on Granite Ridge.
-    /// Returns true once per-core voltage, frequency and power are all found.</summary>
-    private bool ProbeLayout()
-    {
-        var t = ReadTable();
-        if (t == null) return false;
+        var t = reader.Read();
+        if (t == null) return null;
         tableRead = true;
-        var lay = RyzenSmu.ProbePtLayout(t, SlotCount, bclk);
-        if (lay == null) return false;
-        // Keep the more complete layout
-        if (layout is { PerCoreVoltIdx: >= 0 } && lay.PerCoreVoltIdx < 0) return LayoutComplete;
-        if (layout is { PerCoreFreqIdx: >= 0 } && lay.PerCoreFreqIdx < 0) return LayoutComplete;
-
-        layout = lay;
+        if (reader.Layout is not { } lay) return null;
         powIdx = lay.PerCoreVoltIdx >= 0 ? Segment(t, lay.PerCoreVoltIdx - SlotCount, 0f, 120f) : -1;
-        c0Idx = lay.PerCoreFreqIdx >= 0 ? Segment(t, lay.PerCoreFreqIdx + 2 * SlotCount, 0f, 100f) : -1;
-        return LayoutComplete;
+        c0Idx = lay.PerCoreFreqIdx >= 0 ? lay.PerCoreFreqIdx + 2 * SlotCount : -1;
+        return t;
     }
-
-    private bool LayoutComplete => layout is { PerCoreVoltIdx: >= 0, PerCoreFreqIdx: >= 0 } && powIdx >= 0;
 
     /// <summary>Returns start if it holds a slot-long segment within [lo, hi] (fused-off slots ignored), else -1.</summary>
     private int Segment(float[] t, int start, float lo, float hi)
@@ -267,7 +243,7 @@ internal sealed class SingleCoreBoost : IDisposable
     /// the core is busy when the C0 segment exists; moving the thread takes a scheduler tick or two.</summary>
     private bool WaitForLoad(int slot, CancellationToken ct)
     {
-        if (layout is not { PerCoreFreqIdx: >= 0 }) ProbeLayout();
+        if (reader.Layout is not { PerCoreFreqIdx: >= 0 }) ReadTable();
 
         long startFrames = -1;
         var sw = Stopwatch.StartNew();
@@ -332,7 +308,7 @@ internal sealed class SingleCoreBoost : IDisposable
     private ScbRow Sample(int slot, CancellationToken ct)
     {
         int n = SlotCount, os = slotOs[slot];
-        double ghzToMhz = 1000.0 * bclk / 100.0;   // SMU reports per-core clocks against a 100 MHz reference
+        double ghzToMhz = reader.GhzToMhz;
 
         // Counters only at the window edges: binding repeatedly would wake cores and disturb the telemetry
         ReadCounters(slot, out ulong a0, out ulong m0, out ulong t0);
@@ -347,7 +323,7 @@ internal sealed class SingleCoreBoost : IDisposable
         var sw = Stopwatch.StartNew();
         while (sw.ElapsedMilliseconds < SampleMs && !ct.IsCancellationRequested)
         {
-            if (ReadTable() is { } t && layout is { } lay)
+            if (ReadTable() is { } t && reader.Layout is { } lay)
             {
                 if (t.Length > lay.CpuTelIdx)
                 {
@@ -378,8 +354,7 @@ internal sealed class SingleCoreBoost : IDisposable
         ReadCounters(slot, out ulong a1, out ulong m1, out ulong t1);
         double sec = (Stopwatch.GetTimestamp() - tick0) / (double)Stopwatch.Frequency;
 
-        // A failed MSR read returns 0; only monotonic deltas are used
-        ulong dA = a1 >= a0 ? a1 - a0 : 0, dM = m1 >= m0 ? m1 - m0 : 0, dT = t1 >= t0 ? t1 - t0 : 0;
+        ulong dA = RyzenSmu.CounterDelta(a0, a1), dM = RyzenSmu.CounterDelta(m0, m1), dT = RyzenSmu.CounterDelta(t0, t1);
         double counterFreq = dM > 0 && refMHz > 0 ? (double)dA / dM * refMHz : 0;
         double occ = dT > 0 ? Math.Min(100.0, (double)dM / dT * 100.0)
                    : (refMHz > 0 && sec > 0 ? Math.Min(100.0, dM / (refMHz * 1e6 * sec) * 100.0) : 0);
@@ -405,7 +380,7 @@ internal sealed class SingleCoreBoost : IDisposable
         int frames = vids.Count;
 
         return new ScbRow(slot, os, CcdOf(slot), freq, eff, Median(vids), Median(tels), Median(coreVs), temp, pow,
-                          occ, busiest, 0, frames, frames > 0 && occ >= MinOcc && loaded);
+                          occ, busiest, 0, frames, frames > 0 && freq > 0 && occ >= MinOcc && loaded);
     }
 
     private static double Median(List<double> v)

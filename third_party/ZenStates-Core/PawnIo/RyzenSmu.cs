@@ -425,16 +425,25 @@ namespace ZenStates.Core
 
         public long[] ReadPmTable(int size)
         {
-            long[] outArray = _pawnIo.Execute(IOCTL_READ_PM_TABLE, new long[size], size);
+            long[] outArray = new long[size];
+            int status = _pawnIo.ExecuteHr(IOCTL_READ_PM_TABLE, new long[size], (uint)size, outArray, (uint)size, out uint count);
+            if (status != 0 || count != size)
+                throw new InvalidOperationException($"{IOCTL_READ_PM_TABLE} failed: 0x{status:X8}, {count}/{size}");
             return outArray;
         }
 
         public void UpdatePmTable()
         {
             using (new PciBusLock())
-            {
-                _pawnIo.Execute(IOCTL_UPDATE_PM_TABLE, new long[0], 0);
-            }
+                UpdatePmTableNoLock();
+        }
+
+        internal void UpdatePmTableNoLock()
+        {
+            // A failed update leaves the previous, still readable frame in DRAM.
+            int status = _pawnIo.ExecuteHr(IOCTL_UPDATE_PM_TABLE, new long[0], 0, new long[0], 0, out _);
+            if (status != 0)
+                throw new InvalidOperationException($"{IOCTL_UPDATE_PM_TABLE} failed: 0x{status:X8}");
         }
 
         /// <summary>

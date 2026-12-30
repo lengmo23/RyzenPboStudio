@@ -484,16 +484,28 @@ namespace ZenStates.Core
             return SMU.Status.FAILED;
         }
 
+        /// <summary>Request a new frame unconditionally. The caller handles retries outside its hardware lock.</summary>
+        public SMU.Status RefreshNow()
+        {
+            if (DramBaseAddress == 0)
+                return SMU.Status.FAILED;
+
+            long[] frame;
+            using (new PciBusLock(40)) // At most one monitor sampling interval waiting for the PCI bus.
+            {
+                smu.UpdatePmTableNoLock();
+                frame = smu.ReadPmTable(((int)smu.PmTableSize + 7) / 8);
+            }
+            return LoadTable(frame) ? SMU.Status.OK : SMU.Status.FAILED;
+        }
+
         private bool TryRefreshOnce()
         {
-            if (Table == null || Table.Length == 0)
-                Table = new float[(int)smu.PmTableSize / 4];
-
             long[] rawTempTable = smu.ReadPmTable(NUM_ELEMENTS_TO_COMPARE / 2);
             float[] tempTable = new float[NUM_ELEMENTS_TO_COMPARE];
             Buffer.BlockCopy(rawTempTable, 0, tempTable, 0, NUM_ELEMENTS_TO_COMPARE * 4);
 
-            if (Utils.AllZero(Table) ||
+            if (Table == null || Utils.AllZero(Table) ||
                 Utils.AllZero(tempTable) ||
                 Utils.ArrayMembersEqual(Table, tempTable, tempTable.Length) ||
                 tempTable[0] < 0 || tempTable[1] < 0 || tempTable[2] < 0 || tempTable[3] < 0)
@@ -501,7 +513,13 @@ namespace ZenStates.Core
                 smu.UpdatePmTable();
             }
 
-            long[] fullTable = smu.ReadPmTable(((int)smu.PmTableSize + 7) / 8);
+            return LoadTable(smu.ReadPmTable(((int)smu.PmTableSize + 7) / 8));
+        }
+
+        private bool LoadTable(long[] fullTable)
+        {
+            if (Table == null || Table.Length != (int)smu.PmTableSize / 4)
+                Table = new float[(int)smu.PmTableSize / 4];
             Buffer.BlockCopy(fullTable, 0, Table, 0, (int)smu.PmTableSize);
 
             if (Utils.AllZero(Table))
