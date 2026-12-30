@@ -2783,6 +2783,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
             Log.WriteCo(ok ? L.F("Manual CO apply ({0:F1} s):", secs) : L.F("Manual CO apply failed ({0:F1} s):", secs),
                         vals, level: ok ? "INFO" : "ERROR");
             if (IsDisposed) return;
+            bool changed = ok && testRunning && _testActive && _testReport?.ConfigurationChanged(vals) == true;
             if (ok && Workspace.WasInterrupted())
             {
                 if (testRunning)
@@ -2798,7 +2799,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
             SetStatus(ok ? L.T("Curve Optimizer applied") : L.T("CO apply failed"), ok ? Theme.Success : Theme.Danger);
 
             // The test may have ended while the write ran.
-            if (ok && testRunning && _testTask is { IsCompleted: false }) PromptRestartAfterManualChange("CO", _coDock);
+            if (changed && _testTask is { IsCompleted: false }) PromptRestartAfterManualChange("CO", _coDock);
         }
         catch (Exception e)
         {
@@ -2934,6 +2935,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
                 Log.Write(L.T("Fmax could not be read, Fmax not written"), "WARN");
 
             var done = await Task.Run(() => PboControl.Apply(requested.Values, plan.Values, before, L.T("PBO Apply")));
+            if (_testActive && done.ChangedFrom(before)) _testReport?.ConfigurationChanged();
             var live = done.Live.Snapshot;
             // A partial apply may change the current test, but must not replace a valid startup profile.
             bool saved = done.CanSave && PboJournal.Record(live, PboJournal.ManualApply);
@@ -2975,9 +2977,14 @@ internal sealed partial class MainForm : Form, IMessageFilter
             bool testRunning = _testTask is { IsCompleted: false };
             SetStatus(L.T("Writing Curve Shaper..."), Theme.Warn);
             // Off the UI thread: the write waits for IoLock, which a CO write or the monitor may hold.
-            bool ok = await Task.Run(() => RyzenSmu.SetCurveShaper(g));
+            var (ok, changed) = await Task.Run(() =>
+            {
+                var before = testRunning ? ReadCsSnapshot().Margins : null;
+                return (RyzenSmu.SetCurveShaper(g), before == null || !before.SequenceEqual(g.Cast<int>()));
+            });
             if (ok)
             {
+                if (changed && testRunning && _testActive) _testReport?.ConfigurationChanged();
                 // Cache applied CS values because older BIOS versions cannot read them back.
                 _csState.FromGrid(g);
                 _csState.Save();
@@ -2989,7 +2996,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
             if (IsDisposed) return;
             SetStatus(ok ? L.T("Curve Shaper applied") : L.T("Curve Shaper apply failed"), ok ? Theme.Success : Theme.Danger);
             // The test may have ended while the write ran.
-            if (ok && testRunning && _testTask is { IsCompleted: false }) PromptRestartAfterManualChange("Curve Shaper", _csDock);
+            if (ok && changed && testRunning && _testTask is { IsCompleted: false }) PromptRestartAfterManualChange("Curve Shaper", _csDock);
         }
         catch (Exception e)
         {
@@ -3419,6 +3426,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
 
     private void OnLogTimer(object? sender, EventArgs e)
     {
+        if (_testActive) _resultsPanel.RefreshTest();
         bool any = false;
         while (_logQueue.TryDequeue(out var line))
         {
@@ -3489,11 +3497,14 @@ internal sealed partial class MainForm : Form, IMessageFilter
     /// <summary>Starts the selected test on its own thread once every check has passed.</summary>
     private void BeginTest(int duration, int singleRounds, MultiTestSettings plan, string source)
     {
+        var enabledSlots = Enumerable.Range(0, _coSlotCount).Where(i => _coCells[i].Enabled);
+        var cores = ResultCore.Layout(enabledSlots, _monitorView?.SlotsPerCcd ?? CoSlotsPerColumn, _monitorView?.CppcPerf ?? []);
         var report = new TestReport(source);
         if (_testReport?.Snapshot() is { Outcome: TestOutcome.Restarted, SupersededBy: null }) _testReport.SetSupersededBy(report.Id);
         _testReport = report;
         RememberReport(report);
         YCruncher.Report = report;
+        _resultsPanel.BeginTest(report, cores);
         _aiHandedOver = null;
         _testActive = true;
         HoldMonitor(true);
@@ -3653,7 +3664,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
             // Prefer the last persisted CO record over the state file after a crash.
             offsets = lastApplied is { Count: > 0 }
                 ? new List<int>(lastApplied)
-                : (prev is { Offsets.Count: > 0 } ? new List<int>(prev.Offsets) : Enumerable.Repeat(0, numCores).ToList());
+                : (prev is { Offsets.Count: > 0 } ? new List<int>(prev.Offsets) : []);
 
             if (prev != null)
             {
@@ -3664,6 +3675,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
                 if (prev.ScopeCcd is int pc) _scopeCcd = pc;
                 if (prev.ScopeCores is { Count: > 0 } sc) _customCores = new List<int>(sc);
                 if (prev.DurationSeconds is int d) _durationSeconds = d;
+                (_autoAdjust, _singleRounds) = prev.ResumeSettings(_autoAdjust, _singleRounds);
                 _runPlan = prev.MultiTest is { } plan && plan.IsValid(MultiTestNames) ? plan : LegacyPlan(prev);
             }
             else
@@ -3672,7 +3684,18 @@ internal sealed partial class MainForm : Form, IMessageFilter
             }
 
             var preRecovery = new List<int>(offsets);
-            if (manualTakeover)
+            report.BeginCores(preRecovery, prev?.CoreHistory);
+            List<int>? recoveryCores = null;
+            if (offsets.Count == 0)
+            {
+                if (_autoAdjust)
+                {
+                    Log.Write(L.T("Cannot read CO on every active core, test stopped"), "ERROR");
+                    return false;
+                }
+                Log.Write(L.T("Current CO: not read"), "WARN");
+            }
+            else if (manualTakeover)
             {
                 Log.WriteCo(L.T("Keeping the manually applied CO:"), offsets, level: "WARN");
             }
@@ -3686,18 +3709,51 @@ internal sealed partial class MainForm : Form, IMessageFilter
                     return false;
                 }
                 foreach (int i in enabled) offsets[i] = Math.Min(Config.CoMax, offsets[i] + Config.StepOnError);
+                recoveryCores = enabled;
                 Log.WriteCo(L.F("Crash recovery, all cores CO +{0}:", Config.StepOnError), offsets, preRecovery, "WARN");
-                report.AddEvent("crash_recovery", _testMode, [], enabled, preRecovery, offsets);
             }
 
-            if (!Tuning.Apply(offsets, _testMode, seqResumePhase, "crash-recovery"))
+            // Capture the board's limits before the first recovery write, including CO/CS-only recovery.
+            string context = L.T("Crash recovery");
+            var cppcBefore = CppcLimit.Snapshot();
+            if (!CppcLimit.CompleteSnapshot(cppcBefore))
             {
-                Log.Write(L.T("Crash recovery failed to set CO"), "ERROR");
+                Log.Write(context + " · " + L.T("Incomplete CPPC snapshot, recovery stopped"), "ERROR");
                 report.Fail(TestOutcome.WriteFailed);
                 return false;
             }
-            RestoreCsAfterCrash();
-            if (PboJournal.ReadLast() is { } savedPbo) RestorePbo(savedPbo, L.T("Crash recovery"), out _);
+            bool restored = true;
+            try
+            {
+                var recoveryAt = DateTime.Now;
+                if (offsets.Count > 0 && !Tuning.Apply(offsets, _testMode, seqResumePhase, "crash-recovery", null, out var observed))
+                {
+                    if (recoveryCores != null)
+                        report.AddEvent("crash_recovery", _testMode, [], recoveryCores, preRecovery, offsets, recoveryAt, observed);
+                    else report.CoUnavailable();
+                    Log.Write(L.T("Crash recovery failed to set CO"), "ERROR");
+                    report.Fail(TestOutcome.WriteFailed);
+                    return false;
+                }
+                if (recoveryCores != null)
+                    report.AddEvent("crash_recovery", _testMode, [], recoveryCores, preRecovery, offsets, recoveryAt);
+                RestoreCsAfterCrash();
+                if (PboJournal.ReadLast() is { HasValues: true } savedPbo)
+                {
+                    restored = RestorePbo(savedPbo, context, out _, cppcBefore);
+                    cppcBefore = null; // PboControl already restored and verified this snapshot.
+                }
+            }
+            finally
+            {
+                if (cppcBefore != null) restored = CppcLimit.RestoreSnapshot(cppcBefore, context);
+            }
+            if (!restored)
+            {
+                Log.Write(L.T("PBO verification failed, see the log"), "ERROR");
+                report.Fail(TestOutcome.WriteFailed);
+                return false;
+            }
 
             if (_testMode == "SEQ" && !string.IsNullOrEmpty(seqResumePhase))
                 Log.Write(L.F("Resuming: sequential test from the interrupted {0} stage", seqResumePhase));
@@ -3708,6 +3764,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
                 SelectMode(_testMode);
                 ApplySettingsToUi();
                 RestyleScopeButtons();
+                RestyleAdjustButtons();
             });
         }
         else
@@ -3716,16 +3773,25 @@ internal sealed partial class MainForm : Form, IMessageFilter
             seqResumePhase = null;
             // Start EACH mode at CCD0 unless resuming an interrupted CCD.
             if (_testScope == "EACH") _scopeCcd = 0;
-            offsets = RyzenSmu.ReadOffsets(numCores);
+            offsets = RyzenSmu.ReadCompleteOffsets(numCores) ?? [];
+            report.BeginCores(offsets);
+            if (offsets.Count == 0 && _autoAdjust)
+            {
+                Log.Write(L.T("Cannot read CO on every active core, test stopped"), "ERROR");
+                Workspace.ClearState();
+                Workspace.ClearInProgress();
+                return false;
+            }
             testRound = 0;
-            Log.WriteCo(L.T("Current CO:"), offsets);
+            if (offsets.Count > 0) Log.WriteCo(L.T("Current CO:"), offsets);
+            else Log.Write(L.T("Current CO: not read"), "WARN");
             var pbo = PboControl.ReadLimits();
             PboJournal.Record(pbo.Snapshot, PboJournal.TestStart);
             if (RyzenSmu.IsCurveShaperSupported()) CsJournal.Record(ReadCsSnapshot(), CsJournal.TestStart);
             Log.Write(L.T("Current PBO values: ") + DescribePbo(pbo));
 
             // Persist baseline offsets for recovery before the first test callback.
-            Journal.Record(offsets, _testMode, null, "baseline");
+            Journal.Record(offsets, _testMode, null, offsets.Count > 0 ? "baseline" : Journal.UnreadBaseline);
         }
 
         // The Pi benchmark always runs on all cores
@@ -3772,6 +3838,12 @@ internal sealed partial class MainForm : Form, IMessageFilter
             if (eachCcd) _scopeCcd = pass;
             int ccd = eachCcd ? pass : _scopeCcd;
             var (scopeLogical, scopeCores) = ResolveScope(eachCcd ? "CCD" : _testScope, ccd);
+            if (_testScope != "ALL" && (scopeLogical is not { Count: > 0 } || scopeCores is not { Count: > 0 }))
+            {
+                Log.Write(L.T("Cannot determine the selected scope, test stopped"), "ERROR");
+                allPassed = false;
+                break;
+            }
             string scopeLabel = ScopeLabel(eachCcd ? "CCD" : _testScope, ccd);
 
             bool passOk = RunOnePass(scopeLogical, scopeCores, scopeLabel);
@@ -3787,6 +3859,23 @@ internal sealed partial class MainForm : Form, IMessageFilter
                 YCruncher.Kill();
             }
         }
+
+        void SavePass(string? phase = null) => Workspace.SaveState(new TestState
+        {
+            Offsets = offsets,
+            TestRound = testRound,
+            TestMode = _testMode,
+            SeqPhase = phase,
+            TestScope = _testScope,
+            ScopeCcd = _scopeCcd,
+            ScopeCores = _testScope == "CUSTOM" ? new List<int>(_customCores) : null,
+            DurationSeconds = _durationSeconds,
+            SingleRounds = _singleRounds,
+            AutoAdjust = _autoAdjust,
+            CoreHistory = report.CoreSnapshot().History,
+            MultiTest = _testMode is "SEQ" or "COMBO" ? _runPlan : null,
+            Timestamp = DateTimeOffset.Now.ToUnixTimeSeconds(),
+        });
 
         bool RunOnePass(List<int>? scopeLogical, List<int>? scopeCores, string scopeLabel)
         {
@@ -3810,19 +3899,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
                     int iters = phases[pi].Rounds;
 
                     Log.Write(L.F("\n>>> Starting {0} ({1} rounds)", name, iters));
-                    Workspace.SaveState(new TestState
-                    {
-                        Offsets = offsets,
-                        TestRound = testRound,
-                        TestMode = _testMode,
-                        SeqPhase = name,
-                        TestScope = _testScope,
-                        ScopeCcd = _scopeCcd,
-                        ScopeCores = _testScope == "CUSTOM" ? new List<int>(_customCores) : null,
-                        DurationSeconds = _durationSeconds,
-                        MultiTest = _runPlan,
-                        Timestamp = DateTimeOffset.Now.ToUnixTimeSeconds(),
-                    });
+                    SavePass(name);
 
                     bool ok;
                     (ok, offsets) = YCruncher.RunStressTest(new[] { AlgoOf(name) }, iters, offsets, phases[pi].Seconds, _testMode, token, _autoAdjust, NotifyManualError, scopeLogical, scopeCores, scopeLabel);
@@ -3847,18 +3924,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
                     string comboNames = string.Join("+", _runPlan.ComboTests);
                     Log.Write(L.F("\n>>> Starting combined test {0} ({1} rounds)", comboNames, _runPlan.ComboRounds));
                 }
-                Workspace.SaveState(new TestState
-                {
-                    Offsets = offsets,
-                    TestRound = testRound,
-                    TestMode = _testMode,
-                    TestScope = _testScope,
-                    ScopeCcd = _scopeCcd,
-                    ScopeCores = _testScope == "CUSTOM" ? new List<int>(_customCores) : null,
-                    DurationSeconds = _durationSeconds,
-                    MultiTest = _runPlan,
-                    Timestamp = DateTimeOffset.Now.ToUnixTimeSeconds(),
-                });
+                SavePass();
 
                 bool ok;
                 var comboAlgos = _runPlan.ComboTests.Select(AlgoOf).ToArray();
@@ -3869,17 +3935,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
             else
             {
                 var (algo, iters) = GetTestConfig(_testMode);
-                Workspace.SaveState(new TestState
-                {
-                    Offsets = offsets,
-                    TestRound = testRound,
-                    TestMode = _testMode,
-                    TestScope = _testScope,
-                    ScopeCcd = _scopeCcd,
-                    ScopeCores = _testScope == "CUSTOM" ? new List<int>(_customCores) : null,
-                    DurationSeconds = _durationSeconds,
-                    Timestamp = DateTimeOffset.Now.ToUnixTimeSeconds(),
-                });
+                SavePass();
 
                 bool ok;
                 (ok, offsets) = _testMode == YCruncher.BenchMode
@@ -3892,8 +3948,13 @@ internal sealed partial class MainForm : Form, IMessageFilter
         }
 
         // Include CO applied manually during the test, which the stress loop only reads back on backoff.
-        YCruncher.RefreshBaselineFromCpu(offsets, log: false);
-        report.SetCo(offsets);
+        if (offsets.Count > 0 && YCruncher.RefreshBaselineFromCpu(offsets, log: false)) report.SetCo(offsets);
+        else
+        {
+            if (offsets.Count == 0) report.CoUnavailable();
+            offsets.Clear();
+            Log.Write(L.T("Current CO: not read"), "WARN");
+        }
 
         if (_restartRequested)
         {
@@ -3936,7 +3997,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
         }
 
         Log.Write("\n" + new string('=', 50));
-        Log.WriteCo(L.T("Passing PBO values:"), offsets);
+        if (offsets.Count > 0) Log.WriteCo(L.T("Passing PBO values:"), offsets);
         if (RyzenSmu.IsCurveShaperSupported())
         {
             int[,]? cs = RyzenSmu.ReadCurveShaper(out bool csReadable);
@@ -3968,6 +4029,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
                      L.F("Rounds: {0}", _singleRounds),
             });
             sb.AppendLine();
+            if (offsets.Count == 0) sb.AppendLine(L.T("Current CO: not read"));
             for (int i = 0; i < offsets.Count; i++)
                 sb.AppendLine(L.F("Physical core {0}: {1}", i, offsets[i]));
             File.WriteAllText(Workspace.FinalOffsets, sb.ToString(), Encoding.UTF8);
@@ -3993,6 +4055,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
         _testReport!.Finish(_restartRequested ? TestOutcome.Restarted
                             : _stopRequested ? TestOutcome.Stopped
                             : _testCompletedNormally ? TestOutcome.Passed : null);
+        _resultsPanel.EndTest();
         SetControlsEnabled(true);
         _stopBtn.Enabled = false;
         if (_restartRequested)
@@ -4205,7 +4268,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
             case "CCD":
             {
                 var logical = CoreTopology.LogicalCoresOfCcd(ccd);
-                if (logical.Count == 0) return (null, null); // Fall back to all cores when topology is unavailable.
+                if (logical.Count == 0) return (null, null);
                 var slots = CoreTopology.PhysicalCoresOfCcd(ccd)
                     .Select(RyzenSmu.OsCoreToSlot).OrderBy(x => x).ToList();
                 return (logical, slots);

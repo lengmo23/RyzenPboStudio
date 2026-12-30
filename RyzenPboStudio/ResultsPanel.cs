@@ -17,7 +17,9 @@ internal sealed class ResultsPanel : Panel
     private readonly DataGridView grid;
     private readonly TextBox summary;
     private readonly TableLayoutPanel headerBar;
-    private readonly Panel stage, resultsView, logView, headerDivider;
+    private readonly Panel stage, resultsView, logView, headerDivider, topGap, toggleRow;
+    private readonly CoreStatsView stats = new() { Dock = DockStyle.Fill, Visible = false };
+    private int _run;
     private PageFade? _fade;
     private Font? _gridHdrFont;
     private Font? _gridCellFont;
@@ -36,19 +38,21 @@ internal sealed class ResultsPanel : Panel
         ForeColor = Theme.TextHi;
         Font = new Font(Theme.FontFamily, 9F);
 
-        views = new SegmentToggle(L.T("Voltage Align"), L.T("Run Log"))
+        views = new SegmentToggle(L.T("Voltage Align"), L.T("Core stats"), L.T("Run Log"))
         {
             Location = new Point(0, 2),
             Font = new Font(Theme.FontFamily, 10F, FontStyle.Bold),
         };
-        views.SelectedIndexChanged += (_, _) => ShowView(views.SelectedIndex == 0);
-        var toggleRow = new Panel
+        views.SelectedIndexChanged += (_, _) => ShowView(views.SelectedIndex);
+        toggleRow = new Panel
         {
             Dock = DockStyle.Top,
             Height = 44,
             BackColor = Theme.Surface,
         };
         toggleRow.Controls.Add(views);
+        toggleRow.Controls.Add(stats.Selector);
+        toggleRow.Layout += (_, _) => LayoutTabs();
 
         status = new Label
         {
@@ -95,7 +99,7 @@ internal sealed class ResultsPanel : Panel
             Height = 1,
             BackColor = Theme.BorderSubtle,
         };
-        var topGap = new Panel
+        topGap = new Panel
         {
             Dock = DockStyle.Top,
             Height = 8,
@@ -230,6 +234,7 @@ internal sealed class ResultsPanel : Panel
         // Everything below the switch cross-fades when the view changes, so the switch itself keeps animating.
         stage = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Surface };
         stage.Controls.Add(resultsView);
+        stage.Controls.Add(stats);
         stage.Controls.Add(logView);
         stage.Controls.Add(topGap);
         stage.Controls.Add(headerDivider);
@@ -239,8 +244,36 @@ internal sealed class ResultsPanel : Panel
         Controls.Add(toggleRow);
     }
 
-    /// <summary>Switches between the result table, with its measure buttons, and the run log.</summary>
-    private void ShowView(bool results)
+    private void LayoutTabs()
+    {
+        int width = toggleRow.ClientSize.Width;
+        var selector = stats.Selector;
+        bool show = views.SelectedIndex == 1 && stats.HasTwoCcds;
+        selector.Visible = show;
+        selector.Location = new Point(width - selector.Width, views.Top);
+        int gap = Math.Max(4, toggleRow.Height / 5);
+        int available = show ? selector.Left - gap : width;
+        views.Width = Math.Max(1, Math.Min(available, views.GetPreferredSize(Size.Empty).Width));
+    }
+
+    public void BeginTest(TestReport report, ResultCore[] slots)
+    {
+        stats.Bind(report, slots);
+        if (views.SelectedIndex == 0) views.SelectIndex(1);
+        LayoutTabs();
+    }
+
+    public void RefreshTest()
+    {
+        stats.RefreshProgress();
+    }
+
+    public void EndTest()
+    {
+        stats.Invalidate();
+    }
+
+    private void ShowView(int index)
     {
         _fade?.Close();
         var form = FindForm();
@@ -252,11 +285,13 @@ internal sealed class ResultsPanel : Panel
             fade.FormClosed += (_, _) => { if (_fade == fade) _fade = null; };
             fade.Cover(form!);
         }
-        resultsView.Visible = results;
-        logView.Visible = !results;
-        headerBar.Visible = results;   // status line and measure buttons belong to the result table
-        headerDivider.Visible = results;
-        if (!results)
+        resultsView.Visible = index == 0;
+        stats.Visible = index == 1;
+        logView.Visible = index == 2;
+        headerBar.Visible = headerDivider.Visible = index == 0;
+        topGap.Visible = index != 1;
+        LayoutTabs();
+        if (index == 2)
         {
             LogBox.SelectionStart = LogBox.TextLength;
             LogBox.ScrollToCaret();
@@ -312,6 +347,8 @@ internal sealed class ResultsPanel : Panel
     public void Begin()
     {
         if (!IsHandleCreated) CreateHandle();
+        views.SelectIndex(0);
+        _run++;
         status.Text = L.T("Preparing…");
         status.ForeColor = Theme.Warn;
         _columns = Array.Empty<ResultColumn>();
@@ -325,7 +362,8 @@ internal sealed class ResultsPanel : Panel
     {
         try
         {
-            if (IsHandleCreated && !IsDisposed) BeginInvoke(a);
+            int run = _run;
+            if (IsHandleCreated && !IsDisposed) BeginInvoke(() => { if (run == _run && !IsDisposed) a(); });
         }
         catch (ObjectDisposedException) { }
         catch (InvalidOperationException) { }
@@ -445,9 +483,11 @@ internal sealed class SegmentToggle : Control
 
     private Rectangle Segment(int i)
     {
-        int x = Px(Pad);
-        for (int k = 0; k < i; k++) x += SegWidth(k);
-        return new Rectangle(x, Px(Pad), SegWidth(i), Height - 2 * Px(Pad));
+        int pad = Px(Pad), x = pad;
+        int available = Math.Max(0, Width - 2 * pad);
+        float factor = Math.Min(1f, available / (float)Math.Max(1, GetPreferredSize(Size.Empty).Width - 2 * pad));
+        for (int k = 0; k < i; k++) x += (int)(factor * SegWidth(k));
+        return new Rectangle(x, pad, (int)(factor * SegWidth(i)), Math.Max(0, Height - 2 * pad));
     }
 
     public override Size GetPreferredSize(Size proposedSize) =>
@@ -500,8 +540,12 @@ internal sealed class SegmentToggle : Control
     protected override void OnMouseDown(MouseEventArgs e)
     {
         base.OnMouseDown(e);
-        int i = e.Button == MouseButtons.Left ? HitTest(e.Location) : -1;
-        if (i < 0 || i == SelectedIndex) return;
+        if (e.Button == MouseButtons.Left) SelectIndex(HitTest(e.Location));
+    }
+
+    public void SelectIndex(int i)
+    {
+        if (i < 0 || i >= _items.Length || i == SelectedIndex) return;
         _from = Highlight();
         SelectedIndex = i;
         _clock.Restart();
@@ -530,7 +574,7 @@ internal sealed class SegmentToggle : Control
         {
             Color c = i == SelectedIndex ? Theme.TextHi : i == _hover ? Theme.TextMid : Theme.TextLo;
             TextRenderer.DrawText(g, _items[i], Font, Segment(i), c,
-                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis);
         }
     }
 

@@ -179,6 +179,31 @@ internal static partial class YCruncher
     /// <summary>Receives progress and errors of the running test.</summary>
     public static TestReport? Report { get; set; }
 
+    /// <summary>Both redirected streams contribute to the outcome, including lines buffered at process exit.</summary>
+    internal sealed class StressOutput(int target)
+    {
+        public int Iteration { get; private set; }
+        public bool Finished { get; private set; }
+        public bool Crashed { get; private set; }
+        public SortedSet<int> Failed { get; } = new();
+        public bool HasError => Crashed || Failed.Count > 0;
+        public bool ReachedTarget => Iteration >= target;
+
+        public void Add(string line)
+        {
+            if (line.Contains("Test Finished", StringComparison.OrdinalIgnoreCase)) Finished = true;
+            if (line.Contains("has crashed", StringComparison.OrdinalIgnoreCase)) Crashed = true;
+            foreach (Match error in Regex.Matches(line, @"logical\s+core\s+(\d+)", RegexOptions.IgnoreCase))
+                Failed.Add(int.Parse(error.Groups[1].Value));
+            var iteration = Regex.Match(line, @"Iteration:\s*(\d+)", RegexOptions.IgnoreCase);
+            if (iteration.Success) Iteration = int.Parse(iteration.Groups[1].Value);
+        }
+
+        // A nonzero exit is expected only when we terminated the process at the requested round.
+        public bool Passed(int exitCode, bool stoppedAtTarget) =>
+            ReachedTarget && !HasError && (stoppedAtTarget || (Finished && exitCode == 0));
+    }
+
     /// <summary>
     /// Runs the requested algorithms for the requested iterations.
     /// Automatic errors back off the mapped physical core and restart the round;
@@ -223,14 +248,25 @@ internal static partial class YCruncher
                       + "\n" + L.T("Run: ") + $"{yc} {string.Join(' ', args)}");
 
             var ycLog = new StringBuilder();
-            bool testStarted = false;
-            bool testFinished = false;
-            bool crashed = false;
-            var failed = new SortedSet<int>();
-            int currentIter = 0;
+            var output = new StressOutput(iterations);
+            bool stoppedAtTarget = false;
             int returncode = -1;
             Report?.SetProgress(algoLabel, 0, iterations);
             Report?.BeginStats(algoLabel, scopeCores);
+
+            void Handle(string line)
+            {
+                if (string.IsNullOrEmpty(line)) return;
+                ycLog.AppendLine(line);
+                int previous = output.Iteration;
+                output.Add(line);
+                if (output.Iteration != previous)
+                {
+                    if (previous == 0) Log.Write(L.T("=== Stress test started ==="));
+                    Report?.SetProgress(algoLabel, output.Iteration, iterations);
+                }
+                if (output.Iteration > 0 || output.HasError) Log.Write($"[yc] {line}");
+            }
 
             try
             {
@@ -269,58 +305,22 @@ internal static partial class YCruncher
                         if (proc.HasExited && lines.Count == 0) break;
                         continue;
                     }
-                    if (string.IsNullOrEmpty(line)) continue;
-
-                    ycLog.AppendLine(line);
-
-                    if (!testStarted && line.Contains("Iteration:"))
+                    Handle(line);
+                    if (output.HasError)
                     {
-                        testStarted = true;
-                        Log.Write(L.T("=== Stress test started ==="));
-                    }
-
-                    if (line.Contains("Test Finished") || line.Contains("Test finished"))
-                        testFinished = true;
-
-                    // Treat a process crash without a named core as whole-run instability.
-                    if (line.Contains("has crashed", StringComparison.OrdinalIgnoreCase))
-                    {
-                        crashed = true;
-                        Log.Write($"[yc] {line}");
                         TryKill(proc);
                         break;
                     }
-
-                    // Detect a reported error core as output arrives.
-                    var mErr = Regex.Match(line, @"logical\s+core\s+(\d+)", RegexOptions.IgnoreCase);
-                    if (mErr.Success)
+                    if (output.ReachedTarget && !output.Finished)
                     {
-                        failed.Add(int.Parse(mErr.Groups[1].Value));
-                        Log.Write($"[yc] {line}");
-                        TryKill(proc);
+                        stoppedAtTarget = TryKill(proc);
+                        if (stoppedAtTarget) Log.Write(L.F("Reached {0} rounds, stopping the test", iterations));
                         break;
                     }
-
-                    // Stop after the requested iteration count.
-                    var mIter = Regex.Match(line, @"Iteration:\s*(\d+)", RegexOptions.IgnoreCase);
-                    if (mIter.Success)
-                    {
-                        currentIter = int.Parse(mIter.Groups[1].Value);
-                        Report?.SetProgress(algoLabel, currentIter, iterations);
-                        if (currentIter >= iterations)
-                        {
-                            Log.Write(L.F("Reached {0} rounds, stopping the test", iterations));
-                            testFinished = true;
-                            TryKill(proc);
-                            break;
-                        }
-                    }
-
-                    if (testStarted)
-                        Log.Write($"[yc] {line}");
                 }
 
                 proc.WaitForExit();
+                while (lines.TryTake(out var rest)) Handle(rest);
                 returncode = proc.HasExited ? proc.ExitCode : -1;
 
                 try { File.WriteAllText(Workspace.NewLogPath("y-cruncher", "log"), ycLog.ToString(), Encoding.UTF8); }
@@ -332,9 +332,15 @@ internal static partial class YCruncher
                 return (false, current);
             }
 
-            if (failed.Count > 0)
+            if (token.IsCancellationRequested)
             {
-                if (!BackoffFailedCores(failed, current, mode, algoLabel, autoAdjust, onManualError))
+                Log.Write(L.T("Test stopped by the user"));
+                return (false, current);
+            }
+
+            if (output.Failed.Count > 0)
+            {
+                if (!BackoffFailedCores(output.Failed, current, mode, algoLabel, autoAdjust, onManualError, scopeCores))
                     return (false, current);
 
                 Log.Write(L.F("CO adjusted, restarting {0} rounds in 3 s...", iterations));
@@ -343,7 +349,7 @@ internal static partial class YCruncher
                 continue;
             }
 
-            if (crashed)
+            if (output.Crashed)
             {
                 if (!BackoffAfterCrash(current, scopeCores, mode, algoLabel, autoAdjust, onManualError))
                     return (false, current);
@@ -354,19 +360,15 @@ internal static partial class YCruncher
                 continue;
             }
 
-            if (testFinished)
+            if (output.Passed(returncode, stoppedAtTarget))
             {
+                Report?.RoundPassed();
                 Log.Write(L.F("✓ All {0} rounds passed", iterations));
                 return (true, current);
             }
 
-            if (returncode != 0)
+            if (returncode != 0 && !output.Finished && !output.ReachedTarget)
             {
-                if (token.IsCancellationRequested)
-                {
-                    Log.Write(L.T("Test stopped by the user"));
-                    return (false, current);
-                }
                 Log.Write(L.F("y-cruncher exited abnormally (code={0}) without reporting a failing core", returncode), "WARN");
                 string full = ycLog.ToString();
                 string tail = full.Length > 500 ? full[^500..] : full;
@@ -390,11 +392,29 @@ internal static partial class YCruncher
         }
     }
 
+    /// <summary>Returns only changed slots. Reject an invalid named core, or stop the whole step if one is at the cap.</summary>
+    internal static List<int>? RaiseCo(List<int> current, IReadOnlyList<int>? scope, IReadOnlyList<int>? failed,
+                                      Func<int, bool> disabled)
+    {
+        bool Included(int i) => i >= 0 && i < current.Count && (scope == null || scope.Contains(i)) && !disabled(i);
+        if (failed != null && !failed.All(Included)) return null;
+        if (failed != null && failed.Any(i => current[i] >= Config.CoMax)) return [];
+
+        var changed = new List<int>();
+        for (int i = 0; i < current.Count; i++)
+        {
+            if (!(failed?.Contains(i) ?? Included(i)) || current[i] >= Config.CoMax) continue;
+            current[i] = Math.Min(Config.CoMax, current[i] + Config.StepOnError);
+            changed.Add(i);
+        }
+        return changed;
+    }
+
     /// <summary>Error on specific logical cores: in auto mode back off their physical cores by StepOnError and apply,
     /// returning true so the caller reruns. Returns false (caller stops) in manual mode or if applying fails.</summary>
     private static bool BackoffFailedCores(
         SortedSet<int> failedLogical, List<int> current, string mode, string phase,
-        bool autoAdjust, Action<List<int>>? onManualError)
+        bool autoAdjust, Action<List<int>>? onManualError, IReadOnlyList<int>? scopeCores = null)
     {
         var crashedLogical = failedLogical.ToList();
         // Map logical core to OS core and then SMU slot before indexing CO offsets.
@@ -416,32 +436,33 @@ internal static partial class YCruncher
             return false;
         }
 
-        RefreshBaselineFromCpu(current);
-
-        // A core already at the CO ceiling has no backoff left, so its error is likely not CO-related
-        var atMax = crashedSlots.Where(s => s >= 0 && s < current.Count && current[s] >= Config.CoMax).ToList();
-        if (atMax.Count > 0)
+        if (!RefreshBaselineFromCpu(current))
         {
+            Report?.AddEvent("core_error", phase, crashedLogical, crashedSlots);
+            Report?.Fail(TestOutcome.Error);
+            return false;
+        }
+
+        var before = new List<int>(current);
+        var changed = RaiseCo(current, scopeCores, crashedSlots, RyzenSmu.IsSlotDisabled);
+        if (changed == null)
+        {
+            Log.Write(L.T("The failing core is outside the test scope, CO not changed"), "ERROR");
+            Report?.AddEvent("core_error", phase, crashedLogical, crashedSlots);
+            Report?.Fail(TestOutcome.CoreError);
+            return false;
+        }
+        if (changed.Count == 0)
+        {
+            var atMax = crashedSlots.Where(s => current[s] >= Config.CoMax);
             Log.Write(L.F("CO of failing cores [{0}] is already at the +{1} limit (no room to back off); the cause is most likely not CO, stopping this stage", string.Join(", ", atMax), Config.CoMax), "ERROR");
             Report?.AddEvent("core_error", phase, crashedLogical, crashedSlots);
             Report?.Fail(TestOutcome.CoLimit);
             return false;
         }
 
-        var before = new List<int>(current);
-        foreach (int slot in crashedSlots)
-            if (slot >= 0 && slot < current.Count) current[slot] = Math.Min(Config.CoMax, current[slot] + Config.StepOnError);
         Log.WriteCo(L.F("Failing cores CO +{0}:", Config.StepOnError), current, before);
-        Report?.AddEvent("core_error", phase, crashedLogical, crashedSlots, before, current);
-
-        // Persist offsets before applying them so crash recovery can recover the write.
-        if (!Tuning.Apply(current, mode, phase, "backoff"))
-        {
-            Log.Write(L.T("Failed to apply CO"), "ERROR");
-            Report?.Fail(TestOutcome.WriteFailed);
-            return false;
-        }
-        return true;
+        return ApplyBackoff(mode, phase, before, current, changed, crashedLogical, crashedSlots);
     }
 
     /// <summary>
@@ -463,22 +484,15 @@ internal static partial class YCruncher
             return false;
         }
 
-        RefreshBaselineFromCpu(current);
-        var before = new List<int>(current);
-        bool anyRaised = false;
-        for (int i = 0; i < current.Count; i++)
+        if (!RefreshBaselineFromCpu(current))
         {
-            // Back off only cores included in the selected test scope.
-            if (RyzenSmu.IsSlotDisabled(i)) continue;
-            if (scopeCores is { Count: > 0 } && !scopeCores.Contains(i)) continue;
-            if (current[i] < Config.CoMax)
-            {
-                current[i] = Math.Min(Config.CoMax, current[i] + Config.StepOnError);
-                anyRaised = true;
-            }
+            Report?.AddEvent("crash", phase, [], []);
+            Report?.Fail(TestOutcome.Error);
+            return false;
         }
-
-        if (!anyRaised)
+        var before = new List<int>(current);
+        var changed = RaiseCo(current, scopeCores, null, RyzenSmu.IsSlotDisabled);
+        if (changed is not { Count: > 0 })
         {
             Log.Write(scopeCores is { Count: > 0 }
                 ? L.F("y-cruncher crashed, but every core in the test scope is already at the +{0} CO limit (no room to back off); the cause is most likely not CO, stopping this stage", Config.CoMax)
@@ -489,12 +503,30 @@ internal static partial class YCruncher
         }
 
         Log.WriteCo(L.F("y-cruncher crashed, affected cores CO +{0}:", Config.StepOnError), current, before, "WARN");
-        Report?.AddEvent("crash", phase, [], [], before, current);
-        if (!Tuning.Apply(current, mode, phase, "yc-crash-backoff"))
+        return ApplyBackoff(mode, phase, before, current, changed, [], []);
+    }
+
+    private static bool ApplyBackoff(string mode, string phase, List<int> before, List<int> current, List<int> changed,
+                                     List<int> logical, List<int> failed)
+    {
+        bool named = failed.Count > 0;
+        // Tuning persists the intent before writing. Only confirmed changes count in the UI.
+        var time = DateTime.Now;
+        bool ok = Tuning.Apply(current, mode, phase, named ? "backoff" : "yc-crash-backoff", changed, out var observed);
+        Report?.AddEvent(named ? "core_error" : "crash", phase, logical, failed, before, current, time, observed);
+        if (!ok)
         {
+            for (int i = 0; i < current.Count; i++)
+                current[i] = observed != null && i < observed.Count && observed[i] is int actual ? actual : before[i];
             Log.Write(L.T("Failed to apply CO"), "ERROR");
             Report?.Fail(TestOutcome.WriteFailed);
             return false;
+        }
+        if (Report != null && Workspace.LoadState() is { } state)
+        {
+            state.Offsets = current;
+            state.CoreHistory = Report.CoreSnapshot().History;
+            Workspace.SaveState(state);
         }
         return true;
     }
@@ -502,12 +534,15 @@ internal static partial class YCruncher
     /// <summary>Refreshes offsets from CPU before backoff to include manual changes during the test.
     /// Rejects an all-zero readback against nonzero cached offsets, unless all zeros were applied on purpose,
     /// and leaves fused-off slots alone.</summary>
-    public static void RefreshBaselineFromCpu(List<int> current, bool log = true)
+    public static bool RefreshBaselineFromCpu(List<int> current, bool log = true)
     {
-        var live = RyzenSmu.ReadOffsets(current.Count);
-        if (live.Count != current.Count) return;
-        // Reject an anomalous all-zero readback unless the last CO write was a manual or AI all-zero apply.
-        if (live.All(v => v == 0) && current.Any(v => v != 0) && !LastWriteWasAppliedZero()) return;
+        var live = RyzenSmu.ReadCompleteOffsets(current.Count, out var readings);
+        if (live == null || (live.All(v => v == 0) && current.Any(v => v != 0) && !LastWriteWasAppliedZero()))
+        {
+            Report?.CoUnavailable(live == null ? readings : null);
+            if (log) Log.Write(L.T("Cannot read CO on every active core, test stopped"), "ERROR");
+            return false;
+        }
 
         bool changed = false;
         for (int i = 0; i < current.Count; i++)
@@ -517,14 +552,21 @@ internal static partial class YCruncher
         }
         if (changed && log)
             Log.WriteCo(L.T("Current CPU CO:"), current, level: "WARN");
+        return true;
     }
 
     private static bool LastWriteWasAppliedZero() =>
         Journal.ReadLastEntry() is { Reason: Journal.ManualInTest or Journal.ManualTakeover or Journal.AiApply } last
         && last.Offsets.All(v => v == 0);
 
-    private static void TryKill(Process proc)
+    private static bool TryKill(Process proc)
     {
-        try { proc.Kill(entireProcessTree: true); } catch { }
+        try
+        {
+            if (proc.HasExited) return false;
+            proc.Kill(entireProcessTree: true);
+            return true;
+        }
+        catch { return false; }
     }
 }

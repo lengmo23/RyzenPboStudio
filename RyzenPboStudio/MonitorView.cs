@@ -31,6 +31,7 @@ internal sealed class MonitorView : UserControl
 
     /// <summary>CPPC MaximumPerformancePercent per slot; all zero when CPPC cannot rank cores.</summary>
     public uint[] CppcPerf { get; private set; } = Array.Empty<uint>();
+    public int SlotsPerCcd => (int)coresPerCcd;
 
     /// <summary>Readings of the last poll round; polling stops while the window is hidden, unless a test or measurement runs. Safe to read from any thread.</summary>
     public MonitorSnapshot? Latest => _latest;

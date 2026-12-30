@@ -86,7 +86,10 @@ internal static partial class YCruncher
                 Report?.SetProgress(BenchMode, round, rounds);
                 (outcome, failed, reason) = RunBenchOnce(yc, ycDir, size, token);
                 if (outcome == BenchOutcome.Pass)
+                {
+                    Report?.RoundPassed();
                     Log.Write(L.F("YC018 round {0}/{1} passed", round, rounds));
+                }
             }
 
             switch (outcome)

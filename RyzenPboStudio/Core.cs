@@ -125,6 +125,24 @@ internal sealed class TestState
     [JsonPropertyName("test_mode")] public string TestMode { get; set; } = "VT3";
     [JsonPropertyName("seq_phase")] public string? SeqPhase { get; set; }
     [JsonPropertyName("duration_seconds")] public int? DurationSeconds { get; set; }
+    [JsonPropertyName("single_rounds")] public int? SingleRounds { get; set; }
+    [JsonPropertyName("auto_adjust")] public bool? AutoAdjust { get; set; }
+    [JsonPropertyName("core_history"), JsonConverter(typeof(HistoryConverter))]
+    public CoreHistory? CoreHistory { get; set; }
+
+    // Optional chart data must never invalidate the test mode, scope or recovery offsets.
+    private sealed class HistoryConverter : JsonConverter<CoreHistory>
+    {
+        public override CoreHistory? Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options)
+        {
+            using var value = JsonDocument.ParseValue(ref reader);
+            try { return value.Deserialize<CoreHistory>(options); }
+            catch (JsonException) { return null; }
+        }
+
+        public override void Write(Utf8JsonWriter writer, CoreHistory value, JsonSerializerOptions options) =>
+            JsonSerializer.Serialize(writer, value, options);
+    }
     [JsonPropertyName("iterations_map")] public Dictionary<string, int>? IterationsMap { get; set; }
     // Sequential / combined plan of the interrupted run; older state files only have IterationsMap.
     [JsonPropertyName("multi_test")] public MultiTestSettings? MultiTest { get; set; }
@@ -134,6 +152,10 @@ internal sealed class TestState
     [JsonPropertyName("scope_ccd")] public int? ScopeCcd { get; set; }
     [JsonPropertyName("scope_cores")] public List<int>? ScopeCores { get; set; }
     [JsonPropertyName("timestamp")] public double Timestamp { get; set; }
+
+    // Older state files omit both fields. Keep the current selections in that case.
+    public (bool AutoAdjust, int SingleRounds) ResumeSettings(bool autoAdjust, int singleRounds) =>
+        (AutoAdjust ?? autoAdjust, SingleRounds is > 0 ? SingleRounds.Value : singleRounds);
 }
 
 /// <summary>One applied_pbo.ndjson record of the PBO limits in effect; null marks a value that is not known.</summary>
@@ -361,11 +383,28 @@ internal static class DurableIO
 
     public static void AppendLine(string path, string line)
     {
-        using var fs = new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.Read,
+        using var fs = new FileStream(path, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.Read,
                                       4096, FileOptions.WriteThrough);
-        byte[] bytes = new UTF8Encoding(false).GetBytes(line + "\n");
-        fs.Write(bytes, 0, bytes.Length);
-        fs.Flush(flushToDisk: true);
+        long start = fs.Length;
+        try
+        {
+            // A torn last line must not swallow the first valid record after a power loss.
+            if (start > 0)
+            {
+                fs.Seek(-1, SeekOrigin.End);
+                if (fs.ReadByte() != '\n') fs.WriteByte((byte)'\n');
+            }
+            byte[] bytes = new UTF8Encoding(false).GetBytes(line + "\n");
+            fs.Write(bytes, 0, bytes.Length);
+            fs.Flush(flushToDisk: true);
+        }
+        catch
+        {
+            // Even a complete JSON line is uncommitted if the flush failed.
+            fs.SetLength(start);
+            fs.Flush(flushToDisk: true);
+            throw;
+        }
     }
 }
 
@@ -393,6 +432,9 @@ internal static class Journal
     /// <summary>Manual CO applied during a test still receives crash backoff.</summary>
     public const string ManualInTest = "manual-in-test";
 
+    // A manual run without a readable baseline must not inherit an older test's CO on restart.
+    public const string UnreadBaseline = "baseline-unreadable";
+
     /// <summary>CO applied by AI while idle; it takes no ownership, so crash recovery backs off.</summary>
     public const string AiApply = "ai-apply";
 
@@ -417,32 +459,11 @@ internal static class Journal
     }
 
     /// <summary>Reads the last valid record, skipping a damaged tail line.</summary>
-    public static AppliedEntry? ReadLastEntry()
+    public static AppliedEntry? ReadLastEntry(string? path = null)
     {
-        try
-        {
-            if (!File.Exists(FilePath)) return null;
-            string[] lines = File.ReadAllLines(FilePath);
-            for (int i = lines.Length - 1; i >= 0; i--)
-            {
-                string line = lines[i].Trim();
-                if (line.Length == 0) continue;
-                try
-                {
-                    var entry = JsonSerializer.Deserialize<AppliedEntry>(line);
-                    if (entry?.Offsets is { Count: > 0 }) return entry;
-                }
-                catch
-                {
-                    // Skip a damaged record and continue backward.
-                }
-            }
-        }
-        catch
-        {
-            // Treat a read failure as no history.
-        }
-        return null;
+        var entry = NdjsonJournal.ReadLast<AppliedEntry>(path ?? FilePath,
+            e => e.Reason == UnreadBaseline || e.Offsets is { Count: > 0 });
+        return entry?.Reason == UnreadBaseline ? null : entry;
     }
 
     public static List<int>? ReadLastOffsets() => ReadLastEntry()?.Offsets;
@@ -561,16 +582,26 @@ internal static class CsJournal
 /// <summary>Persists CO history before applying offsets to the CPU.</summary>
 internal static class Tuning
 {
-    public static bool Apply(IReadOnlyList<int> offsets, string mode, string? phase, string reason)
+    public static bool Apply(IReadOnlyList<int> offsets, string mode, string? phase, string reason,
+                             IReadOnlyCollection<int>? slots = null) =>
+        Apply(offsets, mode, phase, reason, slots, out _);
+
+    public static bool Apply(IReadOnlyList<int> offsets, string mode, string? phase, string reason,
+                             IReadOnlyCollection<int>? slots, out List<int?>? observed)
     {
+        observed = null;
         Journal.Record(offsets, mode, phase, reason); // Persist offsets first.
-        bool ok = RyzenSmu.SetOffsets(offsets); // Then apply and verify each core.
+        bool ok = RyzenSmu.SetOffsets(offsets, slots); // Then apply and verify the selected cores.
         if (!ok)
         {
             // A failed write may leave some cores changed; preserve the observed state for crash recovery.
-            var observed = RyzenSmu.ReadOffsets(offsets.Count);
-            Journal.Record(observed, mode, phase, "write-verification-failed");
-            Log.WriteCo(L.T("CO write failed, current readings (0 where unreadable):"), observed, level: "WARN");
+            if (RyzenSmu.ReadCompleteOffsets(offsets.Count, out observed) is { } complete)
+            {
+                Journal.Record(complete, mode, phase, "write-verification-failed");
+                Log.WriteCo(L.T("Current CPU CO:"), complete, level: "WARN");
+            }
+            else Log.Write(L.T("Current CO: not read"), "WARN");
+            observed ??= [];
         }
         return ok;
     }
