@@ -48,7 +48,9 @@ foreach (var (code, _) in L.Available().Where(l => l.Code != L.English))
     L.Init(code);
     var lines = File.ReadAllLines(L.FilePath!);
     var names = AiUiLabels.Current();
-    Check($"labels {code}", names.Count == 15 && names.All(n => lines.Contains($"{n.Key}={n.Value}")), string.Join(", ", names.Where(n => !lines.Contains($"{n.Key}={n.Value}")).Select(n => n.Key)));
+    Check($"result labels {code}", new[] { "Core stats", "Core errors", "Group steps", "CO history", "Chart", "Comparison", "Result table" }
+        .All(key => names.TryGetValue(key, out var name) && !string.IsNullOrWhiteSpace(name)));
+    Check($"labels {code}", names.Count == 22 && names.All(n => lines.Contains($"{n.Key}={n.Value}")), string.Join(", ", names.Where(n => !lines.Contains($"{n.Key}={n.Value}")).Select(n => n.Key)));
 }
 L.Init("zh-Hans");
 Check("labels value", AiUiLabels.Current()["Let AI handle it"] == "交给 AI" && Path.IsPathFullyQualified(L.FilePath!));
@@ -66,6 +68,8 @@ Throws("pbo fmax step", "out_of_range", () => Pbo("""{"fmax":5690}"""));
 Throws("pbo fmax below base", "out_of_range", () => Pbo("""{"fmax":4200}"""));
 Throws("pbo ppt low", "out_of_range", () => Pbo("""{"ppt":29}"""));
 Throws("pbo zen3 fmax", "unsupported", () => Pbo("""{"fmax":4500}""", now with { Fmax = null }));
+Throws("pbo transient read", "read_failed", () => AiGuard.PlanPbo(new(null, 162, null, null, null),
+    now with { Ppt = null }, now, 4300, new Dictionary<string, string> { ["ppt"] = "layout_unknown" }));
 Throws("pbo no ceiling", "above_ceiling", () => Pbo("""{"ppt":100}""", null, now with { Ppt = null }));
 var locked = new PboValues(5450, 88, 150, 75, 1);
 Check("pbo ceiling one ccd", AiGuard.PboCeiling(locked, false, 1) == new PboValues(5450, 162, 180, 120, 1));
@@ -235,6 +239,35 @@ st.AddSample(Sample(330, 100, 90));
 Check("stats closed after the test", st.Snapshot().Stats.Count == 2);
 Check("stats names", JsonSerializer.Serialize(bkt, AiProtocol.Json) is var sj && sj.Contains("\"core_freq\":[{\"core\":0,\"avg_mhz\":5450}") && sj.Contains("\"htf_limited_percent\":50"));
 
+var originalEdc = JsonSerializer.SerializeToElement(Sample(0, 100, 72), AiProtocol.Json);
+Check("raw EDC on CPUs without estimation", originalEdc.GetProperty("edc_a").GetDouble() == 150
+    && originalEdc.GetProperty("edc_raw_a").GetDouble() == 150 && !originalEdc.GetProperty("edc_estimated").GetBoolean()
+    && bkt is { MaxEdcA: 150, MaxEdcRawA: 150, MaxEdcEstimated: false, EdcLimitA: 180 });
+var estimated = Sample(20, 100, 70) with { EdcRawA = 135, EdcEstimateA = 108.4 };
+var liveEdc = JsonSerializer.SerializeToElement(estimated, AiProtocol.Json);
+Check("Vermeer estimates are numeric and labeled", liveEdc.GetProperty("edc_a").GetDouble() == 108.4
+    && liveEdc.GetProperty("edc_raw_a").GetDouble() == 135 && liveEdc.GetProperty("edc_estimated").GetBoolean()
+    && liveEdc.GetProperty("edc_limit_a").GetDouble() == 180 && !liveEdc.TryGetProperty("edc_estimate_a", out _));
+var mixed = new TestReport("ai");
+mixed.BeginStats("BKT", [0, 1]);
+mixed.AddSample(Sample(0, 100, 70) with { EdcRawA = 179, EdcEstimateA = 170 });
+mixed.AddSample(estimated);
+mixed.AddSample(Sample(21, 100, 70) with { EdcRawA = 157, EdcEstimateA = 101 });
+mixed.AddSample(Sample(22, 100, 70) with { EdcRawA = 159 });
+mixed.AddSample(Sample(23, 100, 70) with { EdcRawA = null });
+var edcStage = JsonSerializer.SerializeToElement(mixed.Snapshot(), AiProtocol.Json).GetProperty("stats")[0];
+Check("peak estimates exclude warmup and raw fallback, preserve independent raw maximum",
+    edcStage.GetProperty("max_edc_a").GetDouble() == 108.4 && edcStage.GetProperty("max_edc_raw_a").GetDouble() == 159
+    && edcStage.GetProperty("max_edc_estimated").GetBoolean() && edcStage.GetProperty("edc_limit_a").GetDouble() == 180);
+mixed.BeginStats("BKT", [0, 1]);
+mixed.AddSample(Sample(30, 100, 70));
+mixed.AddSample(Sample(50, 100, 70) with { EdcRawA = null });
+Check("EDC unavailable after a restart", mixed.Snapshot().Stats.Single() is
+    { MaxEdcA: null, MaxEdcRawA: null, MaxEdcEstimated: false });
+mixed.AddSample(Sample(51, 100, 70) with { EdcEstimateA = 150 });
+Check("equal values still identify an estimate", mixed.Snapshot().Stats.Single() is
+    { MaxEdcA: 150, MaxEdcRawA: 150, MaxEdcEstimated: true });
+
 var align = new MeasureReport("ai", "align");
 align.AddRow(new ScbRow(0, 0, 5500, 1.2));
 align.SetCo([-20, -25]);
@@ -252,6 +285,13 @@ Check("align states", judged.Select(r => alignRef.Judge(r, judged).State)
     .SequenceEqual(["reference", "aligned", "low", "low_ok", "error_limit", "high", "error", "invalid", null]));
 Check("align delta", alignRef.Judge(judged[5], judged).DeltaMv == 12 && alignRef.Judge(judged[1], judged).DeltaMv == 2);
 Check("align without reference row", alignRef.Judge(judged[1], [judged[1]]).State == "invalid");
+var edge = judged[1] with { Freq = 5500, AlignV = 1.205 };
+Check("align inclusive boundary", alignRef.Judge(edge, judged).State == "aligned" &&
+    alignRef.Judge(edge with { AlignV = 1.19496 }, judged) is ("low", < -5));
+Check("align stopped even inside band", alignRef.Judge(judged[4] with { AlignV = 1.202 }, judged).State == "error_limit");
+Check("align never uses an errored or foreign reference",
+    alignRef.Judge(edge, [judged[0] with { Errors = 1 }]).State == "invalid" &&
+    alignRef.Judge(edge, [judged[0] with { Ccd = 1 }]).State == "invalid");
 
 // Pipe
 string pipe = "RyzenPboStudio.Test." + Environment.ProcessId;

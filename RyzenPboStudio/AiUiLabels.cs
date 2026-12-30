@@ -9,6 +9,7 @@ internal static class AiUiLabels
         "PBO Tuning", "Stability Test", "Memory OC", "Run Log",
         "Voltage Alignment", "Sequential", "Apply PBO at startup",
         "Import", "Write to BIOS", "Interrupted test detected", "Let AI handle it",
+        "Core stats", "Core errors", "Group steps", "CO history", "Chart", "Comparison", "Result table",
     };
 
     /// <summary>Empty in English, where the names are already the shown ones.</summary>

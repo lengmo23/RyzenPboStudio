@@ -246,33 +246,15 @@ internal sealed partial class MainForm : IAiHost
         }).ToList();
     }
 
-    private object AiResult(string? id)
-    {
-        object report = (id == null ? _aiReports.LastOrDefault() : _aiReports.FirstOrDefault(r => ReportIdOf(r) == id))
+    private object FindAiReport(string? id) =>
+        (id == null ? _aiReports.LastOrDefault() : _aiReports.FirstOrDefault(r => ReportIdOf(r) == id))
             ?? throw new AiException("not_found", id == null ? "No test or measurement has run since the program started."
                                                              : $"No result with id \"{id}\"; only the latest {MaxAiReports} since the program started are kept.");
-        if (report is TestReport t) return new { kind = "test", test = t.Snapshot() };
-        var m = (MeasureReport)report;
-        var (outcome, finished, rows, co) = m.Snapshot();
-        return new
-        {
-            kind = m.Kind,
-            measurement = new
-            {
-                id = m.Id, source = m.Source, outcome, started_at = m.StartedAt, finished_at = finished, co, htfmax = m.Htf,
-                cores = rows.Select(r =>
-                {
-                    var align = m.Align?.Judge(r, rows);
-                    return new
-                    {
-                        core = r.Slot, ccd = r.Ccd, freq_mhz = Math.Round(r.Freq), eff_freq_mhz = Math.Round(r.EffFreq),
-                        vid = Math.Round(r.Vid, 3), tel = Math.Round(r.Tel, 3), core_vid = r.CoreVid > 0 ? Math.Round(r.CoreVid, 3) : (double?)null,
-                        temp_c = Math.Round(r.Temp, 1), power_w = Math.Round(r.Power, 1), errors = r.Errors, valid = r.Valid,
-                        align_state = align?.State, align_delta_mv = align?.DeltaMv,
-                    };
-                }).ToList(),
-            },
-        };
+
+    private object AiResult(string? id)
+    {
+        var report = FindAiReport(id);
+        return report is TestReport t ? t.AiResult() : ((MeasureReport)report).AiResult();
     }
 
     // Tests

@@ -3500,13 +3500,15 @@ internal sealed partial class MainForm : Form, IMessageFilter
     private void BeginTest(int duration, int singleRounds, MultiTestSettings plan, string source)
     {
         var enabledSlots = Enumerable.Range(0, _coSlotCount).Where(i => _coCells[i].Enabled);
-        var cores = ResultCore.Layout(enabledSlots, _monitorView?.SlotsPerCcd ?? CoSlotsPerColumn, _monitorView?.CppcPerf ?? []);
-        var report = new TestReport(source);
+        var report = new TestReport(source)
+        {
+            Layout = ResultCore.Layout(enabledSlots, _monitorView?.SlotsPerCcd ?? CoSlotsPerColumn, _monitorView?.CppcPerf ?? []),
+        };
         if (_testReport?.Snapshot() is { Outcome: TestOutcome.Restarted, SupersededBy: null }) _testReport.SetSupersededBy(report.Id);
         _testReport = report;
         RememberReport(report);
         YCruncher.Report = report;
-        _resultsPanel.BeginTest(report, cores);
+        _resultsPanel.BeginTest(report, report.Layout);
         _aiHandedOver = null;
         _testActive = true;
         HoldMonitor(true);

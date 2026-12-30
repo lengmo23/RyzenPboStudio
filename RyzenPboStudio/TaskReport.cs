@@ -47,10 +47,11 @@ internal sealed record CoreReport(CoreHistory History, int?[] Current, int[] Unc
 internal sealed record TestReportData(
     string Id, string Source, TestOutcome Outcome, DateTime StartedAt, DateTime? FinishedAt,
     string? Mode, string? Scope, List<int>? ScopeCores, int? EstimatedSeconds,
-    string? CurrentTest, int Round, int Rounds, List<TestEvent> Events, List<int>? Co, string? SupersededBy, List<TestStatsData> Stats);
+    string? CurrentTest, int Round, int Rounds, List<TestEvent> Events, List<int>? Co, string? SupersededBy, List<TestStatsData> Stats,
+    object? CoreStats = null);
 
 /// <summary>Progress and result of one stress test, written by the test thread and read from any thread.</summary>
-internal sealed class TestReport(string source)
+internal sealed partial class TestReport(string source)
 {
     private readonly object _lock = new();
     private TestReportData _data = new(ReportId.New("test"), source, TestOutcome.Running, DateTime.Now, null,
@@ -224,7 +225,7 @@ internal sealed record HtfResult(int? OnsetC, double FmaxMhz, double MaxTempC, L
 /// <summary>Progress and rows of one measurement, written by the measuring thread and read from any thread. Kind is measure
 /// (Single Core Boost), align (Voltage Alignment, with the final CO), limit (CCD frequency limit), htfmax (HTFmax test)
 /// or pm_table (PM table export).</summary>
-internal sealed class MeasureReport(string source, string kind)
+internal sealed partial class MeasureReport(string source, string kind)
 {
     private readonly object _lock = new();
     private readonly List<ScbRow> _rows = new();

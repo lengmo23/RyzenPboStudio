@@ -1188,6 +1188,7 @@ internal static class VoltageAlign
         if (!cancelled && results.Any(r => r.Gain.HasValue))
         {
             var pages = AlignmentPage.Group(results);
+            report.SetAlignment(pages, startCo);
             win.SetAlignment(pages, startCo, report.Align);
         }
 
