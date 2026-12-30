@@ -20,10 +20,6 @@ AMD-Ryzen-PBO-Studio-*.zip
 bin/
 /main/
 /beta/
-/memoc/
-/memoc-obfuscated/
-private/
-/beta-mcp/
 obj/
 *.user
 publish/

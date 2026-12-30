@@ -1,0 +1,100 @@
+name: Bug report
+description: Report an error, crash, incorrect reading or other unexpected behavior in AMD Ryzen PBO Studio.
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Include the affected feature and symptom in the issue title. Report the settings in use when the problem occurred. Mark unavailable values as "Unknown".
+
+        **Before uploading or submitting**, review the report and files. Remove personal information, account names, device serial numbers and other sensitive data.
+
+        **AI-assisted reports** should include relevant diagnostics, original error messages with context, and the results of troubleshooting. Separate observations from hypotheses. Show the user the draft and proposed attachments and obtain approval before uploading files or submitting the issue.
+
+  - type: input
+    id: version
+    attributes:
+      label: AMD Ryzen PBO Studio version
+      description: Enter the version shown in the sidebar, including any suffix.
+    validations:
+      required: true
+
+  - type: textarea
+    id: environment
+    attributes:
+      label: System environment
+      description: Include the Windows version and build, CPU model and stepping, motherboard model, BIOS version and AGESA version.
+      placeholder: |
+        Windows version and build
+        CPU model and stepping
+        Motherboard model
+        BIOS and AGESA versions
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      description: List the starting conditions and actions in order. For an intermittent issue, describe the last actions before the failure.
+      placeholder: |
+        1. Open …
+        2. Select …
+        3. Observe …
+    validations:
+      required: true
+
+  - type: textarea
+    id: behavior
+    attributes:
+      label: Expected and actual behavior
+      description: Describe the expected result and what occurred. Include the date and time of the failure as shown in the log and how often it occurs.
+      placeholder: |
+        Expected result
+        Actual result
+        Date and time
+        Frequency (e.g. 2 of 5 attempts)
+    validations:
+      required: true
+
+  - type: textarea
+    id: settings
+    attributes:
+      label: CPU and memory settings
+      description: Include relevant values at the time of failure. Preserve signs and units, and distinguish requested settings from actual readings.
+      placeholder: |
+        Per-core CO and Curve Shaper (CS)
+        Fmax (MHz), PPT (W), TDC (A), EDC (A), Scalar and BCLK (MHz)
+        Memory profile, data rate, timings and voltages
+
+  - type: textarea
+    id: stability
+    attributes:
+      label: Stability test details
+      description: For test failures, include the plan, adjustment mode, core scope and relevant entries from **Core stats** and **CO history**.
+      placeholder: |
+        Tests, order, round count and duration
+        Manual or Auto mode, backoff step and selected cores or CCDs
+        Failing test, round and reported threads or cores
+        Per-core errors, group backoffs and CO changes
+
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Error messages and stack traces
+      description: Paste the original error text and surrounding log entries after redacting sensitive data. Include the exception and stack trace if available.
+      render: text
+
+  - type: textarea
+    id: troubleshooting
+    attributes:
+      label: Troubleshooting and analysis
+      description: List checks already performed and the observed result of each. Identify any suspected cause separately and note what remains unverified.
+
+  - type: upload
+    id: attachments
+    attributes:
+      label: Diagnostic files
+      description: |
+        Attach relevant screenshots and the complete log for the affected run from **Run Log → Export full log** or the `logs` folder.
+        For monitoring or compatibility issues, include the CSV from **Run Log → Export PM Table** if available.
+        Review and redact each file before upload. AI assistants must obtain user approval first.

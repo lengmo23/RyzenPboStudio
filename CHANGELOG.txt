@@ -1,6 +1,165 @@
 AMD Ryzen PBO Studio 更新日志 / Changelog
 
 
+# v4.1.2
+
+<!-- lang:zh -->
+## **稳定性测试新增核心统计**
+
+「核心统计」按核心分别统计自身报错与随组回退次数，并记录每次 CO 回退的测试项目、轮次和时间。
+
+## **电压对齐新增默认电压测量**
+
+初始 CO 为负值时，先在 CO 0 下测量频率与电压，作为对齐结果的对比基准。
+
+## **电压对齐新增结果图表**
+
+支持按 CCD 对比对齐前后的单核频率、同频电压偏差及最终 CO。
+
+## **逐核限频支持识别外部上限**
+
+主界面显示主板、电源计划等来源的频率上限，校准、微调及开机自启限频均保留原有上限，且不再保存无效限频。
+
+## **完善日志导出**
+
+「导出完整日志」新增硬件信息、当前设置、测试条件及最近两次启动的日志，支持在死机重启后导出故障时的记录。
+
+## **优化内存写入**
+
+写入 BIOS 后分别显示读回一致、不一致及无法读回的项数，并禁止在压力测试和测量期间写入。
+
+## **MCP 新增逐核记录与对齐数据**
+
+支持 AI 助手查询各核心的报错与 CO 回退记录，以及电压对齐前后的频率和电压数据。
+
+## **锐龙 5000 系列新增 EDC 估算**
+
+5800X、5950X 等处理器支持显示 EDC 估算值（以「≈」标注），悬停可查看原始读数。
+
+## **优化 PBO 参数应用与保存**
+
+仅写入已编辑或载入的参数并逐项校验，读取失败时自动重试，仍无法读取时保留原有配置。
+
+## **优化自动回退**
+
+自动回退仅写入需要调整的核心，无法读取启用核心的 CO 时停止测试。
+
+## **优化电压对齐报错处理**
+
+核心报错后，后续对齐步骤不再下调该核心的 CO。
+
+## **优化中断续跑**
+
+续跑时保留原有的手动或自动模式及单项测试轮数。
+
+## **优化唤醒后的参数恢复**
+
+睡眠或休眠唤醒后仅恢复被重置核心的 CO，无法读取当前 Curve Shaper 值时跳过 CS 写入。
+
+## **优化 HTFmax 测试保护**
+
+温度或频率读数无效或持续中断时，自动停止测试。
+
+## **优化频率与 Core VID 识别**
+
+修复部分处理器 Core VID 缺失或读数错误的问题，并在逐核频率持续异常时自动重新识别。
+
+## **优化锐龙 5000 系列监控**
+
+修复部分处理器 CPPC 标记与核心对应错误、核心频率读数错误的问题，提升空闲状态下的识别可靠性，THM 显示至小数点后一位。
+
+## **修复测试结果误判**
+
+修复未达到指定轮数或退出时报告错误的测试仍显示全部通过的问题。
+
+## **修复断电后的参数恢复**
+
+修复断电产生不完整记录后，后续写入的 CO、CS 或 PBO 参数无法恢复的问题。
+
+## **修复开关显示错位**
+
+修复部分显示缩放比例下开关未垂直对齐的问题。
+
+---
+
+<!-- lang:en -->
+## **Added core statistics to stability tests**
+
+Core stats reports each core's own errors separately from group backoffs and records the test, round and time of every CO step.
+
+## **Added a default voltage measurement to Voltage Alignment**
+
+With a negative start CO, clocks and voltages are first measured at CO 0 as the baseline for comparison.
+
+## **Added result charts to Voltage Alignment**
+
+Charts compare single-core clocks, voltage offsets at equal frequency and the final CO on each CCD.
+
+## **Added external cap detection to Per-Core Limit**
+
+The main window shows frequency caps set by the motherboard, power plan and other sources. Calibration, fine-tuning and startup limits preserve these caps and no longer save ineffective limits.
+
+## **Expanded log export**
+
+Export full log now includes hardware details, current settings, test conditions and the logs of the last two sessions, so the record of a crash remains available after a restart.
+
+## **Improved memory writes**
+
+After a BIOS write, the app reports how many settings matched, differed or could not be read back. Writes are blocked during stress tests and measurements.
+
+## **Added per-core history and alignment data to MCP**
+
+AI agents can query each core's errors and CO steps, as well as clocks and voltages before and after alignment.
+
+## **Added EDC estimates for Ryzen 5000**
+
+Processors such as the 5800X and 5950X display an estimated EDC marked with ≈. The raw reading is available on hover.
+
+## **Improved applying and saving PBO settings**
+
+Only edited or loaded settings are written, and each one is verified. Failed readings are retried, and the previous profile is preserved if they remain unavailable.
+
+## **Improved automatic backoff**
+
+Automatic backoff writes CO only to the cores being adjusted and stops the test if CO cannot be read on every active core.
+
+## **Improved error handling in Voltage Alignment**
+
+After a core reports an error, subsequent alignment steps no longer lower its CO.
+
+## **Improved test recovery**
+
+Resumed tests preserve manual or automatic mode and the single-test round count.
+
+## **Improved recovery after wake**
+
+After sleep or hibernation, CO is restored only on cores that were reset. Curve Shaper is skipped if its current values cannot be read.
+
+## **Improved HTFmax test safeguards**
+
+The test stops automatically if temperature or clock readings are invalid or stop arriving.
+
+## **Improved clock and Core VID detection**
+
+Fixed missing or incorrect Core VID readings on some processors. Per-core clocks are detected again if their readings remain inconsistent.
+
+## **Improved monitoring on Ryzen 5000**
+
+Fixed CPPC markers assigned to the wrong cores and incorrect core clock readings on some processors. Detection at idle is more reliable, and THM is shown to one decimal place.
+
+## **Fixed incorrect test results**
+
+Fixed tests shown as passed when they ended before the requested rounds or reported an error at exit.
+
+## **Fixed settings recovery after a power loss**
+
+Fixed an issue where an incomplete record left by a power loss prevented later CO, CS or PBO settings from being restored.
+
+## **Fixed misaligned switches**
+
+Fixed switches that were not vertically aligned at some display scales.
+
+
 # v4.1.1
 
 <!-- lang:zh -->
@@ -581,11 +740,11 @@ EFFREQ 不再多乘一次外频倍数。
 
 ## **开机自启改为自动应用 PBO**
 
-开机后自动写入已保存的 CO/CS 及上次应用的 FMax、PPT、EDC、TDC，与 BIOS 一致的项不改动。
+开机后自动写入已保存的 CO/CS 及上次应用的 Fmax、PPT、EDC、TDC，与 BIOS 一致的项不改动。
 
 ## **修复死机后 PBO 参数未恢复**
 
-现在重启续跑后，FMax、PPT、EDC、TDC 会恢复为死机前的值。
+现在重启续跑后，Fmax、PPT、EDC、TDC 会恢复为死机前的值。
 
 ## **新增死机续跑恢复 Curve Shaper**
 
@@ -692,7 +851,7 @@ PBO 限制栏新增 Scalar 选项。
 
 ## **修复屏蔽核处理器回退到错误的核心**
 
-9600X、7600X、7500F、5600X、7900X、9900X 等屏蔽了部分核心的处理器，修复了压测报错核心识别有误的问题。6/12核处理器建议重测。
+9600X、7600X、7500F、5600X、7900X、9900X 等屏蔽了部分核心的处理器，修复了压力测试报错核心识别有误的问题。6/12核处理器建议重测。
 
 ## **修复死机后配置文件损坏**
 
@@ -709,7 +868,7 @@ PBO 限制栏新增 Scalar 选项。
 
 - 死机重启 → 手动应用 CO → 开始测试：按手动设定值起跑，不再继续回退+2；
 - 死机重启 → 直接开始测试：崩溃前负压回退+2后继续测试；
-- 测试中手动应用 CO → 压测报错：以手动值为基准回退+2；
+- 测试中手动应用 CO → 压力测试报错：以手动值为基准回退+2；
 - 测试中手动应用 CO → 死机：重启后正常回退一档恢复。
 
 ## **GitHub 连不上时自动换源更新**
@@ -730,7 +889,7 @@ PBO 限制栏新增 Scalar 选项。
 
 5000系CPU现在能正确显示 CCD 热点温度（HOT）;
 
-5000系CPU不支持修改FMax，FMax不可编辑（仅可在BIOS中修改）。
+5000系CPU不支持修改Fmax，Fmax不可编辑（仅可在BIOS中修改）。
 
 
 # v2.0.6
@@ -749,7 +908,7 @@ PBO 限制栏新增 Scalar 选项。
 ## **新增自定义核心限定测试范围**
 
 现在可以指定 yc 全核（全线程）或者指定核心测试；
-针对多 CCD 处理器，增加压测 CCD0、CCD1、逐 CCD 测试选项。
+针对多 CCD 处理器，为压力测试增加 CCD0、CCD1、逐 CCD 选项。
 
 ## **优化测试设置界面排版**
 

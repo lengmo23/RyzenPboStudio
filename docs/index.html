@@ -65,9 +65,9 @@
 
       <figure class="screenshot">
         <a href="images/pbo-tuning.png" aria-label="查看 PBO 调参界面大图">
-          <img src="images/pbo-tuning.png" alt="AMD Ryzen PBO Studio 的 PBO 调参页。顶部显示按 CCD 分组的实时监控，下方是 CO、Curve Shaper、PBO 参数和运行日志。" width="1803" height="1003">
+          <img src="images/pbo-tuning.png" alt="AMD Ryzen PBO Studio 的 PBO 调参页。顶部显示按 CCD 分组的实时监控，下方是 CO、Curve Shaper、PBO 参数和运行日志。" width="1420" height="790">
         </a>
-        <figcaption>「PBO 调参」页。手册中的截图展示示例机器的设置与读数。</figcaption>
+        <figcaption>「PBO 调参」页。以下截图使用中文界面和模拟数据，参数仅供演示。</figcaption>
       </figure>
 
       <section class="chapter" id="install" aria-labelledby="install-title">
@@ -90,7 +90,7 @@
               <tr><th scope="row">Curve Optimizer</th><td>支持</td><td>支持</td><td>支持</td></tr>
               <tr><th scope="row">Curve Shaper</th><td>—</td><td>—</td><td>支持</td></tr>
               <tr><th scope="row">PPT / EDC / TDC</th><td>支持</td><td>支持</td><td>支持</td></tr>
-              <tr><th scope="row">修改 FMax</th><td>—</td><td>支持</td><td>支持</td></tr>
+              <tr><th scope="row">修改 Fmax</th><td>—</td><td>支持</td><td>支持</td></tr>
               <tr><th scope="row">CPPC 核心排名</th><td>需在 BIOS 开启 CPPC</td><td>支持</td><td>支持</td></tr>
             </tbody>
           </table>
@@ -116,7 +116,7 @@
         <p>左侧「系统概况」显示 CPU、内存容量和实时 FCLK / UCLK、主板型号、BIOS 与 AGESA 版本、显卡与驱动以及 Windows 版本。<strong>系统概况</strong> 卡片在 CPU 名称下方以 <code>x CCD / x CCX / x PHY CORES</code> 显示拓扑，物理核心数不含熔断或被 BIOS 关闭的核心。顶部监控在「PBO 调参」「稳定性测试」和「运行日志」页可见，切到「内存超频」时收起。</p>
         <dl class="specs">
           <div><dt>功耗、电流与温度</dt><dd>PPT（封装功耗）、TDC（持续电流）、EDC（峰值电流）和 THM（温度）的当前值与上限。</dd></div>
-          <div><dt>电压与频率</dt><dd>TEL / VID、Vdroop、FMax、<strong>Freq Limit</strong> 和 BCLK。异步外频平台会分别显示 BCLK 与 BCLK2。<strong>Freq Limit</strong> 显示 SMU 报告的当前全局频率上限，按 100 MHz BCLK 计。HTFmax（High-Temperature Fmax）生效时，该列标为琥珀色的 <strong>HTFmax</strong>。</dd></div>
+          <div><dt>电压与频率</dt><dd>TEL / VID、Vdroop、Fmax、<strong>Freq Limit</strong> 和 BCLK。异步外频平台会分别显示 BCLK 与 BCLK2。<strong>Freq Limit</strong> 显示 SMU 报告的当前全局频率上限，按 100 MHz BCLK 计。HTFmax（High-Temperature Fmax）生效时，该列标为琥珀色的 <strong>HTFmax</strong>。</dd></div>
           <div><dt>CCD 与每核状态</dt><dd>按 CCD 显示平均占用率和热点温度。各核心显示 CPPC 排名（第一为金色标记，第二为银色标记）、频率、有效频率（EFF）、CO 和 Core VID。</dd></div>
         </dl>
         <p>想确认核心在一次测试中实际工作的频率，优先查看 <strong>EFF</strong>。Ryzen 5000 的 CPPC 一栏为空时，可检查 BIOS 是否已开启 CPPC。</p>
@@ -124,12 +124,13 @@
         <h3 id="htfmax-test">HTFmax 测试</h3>
         <figure class="screenshot chapter-shot">
           <a href="images/htfmax-test.png" aria-label="查看HTFmax 测试大图">
-            <img src="images/htfmax-test.png" alt="HTFmax 测试" width="1803" height="1003" loading="lazy">
+            <img src="images/htfmax-test.png" alt="HTFmax 测试" width="1420" height="790" loading="lazy">
           </a>
         </figure>
         <ul>
           <li>点击 <strong>Freq Limit</strong> 一列打开 <strong>HTFmax 测试</strong> 窗口。</li>
           <li>点击 <strong>开始测试</strong> 后，全部线程的负载在 4 分钟内从 0% 线性升至 100%，同时记录 Tctl 与频率上限曲线。达到温度墙、温度平台或时间上限时结束，检测到介入时显示 <strong>HTFmax 介入温度</strong>。</li>
+          <li>程序收到有效的温度和频率上限读数后才会加载。读数无效或持续中断时，HTFmax 测试会自动停止。</li>
           <li><strong>仅记录</strong> 只记录曲线，不施加负载。压力测试或单核测量进行中时只能使用 <strong>仅记录</strong>。</li>
           <li>点击 <strong>导出 CSV</strong> 导出测试或记录结果。</li>
         </ul>
@@ -137,13 +138,13 @@
         <h3 id="per-core-limit">逐核限频</h3>
         <figure class="screenshot chapter-shot">
           <a href="images/per-core-limit.png" aria-label="查看逐核限频大图">
-            <img src="images/per-core-limit.png" alt="逐核限频" width="1803" height="1003" loading="lazy">
+            <img src="images/per-core-limit.png" alt="逐核限频" width="1420" height="790" loading="lazy">
           </a>
         </figure>
         <ul>
           <li>点击 CCD 卡片标题旁的 <strong>逐核限频</strong>，可通过 CPPC MaxPerf 设置该 CCD 的最高频率。开启 <strong>开机自启限频</strong> 后，已保存的限频会在开机时自动应用。</li>
           <li>Zen 4 / Zen 5 需在 BIOS 中开启 PSS Support（CPPC），未开启时按钮显示为灰色。</li>
-          <li><strong>应用 PBO</strong> 和 <strong>开机自动应用PBO</strong> 写入 FMax / PPT 后，会将各线程的 CPPC MaxPerf 恢复为写入前的值，包括主板自带的限频。</li>
+          <li><strong>应用 PBO</strong> 和 <strong>开机自动应用PBO</strong> 写入 Fmax / PPT 后，会将各线程的 CPPC MaxPerf 恢复为写入前的值，包括主板自带的限频。</li>
         </ul>
       </section>
 
@@ -160,11 +161,11 @@
         <p>从 v4.1.0 起，CO、CS 和 PBO 三个卡片可以分别在独立窗口中打开，并随时收回主窗口。单核测量或电压对齐运行时不能应用 CO、CS 和 PBO。</p>
 
         <h3 id="limits">频率、功耗、电流与 Scalar</h3>
-        <p>页面底部可设置 FMax（MHz）、PPT（W）、EDC（A）、TDC（A）和 PBO Scalar（1X–10X），再点同行的「应用」。FMax 和 Scalar 依处理器及固件能力开放。测试开始时会记录当前 FMax / PPT / EDC / TDC，手动应用这些限制时也会更新记录，以便续跑恢复。</p>
+        <p>页面底部可设置 Fmax（MHz）、PPT（W）、EDC（A）、TDC（A）和 PBO Scalar（1X–10X），再点同行的「应用」。Fmax 和 Scalar 依处理器及固件能力开放。测试开始时会记录当前 Fmax / PPT / EDC / TDC，手动应用这些限制时也会更新记录，以便续跑恢复。</p>
 
         <h3 id="boot-apply">开机自动应用 PBO</h3>
-        <p>稳定性测试通过后，先保存与当前 CPU 核心数匹配的 CO 配置，需要时保存 CS，再打开左侧「开机自动应用PBO」。每次登录 Windows 时，程序应用已保存的 CO 和支持的 CS，以及上次在 PBO 栏应用的 FMax / PPT / EDC / TDC。限制只写入与当前值有差异的项目，Scalar 由当前固件设置保留。</p>
-        <p>从 v4.1.1 起，打开「开机自动应用PBO」后，电脑从睡眠或休眠恢复时也会检查。如果 CO / CS / PBO 被重置，程序会重新应用。</p>
+        <p>稳定性测试通过后，先保存与当前 CPU 核心数匹配的 CO 配置，需要时保存 CS，再打开左侧「开机自动应用PBO」。每次登录 Windows 时，程序应用已保存的 CO 和支持的 CS，以及上次在 PBO 栏应用的 Fmax / PPT / EDC / TDC。限制只写入与当前值有差异的项目，Scalar 由当前固件设置保留。</p>
+        <p>打开「开机自动应用PBO」后，程序会在唤醒时逐核比较睡眠前后的 CO。保留下来的手动值不变，只有确认重置的核心才会恢复保存值。关闭开关可取消等待中的恢复。自动恢复 CS 前会先读回当前值，读不到或与目标相同时会跳过。</p>
         <p>如果上次开机应用后不久发生异常重启，程序会跳过下一次应用。可在「运行日志」查看跳过原因并检查所保存的配置。</p>
 
         <h3 id="pbo-bios">PBO 固件写入</h3>
@@ -176,9 +177,9 @@
         <h2 id="testing-title">稳定性测试</h2>
         <figure class="screenshot chapter-shot">
           <a href="images/stability-test.png" aria-label="查看稳定性测试界面大图">
-            <img src="images/stability-test.png" alt="稳定性测试页左侧为测试设置，右侧为电压对齐的逐核结果和汇总。" width="1420" height="790" loading="lazy">
+            <img src="images/stability-test.png" alt="稳定性测试的核心统计页。C05 报错 4 次、随组回退 1 次，CO 从 −26 回退到 −16。" width="1420" height="790" loading="lazy">
           </a>
-          <figcaption>「稳定性测试」页。选好测试计划、CO 调整方式和核心范围后，点击「开始测试」。</figcaption>
+          <figcaption>在「稳定性测试」中选择测试计划、CO 调整方式和核心范围，再点「开始测试」。右侧「核心统计」可按 CCD 查看各核心的测试记录。</figcaption>
         </figure>
 
         <h3 id="test-plans">y-cruncher 测试计划</h3>
@@ -198,6 +199,15 @@
         </dl>
         <p>全部轮次通过后，「运行日志」列出最终 CO 和可用的 Curve Shaper 数据。<code>profiles\final_offsets.txt</code> 保存测试计划、范围与通过的逐核 CO。单 CCD 测试通过后，再用全核测试验证整体配置。</p>
 
+        <h3 id="core-stats">核心统计与 CO 回退轨迹</h3>
+        <p>在「核心统计」中点选一行，下方会显示该核心每次回退的测试项目、轮次、时间和 CO。双 CCD 处理器可用右上角的 CCD 按钮切换。超过 5 次回退时，可用轨迹上方的箭头或鼠标滚轮翻页。</p>
+        <dl class="specs">
+          <div><dt>本核报错</dt><dd>y-cruncher 明确报告该物理核心出错。同一轮中，来自同一物理核心的多个报错线程只计一次。</dd></div>
+          <div><dt>随组回退</dt><dd>无法定位报错核心时，程序会按测试范围回退。异常关机后的自动恢复也可能让本核随组回退。只有 CO 实际增加才会计数。</dd></div>
+          <div><dt>累计回退</dt><dd>把已确认的回退档数相加。问号表示存在未确认的写入，手动编辑的变化不计入累计值。</dd></div>
+        </dl>
+        <p>上图的 C05 有 4 次本核报错和 1 次随组回退。每次回退 +2，共计 +10，CO 从 −26 变为 −16。当前配置已通过的轮数只对应正在测试的项目和核心范围。</p>
+
         <h3 id="measure">单核测量与电压对齐</h3>
         <p>两项功能在测试页右侧，需要 CPU 支持 AVX2 / FMA。开始前请停下正在运行的压力测试。</p>
         <dl class="specs">
@@ -207,13 +217,23 @@
         <p>从 v4.0.5 起，即使 CPU 使用标准外频，也可以在「电压对齐」窗口自定义起始 CO。结果表和日志会显示每核测量与对齐状态，从 v4.1.1 起还会显示对齐前后的频率。运行中可点「停止测试」。</p>
         <h4 id="align-steps">电压对齐的 5 个步骤</h4>
         <ol>
-          <li><strong>统一初始 CO</strong> 将全部核心的 CO 设为同一个初始值，CS 保持不变。</li>
+          <li><strong>统一初始 CO</strong> 将全部核心的 CO 设为同一个初始值，CS 保持不变。从 v4.1.2 起，初始 CO 为负值时，会先在 CO 0 下进行默认电压测量，作为对齐前的对比数据。</li>
           <li><strong>单核测量</strong> 逐核测量频率与电压。在每个 CCD 的 CPPC 最高核心中，选同频电压最低的一个作为基准核。</li>
           <li><strong>电压对齐</strong> 对同频电压高出基准核 5 mV 以上的核心逐步降低 CO，每轮降低后重新测量该 CCD，最多 8 轮。</li>
-          <li><strong>频率对齐</strong> 以 CCD 为单位整体降低 CO，每轮 4 档，直到频率不再提升。如果先达到 FMax，则再降 3 轮以降低电压。之后从测量正常的最低 CO 回调 2 档，并单独微调频率偏低的核心。</li>
+          <li><strong>频率对齐</strong> 以 CCD 为单位整体降低 CO，每轮 4 档，直到频率不再提升。如果先达到 Fmax，则再降 3 轮以降低电压。之后从测量正常的最低 CO 回调 2 档，并单独微调频率偏低的核心。</li>
           <li><strong>电压复调</strong> 在下调后的 CO 上再次对齐电压，每个 CCD 最多 4 轮。</li>
         </ol>
-        <p>第 4 步的额外 3 轮和第 5 步从 v4.1.1 起提供。出现计算错误的核心会退回上一个测量正常的 CO，并停止下调。完成后请务必压测。</p>
+        <p>第 4 步的额外 3 轮和第 5 步从 v4.1.1 起提供。出现计算错误的核心会退回上一个测量正常的 CO，并停止下调。完成后请进行稳定性测试。</p>
+
+        <h3 id="alignment-chart">电压对齐图表</h3>
+        <p>完成一次电压对齐后，在「稳定性测试」的「电压对齐」页签点击右上角的<strong>图表</strong>。独立窗口保留本次启动后最近一次完成的对齐结果。单核测量、取消或失败的任务不会覆盖它。</p>
+        <figure class="screenshot chapter-shot">
+          <a href="images/voltage-alignment.png" aria-label="查看大图 · 独立窗口按 CCD 对比对齐前后的单核频率和同频电压偏差，右侧显示最终 CO 与状态。">
+            <img src="images/voltage-alignment.png" alt="独立窗口按 CCD 对比对齐前后的单核频率和同频电压偏差，右侧显示最终 CO 与状态。" width="1180" height="574" loading="lazy">
+          </a>
+          <figcaption>空心点表示默认值（CO 0），实心点表示最终值。右图的绿色区域是基准核上下 5 mV 的目标范围。也可切换到<a href="images/alignment-table.png">结果表格</a>查看逐核读数。</figcaption>
+        </figure>
+        <p>每个 CCD 单独选基准核。上图的基准核为 C00，其余 7 个核心中有 6 个已对齐。C05 因计算报错停止下调。允许偏低、下调过量和报错停调都会单独标示。基准核测量无效时，对齐数量显示为「—」。</p>
 
         <h3 id="memory-test">YC018 与内存配置验证</h3>
         <p>YC018 是仅用于单项测试的内存密集型 Pi 基准，程序根据内存容量选择 25 亿、50 亿或 100 亿位规模，固定使用全核。轮数决定运行次数，每轮秒数和所选核心范围对 YC018 无效。若要单独排查内存配置，可固定 CO、使用手动模式，在重启后先确认实时频率与时序，再结合适合内存的稳定性测试验证。</p>
@@ -223,7 +243,7 @@
         <h2 id="memory-title">内存超频</h2>
         <figure class="screenshot chapter-shot">
           <a href="images/memory-oc.png" aria-label="查看内存超频界面大图">
-            <img src="images/memory-oc.png" alt="内存超频页上方显示 SPD 与配置按钮，下方分为电压、内存时序和信号控制三栏。" width="1803" height="1003" loading="lazy">
+            <img src="images/memory-oc.png" alt="内存超频页上方显示 SPD 与配置按钮，下方分为电压、内存时序和信号控制三栏。" width="1420" height="790" loading="lazy">
           </a>
           <figcaption>「内存超频」页并排显示当前值和目标值，蓝色文字表示待写入的更改。</figcaption>
         </figure>
@@ -245,7 +265,7 @@
         <p><strong>SPD 详情</strong> 按插槽显示完整的 DDR5 SPD 解码。内容包括 <strong>模块与颗粒</strong>（模组与颗粒厂商、型号、生产日期、序列号、组织结构、行列位宽、SPD Hub）、<strong>PMIC 供电与传感器</strong>（PMIC 芯片、实时温度、实时功耗、电流上限、关断温度阈值）、<strong>JEDEC 基础时序</strong> 和 <strong>EXPO / XMP 预设档位</strong>。可使用 <strong>复制完整报告</strong> 或 <strong>导出完整 TXT</strong>。</p>
         <figure class="screenshot chapter-shot">
           <a href="images/spd-details.png" aria-label="查看SPD 详情大图">
-            <img src="images/spd-details.png" alt="SPD 详情" width="1803" height="1003" loading="lazy">
+            <img src="images/spd-details.png" alt="SPD 详情" width="1420" height="790" loading="lazy">
           </a>
         </figure>
 
@@ -265,7 +285,7 @@
         </ol>
         <figure class="screenshot chapter-shot">
           <a href="images/acpi-hv.png" aria-label="查看ACPI 内存高压解锁条件大图">
-            <img src="images/acpi-hv.png" alt="ACPI 内存高压解锁条件" width="1803" height="1003" loading="lazy">
+            <img src="images/acpi-hv.png" alt="ACPI 内存高压解锁条件" width="1420" height="790" loading="lazy">
           </a>
         </figure>
 
@@ -286,6 +306,7 @@
           <li>确认写入结果后重启电脑，等待内存训练完成。写入并读回一致的项目会保持变色，直到关闭程序。回到软件查看频率、时序等实时读数，再进行稳定性测试。</li>
         </ol>
         <p><strong>DRAM VDD / VDDQ</strong> 写入上限为台式机 <code>1.65 V</code>、笔记本 <code>1.50 V</code>。<strong>ACPI 内存高压</strong> 显示 <strong>受限</strong> 时，目标电压仍会正常写入，重启后实际生效的电压取决于内存 PMIC 与主板。若未达到目标值，先重置主板 BIOS（或将 AMD Overclocking 电压还原为 <code>Auto</code>），再在主板 BIOS 中手动设置。</p>
+        <p>写入期间无法启动压力测试或测量。结果窗口会分别列出提交数、读回一致数、读回不一致数和无法读回的项目。请在重启并完成内存训练后复核实际设置。</p>
         <p>若中途报错，之前的部分项目可能已写入。先根据「运行日志」和回读结果确认状态，再决定如何恢复。</p>
       </section>
 
@@ -304,7 +325,7 @@
         <dl class="specs">
           <div><dt>连接</dt><dd>「MCP 控制」默认关闭，只接受本机连接。打开后会记住，可随时在设置中关闭。</dd></div>
           <div><dt>CO / CS</dt><dd>AI 每次写入最多将 CO 或 CS 降低 <code>5</code>。电压对齐会自动逐步降低 CO，降幅可能更大。</dd></div>
-          <div><dt>PBO</dt><dd>FMax、PPT、EDC 和 TDC 有上限。</dd></div>
+          <div><dt>PBO</dt><dd>Fmax、PPT、EDC 和 TDC 有上限。</dd></div>
           <div><dt>内存</dt><dd>AI 只能填写目标值。内存设置由你核对后亲自写入 BIOS。</dd></div>
         </dl>
         <aside class="notice">
@@ -317,6 +338,12 @@
         <h2 id="recovery-title">日志与恢复</h2>
         <h3 id="logs">查看日志和配置文件</h3>
         <p>「运行日志」提供完整日志，「PBO 调参」页右侧同步显示。日志记录 y-cruncher 的轮次、耗时与速度、出错核心映射、CO 回退和 BIOS 写入结果。从 v4.0.5 起，可在「运行日志」页导出当前页面的完整日志。从 v4.1.0 起，「导出 PM Table」可采样空闲和负载下的 PM Table 并保存为 CSV，约需 35 秒，便于反馈读数问题。「清除日志」只清空界面显示，磁盘日志仍可在 <code>logs\</code> 中查看。</p>
+        <figure class="screenshot chapter-shot">
+          <a href="images/logging.png" aria-label="查看大图 · 运行日志中的单核测量记录、报错线程和 CO 回退示例。">
+            <img src="images/logging.png" alt="运行日志中的单核测量记录、报错线程和 CO 回退示例。" width="1420" height="790" loading="lazy">
+          </a>
+          <figcaption>将日志中的时间和核心编号与「核心统计」的 CO 回退轨迹对照，可查看某次回退前后的测试记录。</figcaption>
+        </figure>
         <dl class="specs">
           <div><dt><code>logs\</code></dt><dd>程序会话、y-cruncher 输出，导出的 PM Table，以及 <code>acpi-command-trace.jsonl</code> 中的固件命令和返回结果。</dd></div>
           <div><dt><code>profiles\</code></dt><dd>CO 与 CS 配置、测试计划和最终结果、写入历史、恢复点、程序设置及内存 BIOS 备份。</dd></div>
@@ -387,7 +414,9 @@
         <a href="#boot-apply">开机自动应用</a>
         <a href="#pbo-bios">PBO 固件写入</a>
         <a href="#test-plans">y-cruncher 测试计划</a>
+        <a href="#core-stats">核心统计与回退轨迹</a>
         <a href="#measure">单核测量与电压对齐</a>
+        <a href="#alignment-chart">电压对齐图表</a>
         <a href="#spd-details">SPD 详情</a>
         <a href="#acpi-dram-high-voltage">ACPI 内存高压</a>
         <a href="#targets">读取 SPD 与填写目标</a>

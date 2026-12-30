@@ -124,7 +124,7 @@ h1 { margin: 0; font-size: clamp(2.65rem, 6.1vw, 5.65rem); letter-spacing: -.055
 .secondary:hover { background: var(--tint); }
 .screenshot { margin: 0 0 2rem; }
 .chapter-shot { margin: 0 0 1.35rem; }
-.screenshot a { display: block; padding: .43rem; border-radius: .8rem; background: #292722; box-shadow: 0 10px 28px #33241621; }
+.screenshot > a { display: block; padding: .43rem; border-radius: .8rem; background: #292722; box-shadow: 0 10px 28px #33241621; }
 .screenshot img { display: block; width: 100%; height: auto; border-radius: .38rem; }
 figcaption { margin-top: .65rem; font-size: .875rem; color: var(--muted); }
 

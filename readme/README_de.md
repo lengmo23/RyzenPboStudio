@@ -15,148 +15,206 @@
 
 </div>
 
-Mit AMD Ryzen PBO Studio stellst du den Curve Optimizer (CO) pro Kern ein, beobachtest Takt, Temperatur und Leistungsaufnahme in Echtzeit und prüfst die Stabilität mit y-cruncher. Meldet der Test einen fehlerhaften Thread, erkennt die App den zugehörigen Kern und kann dessen CO automatisch anpassen und erneut testen.
+AMD Ryzen PBO Studio ermöglicht die Abstimmung einzelner Kerne und Stabilitätstests mit y-cruncher. Bei einem Fehler ordnet die Anwendung den gemeldeten Thread dem betroffenen Kern zu. Auf kompatiblen Mainboards lassen sich außerdem DDR5-Module auslesen und Speichereinstellungen für das BIOS vorbereiten.
 
-Du kannst auch DDR5-SPD-Daten und EXPO-/XMP-Profile einsehen und auf kompatiblen Mainboards Speichertakt, Timings und Spannungen einstellen.
+[Erste Schritte](#start) · [KI-Tuning](#mcp) · [PBO](#pbo) · [Spannungsabgleich](#alignment) · [Stabilitätstests](#stability) · [DDR5](#ddr5)
 
-Du kannst auch einen KI-Agenten wie Claude Code oder Codex verbinden und ihn testen und abstimmen lassen. Siehe [KI-Tuning über MCP](#mcp).
+> [!IMPORTANT]
+> Kürzlich haben wir eine auf unserem Quellcode basierende Version entdeckt, in der der ursprüngliche Autor nicht genannt wurde. Wir begrüßen Weiterentwicklungen. Eigene Änderungen können Sie unter Ihrem Namen kennzeichnen. **Bitte behalten Sie bei der Weitergabe die ursprüngliche Autorenangabe und die Urheberrechtshinweise bei.** [Hinweise zur Weitergabe und Beispiel](#attribution)
 
-![PBO-Tuning und Live-Überwachung](../docs/images/pbo-tuning.png)
+<a id="start"></a>
 
-## 📦 Download
+## 📦 Download und erster Start
 
-Öffne [GitHub Releases](https://github.com/lengmo23/RyzenPboStudio/releases/latest), klappe **Assets** auf und wähle die Datei anhand der Endung:
+Die beiden Pakete für die Erstinstallation stehen auf [GitHub Releases](https://github.com/lengmo23/RyzenPboStudio/releases/latest) unter **Assets** bereit. Beide enthalten die Anwendung, y-cruncher und das Installationsprogramm für PawnIO.
 
-| Dateiendung | Wann wählen | Inhalt |
-| --- | --- | --- |
-| **`-net8contained.zip`** (für Einsteiger) | .NET 8 unklar oder direkt nach dem Entpacken starten | App + .NET 8 Runtime + y-cruncher + PawnIO-Installer |
-| **`-lite.zip`** | [.NET 8 Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/8.0) bereits installiert, kleinerer Download | App + y-cruncher + PawnIO-Installer (ohne Runtime) |
-| **`-update.zip` / `-net8patch-*.zip`** | **Für automatische App-Updates** | Nur App-Updatedateien (ohne y-cruncher und Tools) |
+- **`-net8contained.zip`** enthält .NET 8 und eignet sich auch für Systeme mit unbekannter oder fehlender .NET-Version.
+- Das kleinere Paket **`-lite.zip`** setzt die [.NET 8 Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/8.0) voraus.
+
+Für automatische Updates verwendet die Anwendung `-update.zip` und `-net8patch-*.zip`. Diese Pakete enthalten keine zusätzlichen Tools.
+
+Das Archiv vollständig entpacken und `AMD Ryzen PBO Studio.exe` als Administrator starten. Auf Aufforderung die Installation des mitgelieferten [PawnIO](https://pawnio.eu)-Treibers bestätigen. Vor der ersten Änderung die aktuellen Werte für CO, CS und Fmax notieren.
 
 > [!WARNING]
-> PBO- und Speicheränderungen können Rechenfehler, Bluescreens, Neustarts oder Datenverlust verursachen. Scheitert das Speichertraining, startet der PC womöglich nicht. Speichere deine Arbeit und prüfe vor BIOS-Schreibvorgängen Zielwerte und Wiederherstellungsverfahren des Mainboards.
-
-1. **Entpacke das gesamte Archiv** und starte `AMD Ryzen PBO Studio.exe` als Administrator.
-2. Bestätige bei Bedarf die Installation des mitgelieferten [PawnIO](https://pawnio.eu)-Treibers. Prüfe unter **PBO-Tuning** Kerntakte, CO und Leistungsaufnahme.
-3. Notiere dir vor dem ersten Test deine aktuellen CO-/CS- und Fmax-Werte. Wechsle zu **Stabilitätstest**, klicke bei Bedarf auf **Spannungsabgleich**, um erste CO-Startwerte je Kern zu erzeugen, stelle CO/CS ein, wähle **Manuell** und **Alle Kerne**, markiere die Tests und klicke auf **Test starten**.
-4. Prüfe die Runden im **Laufprotokoll**. Nach erfolgreichem Abschluss stehen die CO-Werte in `profiles\final_offsets.txt`. Das Ergebnis gilt nur für die getesteten Lasten. Prüfe auch Alltagsanwendungen, bevor du PBO beim Start automatisch anwendest.
+> Änderungen an PBO- oder Speichereinstellungen können Rechenfehler, Bluescreens, Neustarts oder Datenverlust verursachen. Ein fehlgeschlagenes Speichertraining kann den Systemstart verhindern. Vor dem Test alle offenen Dokumente speichern. Vor dem Schreiben ins BIOS die Zielwerte und das Wiederherstellungsverfahren des Mainboards prüfen.
 
 <a id="mcp"></a>
 
 ## 🤖 KI-Tuning über MCP
 
-Ab Version 4.1.0 unterstützt die App das Übertakten durch KI über MCP. Mit [RyzenPboStudio-MCP](https://github.com/lengmo23/RyzenPboStudio-MCP) können KI-Agenten wie Claude Code, Codex und Cursor Messwerte lesen, Stabilitätstests ausführen, CO / CS / PBO anpassen und Speicher-Zielwerte für dich eintragen.
+Seit Version 4.1.0 unterstützt AMD Ryzen PBO Studio die KI-gestützte Übertaktung über MCP. Mit [RyzenPboStudio-MCP](https://github.com/lengmo23/RyzenPboStudio-MCP) können KI-Agenten wie Claude Code, Codex und Cursor Messwerte auslesen, Stabilitätstests ausführen, CO, CS und PBO anpassen sowie Zielwerte für den Arbeitsspeicher eintragen.
 
-1. **Installieren**: Schicke diesen Text an einen KI-Agenten, der auf deinem PC Befehle ausführen kann. Er installiert dann alles selbst. Für die manuelle Installation lädst du das Paket unter [Releases](https://github.com/lengmo23/RyzenPboStudio-MCP/releases/latest) herunter und folgst der [Installationsanleitung (Englisch)](https://github.com/lengmo23/RyzenPboStudio-MCP/blob/main/docs/installation.md).
+1. Für die **Installation** durch einen KI-Agenten mit lokaler Befehlsausführung dient die folgende Anweisung. Für die manuelle Installation stehen das Paket unter [Releases](https://github.com/lengmo23/RyzenPboStudio-MCP/releases/latest) und die [Installationsanleitung (Englisch)](https://github.com/lengmo23/RyzenPboStudio-MCP/blob/main/docs/installation.md) bereit.
 
    ```text
-   Installiere RyzenPboStudio-MCP für mich nach der Installationsanleitung im Repository: https://github.com/lengmo23/RyzenPboStudio-MCP
+   Installieren Sie RyzenPboStudio-MCP gemäß der Installationsanleitung im Repository https://github.com/lengmo23/RyzenPboStudio-MCP
    ```
 
-2. **Zugriff erlauben**: Schalte in der App **Einstellungen → MCP-Steuerung** ein und starte den Agenten neu.
-3. **Loslegen**: Sag dem Agenten, was du möchtest, zum Beispiel „Zeig mir den aktuellen Zustand meiner CPU“, „Übertakte meine CPU“ oder „Übertakte meinen Arbeitsspeicher“.
+2. Zur **Zugriffsfreigabe** in der Anwendung **Einstellungen → MCP-Steuerung** aktivieren und den Agenten neu starten.
+3. **Aufträge an den Agenten** können beispielsweise die Abfrage des aktuellen CPU-Status, die Übertaktung der CPU oder die Anpassung der Einstellungen zur Speicherübertaktung umfassen.
 
-Die MCP-Steuerung ist standardmäßig ausgeschaltet und nimmt nur Verbindungen von diesem PC an. Jeder Schreibvorgang senkt CO oder CS um höchstens `5`, und die PBO-Werte sind begrenzt. Der Spannungsabgleich senkt CO schrittweise und kann weiter gehen. **Nur du kannst Speichereinstellungen ins BIOS schreiben.** Bricht ein von der KI gestarteter Test durch einen Absturz ab, wird er nicht automatisch fortgesetzt: Du entscheidest, ob du ihn fortsetzt oder die KI übernimmt.
+Die MCP-Steuerung ist standardmäßig deaktiviert und akzeptiert nur lokale Verbindungen. Pro Schreibvorgang kann der Agent CO oder CS um höchstens `5` Stufen senken. Für PBO gelten Obergrenzen. Beim schrittweisen Spannungsabgleich kann die Gesamtabsenkung des CO größer ausfallen. **Nur der Benutzer kann Speichereinstellungen ins BIOS schreiben.** Nach einem Absturz bleibt ein vom Agenten gestarteter Test unterbrochen, bis der Benutzer ihn selbst fortsetzt oder dem Agenten übergibt.
 
 > [!IMPORTANT]
-> **KI hat nicht immer recht.** Ihre Werte und Schlussfolgerungen sind nur Anhaltspunkte. Maßgeblich ist, wie stabil dein PC in Stresstests und im Alltag tatsächlich läuft. Kehre bei Fehlern, Bluescreens oder Neustarts zu den letzten stabilen Einstellungen zurück und prüfe jeden Wert selbst, bevor du Speichereinstellungen ins BIOS schreibst.
+> **KI-Empfehlungen müssen überprüft werden.** Die vorgeschlagenen Werte und Schlussfolgerungen dienen der Orientierung. Maßgeblich ist die Stabilität im Stresstest und im regulären Betrieb. Bei Fehlern, Bluescreens oder Neustarts die letzten stabilen Einstellungen wiederherstellen. Vor dem Schreiben ins BIOS jeden Speicherwert einzeln prüfen.
 
-## ✨ Funktionen
+<a id="pbo"></a>
 
-### Abstimmung und Überwachung pro Kern
+## ✨ PBO-Tuning und Echtzeitüberwachung
 
-- **PBO-Tuning** — Ändere CO je Kern sowie PPT, TDC, EDC und bei Unterstützung Fmax. Ryzen 9000 bietet mit Curve Shaper (CS) fünf Frequenz- und drei Temperaturbereiche. Die Karten für CO, CS und PBO lassen sich jeweils in einem eigenen Fenster öffnen.
-- **Einzelkernmessung** — Lies Takt, effektiven Takt und Core VID nacheinander je Kern aus.
-- **Spannungsabgleich** — **Kernfunktion.** Vergleicht Spannungen bei gleichem Takt mit einem Referenzkern je CCD und trägt CO-Vorschläge in den Editor ein. Die Werte werden nicht automatisch gespeichert; prüfe die CO-Stabilität danach unbedingt im Stresstest.
-- **HTFmax-Test und Kerntaktlimits** — Beobachte die Taktgrenze bei steigender Temperatur und begrenze den Maximaltakt einzelner Kerne.
+Die Ansicht **PBO-Tuning** ermöglicht den Vergleich der Kerne bei gleicher Last. Die obere Leiste zeigt Leistungsaufnahme, Stromstärke und Temperatur. Die CCD-Anzeigen enthalten für jeden Kern den Takt, den effektiven Takt (**EFF**), den Wert des Curve Optimizer (**CO**) und die Core VID.
 
-<table>
-<tr>
-<td width="50%" valign="top"><img src="../docs/images/htfmax-test.png" width="390" alt="HTFmax-Testkurve"><br><b>HTFmax-Test</b>: Verfolgt die Taktgrenze bei steigender Temperatur, inkl. Nur-Aufzeichnen-Modus und CSV-Export.</td>
-<td width="50%" valign="top"><img src="../docs/images/per-core-limit.png" width="390" alt="Kerntaktlimits"><br><b>Kerntaktlimits</b>: Kalibriert oder justiert CPPC MaxPerf je Kern pro CCD, optional mit Autostart-Anwendung.</td>
-</tr>
-</table>
+Die darunterliegenden Karten bieten Einstellungen für den CO je Kern und je nach CPU für PPT, TDC, EDC und Fmax. Bei Ryzen 9000 unterstützt Curve Shaper (**CS**) Korrekturwerte für fünf Frequenzbänder und drei Temperaturbereiche. Jede Karte lässt sich in einem eigenen Fenster öffnen.
 
-#### Die 5 Schritte des Spannungsabgleichs
+*Die Abbildungen zeigen Beispieldaten. Ein Klick öffnet die jeweilige Abbildung in Originalgröße.*
 
-Nach dem Klick auf **Spannungsabgleich** und der Wahl des Start-CO führt das Programm diese Schritte automatisch aus:
+[![PBO-Tuning und Live-Überwachung](../docs/images/en/pbo-tuning.png)](../docs/images/en/pbo-tuning.png)
 
-1. **Start-CO setzen**: Alle Kerne erhalten denselben Start-CO. CS bleibt unverändert.
-2. **Einzelkern-Messung**: Takt und Spannung jedes Kerns werden gemessen. Je CCD wird unter den CPPC-Top-Kernen derjenige mit der niedrigsten Spannung bei gleichem Takt zum Referenzkern.
-3. **Spannungsabgleich**: Die Spannungen werden bei gleichem Takt verglichen. Bei Kernen, die mehr als 5 mV über dem Referenzkern liegen, wird CO schrittweise abgesenkt und der CCD nach jeder Runde neu gemessen, bis zu 8 Runden.
-4. **Taktabgleich**: CO wird für den ganzen CCD in Runden zu je 4 Stufen abgesenkt, bis der Takt nicht mehr steigt. Wird vorher Fmax erreicht, folgen 3 weitere Runden, um die Spannung zu senken. Danach wird CO vom niedrigsten fehlerfrei gemessenen Wert um 2 angehoben. Danach werden alle Kerne neu gemessen und Kerne, die mehr als 15 MHz unter dem schnellsten liegen, einzeln feinjustiert. Änderungen ohne Gewinn werden zurückgenommen.
-5. **Erneuter Spannungsabgleich**: Eine CO-Stufe verändert die Spannung je Kern unterschiedlich stark, daher gehen die Spannungen nach Schritt 4 wieder auseinander. Schritt 3 wird mit dem abgesenkten CO wiederholt, bis zu 4 Runden je CCD.
+<details>
+<summary>HTFmax-Test · Temperaturabhängigkeit des Taktlimits</summary>
 
-Ein Kern mit Rechenfehler kehrt zum letzten fehlerfreien CO zurück und wird nicht weiter abgesenkt. Bei einem Abbruch bleibt der aktuelle CO erhalten.
+[**HTFmax**](https://skatterbencher.com/2024/10/01/ryzen-9-9950x-htfmax/) (High-Temperature Fmax) bezeichnet eine Obergrenze für den Boost-Takt, die bei einigen Ryzen-Modellen mit steigender CPU-Temperatur sinkt. Im simulierten Beispiel bleibt das aktuelle Taktlimit (**Freq Limit**) ab etwa 64 °C unter dem eingestellten **Fmax**. Aus diesem Verlauf schätzt die Anwendung die Temperatur, bei der die Begrenzung einsetzt.
 
-### Stresstests nach Kern oder CCD
+Ein Klick auf **Freq Limit** öffnet das Diagramm des Taktlimits in Abhängigkeit von der CPU-Temperatur. Im Modus **Nur aufzeichnen** erfasst die Anwendung die Messwerte bei der aktuellen Last, ohne zusätzliche Last zu erzeugen. Für den Vergleich mehrerer Durchläufe steht ein CSV-Export zur Verfügung.
 
-Teste alle oder ausgewählte Kerne, ein CCD oder alle CCDs nacheinander. Empfohlen wird der Modus **Sequenziell**.
+[![HTFmax-Testkurve](../docs/images/en/htfmax-test.png)](../docs/images/en/htfmax-test.png)
 
-| Modus | Ablauf & Anpassung | Standardplan & Richtwert |
+</details>
+
+<details>
+<summary>Taktlimit pro Kern und CCD-Kalibrierung</summary>
+
+Die Schaltfläche **Taktlimit pro Kern** neben dem CCD-Namen öffnet die Kalibrierung der Zielfrequenz für diesen CCD. Dort lässt sich CPPC MaxPerf auch für einzelne Kerne feinjustieren. Mit **Limit beim Start anwenden** werden die gespeicherten Grenzen bei der Anmeldung erneut angewendet.
+
+[![Kerntaktlimits](../docs/images/en/per-core-limit.png)](../docs/images/en/per-core-limit.png)
+
+</details>
+
+<a id="alignment"></a>
+
+## ⚡ Einzelkern-Messung und Spannungsabgleich
+
+Unter **Stabilitätstest** erfasst die **Einzelkern-Messung** den Takt, den effektiven Takt und die Core VID beim aktuellen CO. Der **Spannungsabgleich** verringert die Spannungsunterschiede bei gleichem Takt. Ausgehend vom gewählten Startwert passt die Anwendung den CO direkt auf der CPU an und trägt die Ergebnisse anschließend in den Editor ein. **Vor dem manuellen Speichern die Stabilität der neuen Werte prüfen.**
+
+[![Einzelkern-Messung und Spannungsabgleich auf der rechten Seite des Stabilitätstests](../docs/images/en/alignment-entry.png)](../docs/images/en/alignment-entry.png)
+
+### Ablauf der automatischen CO-Anpassung
+
+1. Die Anwendung setzt für alle Kerne denselben **CO-Startwert**. CS bleibt unverändert. Bei einem negativen Startwert misst sie zuvor die Standardspannung bei CO 0 als Vergleichsbasis.
+2. Die **Einzelkern-Messung** erfasst Takt und Spannung jedes Kerns. Pro CCD wählt die Anwendung unter den Kernen mit der höchsten CPPC-Einstufung den Kern mit der niedrigsten Spannung bei gleichem Takt als Referenz.
+3. Beim **Spannungsabgleich** sinkt der CO schrittweise für Kerne, deren Spannung bei gleichem Takt mehr als 5 mV über der Referenz liegt. Nach jeder der maximal 8 Runden misst die Anwendung den gesamten CCD erneut.
+4. Beim **Taktabgleich** sinkt der CO des gesamten CCD um 4 Stufen pro Runde, bis der Takt nicht mehr steigt. Erreicht der CCD vorher Fmax, folgen 3 weitere Runden zur Spannungsabsenkung. Anschließend erhöht die Anwendung den niedrigsten fehlerfrei gemessenen CO um 2 Stufen und misst alle Kerne erneut. Kerne mit mehr als 15 MHz Abstand zum schnellsten Kern werden einzeln nachjustiert. Änderungen ohne Taktgewinn werden zurückgenommen.
+5. Da sich eine CO-Stufe je nach Kern unterschiedlich auf die Spannung auswirkt, können nach Schritt 4 erneut Spannungsunterschiede auftreten. Für den **erneuten Spannungsabgleich** wiederholt die Anwendung Schritt 3 mit den abgesenkten CO-Werten für höchstens 4 Runden je CCD.
+
+Bei einem Rechenfehler stellt die Anwendung für den betroffenen Kern den letzten fehlerfreien CO wieder her und senkt ihn nicht weiter ab. Bei einem Abbruch bleibt der aktuelle CO wirksam.
+
+<details>
+<summary>Spannungsabgleich · Diagramm und Ergebnistabelle</summary>
+
+Im **Diagramm** lassen sich die Messwerte vor und nach dem Abgleich für den ausgewählten CCD vergleichen. Das grüne Band markiert den Bereich von ±5 mV um die Spannung des Referenzkerns. Im Beispiel liegen sechs der sieben übrigen Kerne in diesem Bereich. Bei C05 endete die Anpassung nach einem Rechenfehler.
+
+[![Spannungsabgleich pro CCD mit Zielbereich ±5 mV und CO-Werten je Kern](../docs/images/en/voltage-alignment.png)](../docs/images/en/voltage-alignment.png)
+
+Die **Ergebnistabelle** zeigt Takt, Spannung, Spannungsdifferenz und endgültigen CO je Kern. Das Diagramm des letzten abgeschlossenen Abgleichs bleibt während einer Einzelkern-Messung und nach einem Abbruch verfügbar.
+
+[![Messwerte pro Kern vor und nach dem Spannungsabgleich mit endgültigem CO und Status](../docs/images/en/alignment-table.png)](../docs/images/en/alignment-table.png)
+
+</details>
+
+<a id="stability"></a>
+
+## 🧪 Stabilitätstests und Kernstatistik
+
+Im Modus **Manuell** prüft die Anwendung die vorhandenen Einstellungen und hält bei einem Fehler an, ohne den CO zu ändern. Im Modus **Auto** erhöht sie den CO der betroffenen Kerne und wiederholt den Test. Für eine erste Prüfung eignen sich **Sequenziell** und **Alle Kerne**. Der Testbereich lässt sich auf einzelne Kerne oder einen CCD beschränken. Alternativ können die CCDs nacheinander geprüft werden.
+
+Nach Auswahl einer Zeile in der **Kernstatistik** erscheinen zu jeder CO-Änderung die Uhrzeit, der Test und die Runde. Im Beispiel entfielen auf C05 vier eigene Fehler und eine Korrektur für die gesamte Gruppe. Fünf Schritte von je `+2` erhöhten den CO von `−26` auf `−16`. Ein `?` kennzeichnet eine unbestätigte Änderung.
+
+[![Kernstatistik und CO-Verlauf von C05 im Stabilitätstest](../docs/images/en/stability-test.png)](../docs/images/en/stability-test.png)
+
+<details>
+<summary>Laufprotokoll · Zuordnung von Threadfehlern und CO-Änderungen</summary>
+
+Über die Uhrzeit in der **Kernstatistik** lässt sich der zugehörige Eintrag im **Laufprotokoll** ermitteln. Im Beispiel meldete y-cruncher einen Fehler auf dem logischen Thread 10, der bei dieser CPU zum physischen Kern 05 gehört. Sein CO stieg von `−26` auf `−24`.
+
+[![Laufprotokoll und Testverlauf](../docs/images/en/logging.png)](../docs/images/en/logging.png)
+
+</details>
+
+<details>
+<summary>Einzeltests, sequenzielle und kombinierte Tests · Ablauf und Standarddauer</summary>
+
+| Modus | Ablauf und Einstellungen | Standardplan und geschätzte Dauer |
 | --- | --- | --- |
-| **Einzeltest** | Wähle 1 Eintrag aus den 8 y-cruncher-Stresstests (`BKT`, `BBP`, `SFTv4`, `SNT`, `SVT`, `FFTv4`, `N63`, `VT3`) oder `YC018` (speicherintensiver Pi-5b/10b-Benchmark, stets alle Kerne); Rundenzahl und Dauer frei einstellbar. | `VT3` × 10 Runden, 2 Min./Runde (~20 Min.); `YC018` hardwareabhängig |
-| **Sequenziell (für Einsteiger)** | Schließt alle Runden jedes Tests nacheinander ab; Testliste, Rundenzahl und Dauer sind anpassbar. | `VT3` 20 Runden → `BKT` 10 → `SVT` 10, 2 Min./Runde (~80 Min.) |
-| **Kombiniert** | Führt je Runde alle gewählten Tests nacheinander aus; Testauswahl, Gesamtrunden und Dauer pro Test sind anpassbar. | `VT3 → BKT → SVT` (je 2 Min.) × 10 Runden (~6 Min./Runde, ~60 Min. gesamt) |
+| **Einzeltest** | Auswahl von 1 Test aus den 8 y-cruncher-Stresstests (`BKT`, `BBP`, `SFTv4`, `SNT`, `SVT`, `FFTv4`, `N63`, `VT3`) oder `YC018` (speicherintensiver Pi-5b/10b-Benchmark auf allen Kernen). Rundenzahl und Dauer sind einstellbar. | `VT3` × 10 Runden, 2 Min./Runde (~20 Min.). Die Dauer von `YC018` hängt von der Hardware ab. |
+| **Sequenziell** | Die Anwendung schließt alle Runden eines Tests ab, bevor der nächste beginnt. Testliste, Rundenzahl und Dauer sind einstellbar. | `VT3` 20 Runden → `BKT` 10 → `SVT` 10, 2 Min./Runde (~80 Min.) |
+| **Kombiniert** | In jeder Runde laufen alle ausgewählten Tests nacheinander. Testauswahl, Gesamtrundenzahl und Dauer je Test sind einstellbar. | `VT3 → BKT → SVT` (je 2 Min.) × 10 Runden (~6 Min./Runde, ~60 Min. gesamt) |
 
-Die Zeiten gelten für eine Testauswahl; bei Fehlern und Wiederholungen verlängert sich die Gesamtdauer. Bei einzeln getesteten CCDs läuft das gesamte Programm pro CCD.
+Die Zeitangaben gelten für einen Testbereich. Fehler und Wiederholungen verlängern die Gesamtdauer. Bei separater Prüfung der CCDs läuft der vollständige Testplan für jeden CCD.
 
-#### Fehlerbehandlung und automatische CO-Korrektur
+</details>
 
-Meldet y-cruncher einen Fehler, ordnet die App den betroffenen logischen Thread dem zugehörigen physischen Kern zu. Im Automatikmodus wird nur der CO der betroffenen physischen Kerne um die eingestellte Schrittweite zurückgenommen, alle anderen Kerne bleiben unverändert und die aktuelle Runde wird wiederholt.
+<details>
+<summary>Automatische CO-Korrektur bei Testfehlern</summary>
+
+Die Anwendung ordnet die gemeldeten logischen Threads den physischen Kernen zu. Pro Runde erhöht sie den CO jedes betroffenen Kerns höchstens einmal. Die Schrittweite beträgt standardmäßig `+2` und ist von `+1` bis `+5` einstellbar. Der Test endet, wenn ein betroffener Kern bereits bei `+30` liegt oder sich der CO in der Gruppe auf keinem Kern mehr erhöhen lässt.
 
 | Fehlerfall | Manueller Modus | Automatikmodus |
 | --- | --- | --- |
-| Fehlerhafter Kern erkannt | Fehler melden und ohne Änderung anhalten | Nur betroffene physische Kerne zurücknehmen (dedupliziert, einmal je Kern und Runde) |
-| y-cruncher stürzt ohne Kernangabe ab | Fehler melden und ohne Änderung anhalten | Nur Kerne im aktuellen Testbereich zurücknehmen; übrige bleiben unverändert |
+| Betroffener Kern bekannt | Fehlermeldung und Teststopp ohne Änderung | CO-Erhöhung nur auf den betroffenen physischen Kernen, höchstens einmal je Kern und Runde |
+| Absturz von y-cruncher ohne Kernangabe | Fehlermeldung und Teststopp ohne Änderung | CO-Erhöhung nur auf den Kernen im aktuellen Testbereich |
 
-Der manuelle Modus dient zum Prüfen bestehender Einstellungen; der Automatikmodus konvergiert CO je Kern automatisch. Die Schrittweite reicht von `+1` bis `+5` (Standard `+2`), die CO-Obergrenze liegt bei `+30`; ohne weiteren Spielraum stoppt der Test automatisch.
+</details>
 
-### Protokoll und Fortsetzung
+### Testergebnisse und Wiederaufnahme unterbrochener Tests
 
-Das Protokoll zeigt fehlerhafte Threads, zugehörige physische Kerne und CO-Korrekturen. Protokolle liegen in `logs\`, Einstellungen und Fortschritt in `profiles\`.
+Nach erfolgreichem Abschluss aller Runden stehen die endgültigen CO-Werte in `profiles\final_offsets.txt`. Das Ergebnis gilt nur für die getesteten Lasten. Vor der Aktivierung von **PBO beim Start anwenden** empfiehlt sich eine Prüfung mit den im Alltag verwendeten Programmen. Vollständige Protokolle liegen in `logs\`, Einstellungen und Testfortschritt in `profiles\`.
 
-**Tritt während eines Tests ein Systemabsturz oder Stromausfall auf, startet die App nach dem Neustart und der Windows-Anmeldung automatisch und setzt den unterbrochenen Abschnitt fort.** Standardmäßig werden alle aktiven CO-Einträge um einen Schritt zurückgenommen; bei manueller Übernahme bleiben deine manuellen Werte erhalten.
+Nach einem Systemstillstand oder Stromausfall kann die Anwendung den unterbrochenen Testabschnitt bei der Windows-Anmeldung fortsetzen. Dabei erhöht sie den CO normalerweise auf **allen aktiven Kernen** um einen Schritt. Bei manueller Übernahme der CO-Einstellungen während der Unterbrechung bleiben die manuell gewählten Werte erhalten. Bei Tests, die ein KI-Agent gestartet hat, entscheidet der Benutzer über die Fortsetzung.
 
-<table>
-<tr>
-<td width="50%" valign="top"><img src="../docs/images/stability-test.png" width="390" alt="Stabilitätstest, Kernauswahl und CO-Optionen"><br><b>Stabilitätstest</b>: Einzel-, Sequenziell- und Kombiniert-Modi, Kernauswahl sowie Einzelkernmessung und Spannungsabgleich.</td>
-<td width="50%" valign="top"><img src="../docs/images/logging.png" width="390" alt="Laufprotokoll und Testverlauf"><br><b>Laufprotokoll</b>: Zeichnet jede Runde, fehlerhafte Threads samt physischem Kern und jede automatische CO-Korrektur auf.</td>
-</tr>
-</table>
+<a id="ddr5"></a>
 
-### DDR5-Übertaktung
+## 💾 DDR5-Speicherübertaktung
 
-Prüfe SPD, Speicherchips, JEDEC-Timings und EXPO-/XMP-Profile je Steckplatz. Übernimm Zielwerte aus EXPO oder importiere Profile dieser App oder von Cat-girl memoryOC. Prüfe Takt, Timings und Spannungen vor dem Export. Auf Desktops setzt das Ausfüllen aus EXPO / XMP auch CPU VDDIO auf 1,40 V: Das Profil enthält diesen Wert nicht, und mit dem Mainboard-Standard von 1,10 V startet der PC unter Umständen nicht.
+Unter **Speicher-OC** stehen die Spalten **Aktuell** und **Ziel** zum Vergleich der Frequenz, Timings, Spannungen und Signaleinstellungen vor einer Änderung nebeneinander. Ein Strich kennzeichnet einen schreibgeschützten Wert. Im Beispiel zeigt tREFI den Wert `65535` ohne Eingabefeld.
 
-**Ins BIOS schreiben** ist standardmäßig gesperrt und wird über den Expertenmodus in den Einstellungen freigeschaltet (erfordert `AMD_ACPI`-Unterstützung des Mainboards). Prüfe die Werte nach Neustart und Speichertraining. SPD-Anzeige und Zielwertbearbeitung sind ohne Expertenmodus möglich.
+[![DDR5-Übertaktung Ist- und Zielwerte](../docs/images/en/memory-oc.png)](../docs/images/en/memory-oc.png)
 
-#### Voraussetzungen für erhöhte PMIC-Spannung
+<details>
+<summary>SPD-Details · Speichermodule und Profile</summary>
 
-Klicke über `DRAM VDD` auf den ACPI-Hochspannungsstatus. **Eine** der folgenden Bedingungen genügt für erhöhte Spannungsanforderungen.
+Nach Auswahl eines Steckplatzes erscheinen die Angaben zu Speicherchips, PMIC-Messwerten, JEDEC-Timings und EXPO- bzw. XMP-Profilen. Auch bei deaktiviertem Expertenmodus lassen sich SPD-Daten einsehen und Zielwerte bearbeiten.
 
-1. EXPO-Hochspannungsbit (`SPD[0x347] bit 0 = 1`).
+[![DDR5-SPD-Details je Steckplatz](../docs/images/en/spd-details.png)](../docs/images/en/spd-details.png)
+
+</details>
+
+Die Zielwerte lassen sich aus EXPO / XMP übernehmen oder aus einem Profil von AMD Ryzen PBO Studio oder Cat-girl memoryOC importieren. Nach der Prüfung kann das Profil als Sicherung exportiert werden. Auf Desktop-PCs trägt die Anwendung beim Laden von EXPO / XMP zusätzlich `1.40 V` für CPU VDDIO ein. Das Profil enthält diesen Wert nicht. Mit der Mainboard-Voreinstellung von `1.10 V` starten manche Systeme nicht.
+
+<details>
+<summary>ACPI DRAM-Hochspannung · Spannungsgrenze und Freigabebedingungen</summary>
+
+Die Schaltfläche **ACPI DRAM-Hochspannung** über **DRAM VDD** zeigt an, welche Bedingungen die Hardware erfüllt. Für die Anforderung einer höheren Spannung über ACPI genügt eine der folgenden Bedingungen.
+
+1. Das EXPO-Hochspannungsbit ist gesetzt (`SPD[0x347] bit 0 = 1`).
 2. Der PMIC steht auf der AGESA-APCB-Freigabeliste.
-3. Stelle im BIOS unter `AMD Overclocking → Onboard Voltage Control → VDDIO Voltage Control` **beide** Optionen `VDD Stepping Control` und `VDDQ Stepping Control` auf `10 mV`.
+3. Im BIOS sind unter `AMD Overclocking → Onboard Voltage Control → VDDIO Voltage Control` **beide** Optionen `VDD Stepping Control` und `VDDQ Stepping Control` auf `10 mV` eingestellt.
+
+[![ACPI-Hochspannungsvoraussetzungen](../docs/images/en/acpi-hv.png)](../docs/images/en/acpi-hv.png)
 
 > [!IMPORTANT]
-> **Die Freigabe garantiert keine Übernahme.** Bei Option 3 kann ein vom Mainboardhersteller nicht freigegebener PMIC die Anforderung ablehnen. Vergleiche nach dem Neustart die Mainboard-Messwerte für `DRAM VDD` und `DRAM VDDQ` mit den Zielwerten.
+> **Die Freigabe garantiert keine Übernahme der Spannung.** Bei Option 3 kann ein vom Mainboardhersteller nicht freigegebener PMIC die Anforderung ablehnen. Nach dem Neustart die Mainboard-Messwerte für `DRAM VDD` und `DRAM VDDQ` mit den Zielwerten vergleichen.
 >
-> Die Schreibgrenzen von `1.65 V` für Desktop-PCs und `1.50 V` für Notebooks sind keine Empfehlungen. Bei Fehlern hilft die [ACPI-Anleitung](https://lengmo23.github.io/RyzenPboStudio/en/#acpi-dram-high-voltage).
+> Die Schreibgrenzen von `1.65 V` für Desktop-PCs und `1.50 V` für Notebooks sind keine Spannungsempfehlungen. Weitere Hinweise zu Schreibfehlern enthält die [ACPI-Anleitung](https://lengmo23.github.io/RyzenPboStudio/en/#acpi-dram-high-voltage).
 
-<table>
-<tr>
-<td width="33%" valign="top"><img src="../docs/images/memory-oc.png" width="260" alt="DDR5-Übertaktung Ist- und Zielwerte"><br><b>Speicher-OC</b>: Ist- und Zielwerte für Takt, Timings, Spannungen und Signale vergleichen und ins BIOS schreiben.</td>
-<td width="33%" valign="top"><img src="../docs/images/spd-details.png" width="260" alt="DDR5-SPD-Details je Steckplatz"><br><b>SPD-Details</b>: Speicherchips, PMIC-Sensoren, JEDEC-Timings und EXPO-/XMP-Profile je Steckplatz prüfen.</td>
-<td width="33%" valign="top"><img src="../docs/images/acpi-hv.png" width="260" alt="ACPI-Hochspannungsvoraussetzungen"><br><b>ACPI-Hochspannung</b>: Aktive Spannungsgrenze und Status der drei Freigabebedingungen prüfen.</td>
-</tr>
-</table>
+</details>
 
-## Kompatibilität
+Die Funktion **Ins BIOS schreiben** setzt ein Mainboard mit `AMD_ACPI`-Unterstützung und die Aktivierung von **Einstellungen → Expertenmodus** voraus. Vor der Bestätigung jeden Zielwert prüfen. Anschließend den PC neu starten, das Speichertraining abwarten und die Messwerte mit den Zielwerten vergleichen.
+
+## ✅ Kompatibilität
 
 Erforderlich sind **Windows 10 / 11 x64** und Administratorrechte. Verfügbare Funktionen hängen von CPU, Mainboard und BIOS ab und werden zur Laufzeit erkannt.
 
-PM Tables der meisten gängigen Ryzen-5000-, 7000- und 9000-Prozessoren werden unterstützt. Falls auf einzelnen Mobilplattformen, neueren Modellen oder nach einem AGESA-Update Leistungs-, Spannungs- oder Taktwerte fehlen oder unplausibel sind, sende bitte die Protokolle aus `logs\` samt CPU-, Mainboard- und BIOS-Angaben über [GitHub Issues](https://github.com/lengmo23/RyzenPboStudio/issues) oder die QQ-Gruppe. Du kannst auch die CSV-Datei aus **Laufprotokoll → PM Table exportieren** anhängen.
+Die Anwendung unterstützt die PM Tables der meisten gängigen Prozessoren der Ryzen-Serien 5000, 7000 und 9000. Bei fehlenden oder unplausiblen Leistungs-, Spannungs- oder Taktwerten auf Mobilplattformen, neueren Modellen oder nach einem AGESA-Update sind die Protokolle aus `logs\` sowie Angaben zu CPU, Mainboard und BIOS für die Diagnose hilfreich. Meldungen sind über [GitHub Issues](https://github.com/lengmo23/RyzenPboStudio/issues) oder die QQ-Gruppe möglich. Über **Laufprotokoll → PM Table exportieren** lässt sich eine ergänzende CSV-Datei erstellen.
 
 | Funktion | Ryzen 5000 · Zen 3 | Ryzen 7000 · Zen 4 | Ryzen 9000 · Zen 5 |
 | --- | :---: | :---: | :---: |
@@ -171,16 +229,29 @@ PM Tables der meisten gängigen Ryzen-5000-, 7000- und 9000-Prozessoren werden u
 
 [![GitHub Issues](https://img.shields.io/badge/GitHub-Issues-181717?logo=github&logoColor=white)](https://github.com/lengmo23/RyzenPboStudio/issues) [![QQ 1132124359](<https://img.shields.io/badge/QQ-1132124359-12B7F5?logo=qq&logoColor=white>)](https://qm.qq.com/q/H6Pdg4hcS6)
 
-Melde Fehler und Funktionswünsche über [GitHub Issues](https://github.com/lengmo23/RyzenPboStudio/issues). Für Fragen, Tipps und Testergebnisse tritt [QQ **1132124359**](https://qm.qq.com/q/H6Pdg4hcS6) bei oder suche in QQ nach der Gruppennummer.
+[GitHub Issues](https://github.com/lengmo23/RyzenPboStudio/issues) dient der Erfassung von Fehlern und Funktionswünschen. Die Gruppe [QQ **1132124359**](https://qm.qq.com/q/H6Pdg4hcS6) bietet Raum für Fragen, Einstellungen und Testergebnisse. Sie ist auch über die Gruppennummer in QQ auffindbar.
 
-Nenne App-Version, CPU, Mainboard, BIOS-Version und Schritte zur Reproduktion. Entferne persönliche Daten aus Bildern und Protokollen.
+### Fehlerberichte und Diagnosedaten
 
-## 🔧 Aus dem Quellcode erstellen
+Bitte übermitteln Sie die verfügbaren Angaben zum Fehler über das [englischsprachige Formular für Fehlerberichte](https://github.com/lengmo23/RyzenPboStudio/issues/new?template=bug_report.yml). Kennzeichnen Sie Angaben, die sich nicht bestätigen lassen, als unbekannt.
+
+- **Systemumgebung** – Programm- und Windows-Version, CPU-Modell und Stepping, Mainboardmodell sowie BIOS- und AGESA-Version.
+- **Aktuelle Konfiguration** – CO, CS, Fmax, PPT, TDC, EDC, Scalar, BCLK und relevante Speichereinstellungen.
+- **Fehlerbeschreibung** – Schritte zur Reproduktion, erwartetes und tatsächliches Ergebnis sowie Zeitpunkt und Häufigkeit des Fehlers.
+- **Diagnoseanhänge** – Relevante Screenshots, vollständige Protokolle des Vorfalls oder Testlaufs, Fehlermeldungen im Original und Stacktraces der Ausnahmen.
+- **Überwachungs- und Kompatibilitätsprobleme** – Falls verfügbar, die über **Laufprotokoll → PM Table exportieren** erstellte CSV-Datei beifügen.
+- **Probleme bei Stabilitätstests** – Testplan, Auswahl der getesteten Kerne, Kernstatistik und Verlauf der CO-Korrekturen.
+
+**KI-gestützte Fehlerberichte** – Der KI-Agent stellt die verfügbaren relevanten Diagnosedaten und die ursprünglichen Fehlermeldungen mit ihrem Kontext zusammen. Er dokumentiert die Schritte zur Fehlersuche und die Prüfergebnisse und unterscheidet klar zwischen Messwerten und Vermutungen.
+
+Vor dem Hochladen den Bericht und alle Anhänge prüfen. Personenbezogene Daten, Geräteseriennummern, Kontonamen und andere sensible Angaben entfernen. Der KI-Agent muss dem Benutzer vorab den vollständigen Bericht und die vorgesehenen Anhänge zeigen. Erst nach dessen Bestätigung darf er Dateien hochladen oder den Bericht einreichen.
+
+## 🔧 Kompilierung aus dem Quellcode
 
 <details>
 <summary>.NET 8 SDK · PowerShell</summary>
 
-Führe im Stammverzeichnis des Repositorys folgenden PowerShell-Befehl aus.
+Der folgende PowerShell-Befehl wird im Stammverzeichnis des Repositorys ausgeführt.
 
 ```powershell
 dotnet publish .\RyzenPboStudio\RyzenPboStudio.csproj -c Release -r win-x64 `
@@ -188,7 +259,7 @@ dotnet publish .\RyzenPboStudio\RyzenPboStudio.csproj -c Release -r win-x64 `
   -o .\publish
 ```
 
-Die Ausgabe in `publish\` benötigt .NET 8 Desktop Runtime. Der Build kopiert vorhandene Einträge aus dem Stammverzeichnis (`y-cruncher v0.8.7.9547b\`, `PawnIO_setup.exe`, `dram-presets\`) und überspringt fehlende. Das vollständige Paket findest du in den Releases.
+Die Ausgabe in `publish\` benötigt die .NET 8 Desktop Runtime. Der Build kopiert die im Stammverzeichnis vorhandenen Komponenten (`y-cruncher v0.8.7.9547b\`, `PawnIO_setup.exe`, `dram-presets\`) und überspringt fehlende Komponenten. Die Releases enthalten das vollständige Paket.
 
 </details>
 
@@ -206,9 +277,9 @@ Entwickelt von [@lengmo23](https://github.com/lengmo23) ([冷漠OC](https://v.do
 | [y-cruncher](https://www.numberworld.org/y-cruncher/) | Stresstest-Engine © Alexander J. Yee |
 | [PawnIO](https://pawnio.eu) | Kerneltreiber für Hardwarezugriff |
 
-## ⭐ Star-Verlauf
+## ⭐ Entwicklung der GitHub-Sterne
 
-Spart dir AMD Ryzen PBO Studio Zeit, gib dem Projekt auf [GitHub](https://github.com/lengmo23/RyzenPboStudio) einen Stern, damit andere Ryzen-Nutzer es leichter finden.
+Das Diagramm zeigt die Anzahl der Sterne für AMD Ryzen PBO Studio auf [GitHub](https://github.com/lengmo23/RyzenPboStudio) im Zeitverlauf.
 
 <a href="https://www.star-history.com/#lengmo23/RyzenPboStudio&Date">
   <picture>
@@ -217,6 +288,14 @@ Spart dir AMD Ryzen PBO Studio Zeit, gib dem Projekt auf [GitHub](https://github
   </picture>
 </a>
 
+<a id="attribution"></a>
+
 ## 📄 Lizenz
 
 Copyright © 2026 [@lengmo23](https://github.com/lengmo23). Veröffentlicht unter [GPL-3.0](../LICENSE) ohne Gewährleistung. Für Drittanbieterkomponenten gelten eigene Lizenzen. Siehe [Lizenzhinweise](../THIRD-PARTY-NOTICES.txt).
+
+Legen Sie den vollständigen Text der GPL-3.0 bei und behalten Sie die Lizenz- und Haftungshinweise bei. Geben Sie geänderte Versionen ebenfalls unter der GPL-3.0 weiter und weisen Sie gut sichtbar auf die Änderung und deren Datum hin. Wenn Sie Binärdateien zum Download anbieten, verlinken Sie auf derselben Seite den vollständigen zugehörigen Quellcode dieser Version, der ohne Aufpreis verfügbar sein muss.
+
+Für den Infodialog oder die Versionshinweise empfehlen wir eine Quellenangabe wie diese.
+
+> Diese Software basiert auf [AMD Ryzen PBO Studio](https://github.com/lengmo23/RyzenPboStudio) von [@lengmo23](https://github.com/lengmo23) (冷漠OC).

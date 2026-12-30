@@ -11,159 +11,217 @@
 
 [English](../README.md) · [简体中文](README_zh_cn.md) · [繁體中文](README_zh_tw.md) · [日本語](README_ja.md) · [한국어](README_ko.md) · [Deutsch](README_de.md) · [Español](README_es.md) · [Français](README_fr.md) · **Português (Brasil)** · [Русский](README_ru.md)
 
-[Baixar a versão mais recente](https://github.com/lengmo23/RyzenPboStudio/releases/latest) · [Guia de uso](https://lengmo23.github.io/RyzenPboStudio/en/) · [Servidor MCP](https://github.com/lengmo23/RyzenPboStudio-MCP)
+[Versão mais recente](https://github.com/lengmo23/RyzenPboStudio/releases/latest) · [Guia de uso](https://lengmo23.github.io/RyzenPboStudio/en/) · [Servidor MCP](https://github.com/lengmo23/RyzenPboStudio-MCP)
 
 </div>
 
-Com o AMD Ryzen PBO Studio, você ajusta o Curve Optimizer (CO) por núcleo, monitora frequências, temperatura e consumo em tempo real e testa a estabilidade com o y-cruncher. Se uma thread falhar, o aplicativo identifica o núcleo físico e pode ajustar o CO e repetir o teste automaticamente.
+O AMD Ryzen PBO Studio permite ajustar cada núcleo, testar a estabilidade das configurações com o y-cruncher e identificar o núcleo associado a uma falha. Em placas-mãe compatíveis, o aplicativo também permite consultar os dados dos módulos DDR5 e preparar os ajustes de memória para a BIOS.
 
-Também é possível consultar dados SPD e perfis EXPO / XMP da memória DDR5 e ajustar frequência, temporizações e tensões em placas-mãe compatíveis.
+[Primeiros passos](#start) · [Ajuste com IA](#mcp) · [PBO](#pbo) · [Alinhamento de tensão](#alignment) · [Testes de estabilidade](#stability) · [DDR5](#ddr5)
 
-Você também pode conectar um agente de IA, como o Claude Code ou o Codex, e deixar que ele teste e ajuste por você. Veja [Ajuste com IA via MCP](#mcp).
+> [!IMPORTANT]
+> Recentemente, encontramos uma versão modificada que usava o código deste projeto sem mencionar o autor original. Melhorias são bem-vindas e você pode assinar suas próprias alterações. **Ao redistribuir o software, mantenha o crédito ao autor original e os avisos de direitos autorais.** [Orientações para redistribuição e exemplo de atribuição](#attribution)
 
-![Ajustes do PBO e monitoramento em tempo real](../docs/images/pbo-tuning.png)
+<a id="start"></a>
 
-## 📦 Download
+## 📦 Download e primeira execução
 
-Abra [GitHub Releases](https://github.com/lengmo23/RyzenPboStudio/releases/latest), expanda **Assets** e escolha o arquivo pelo sufixo:
+A seção **Assets** do [GitHub Releases](https://github.com/lengmo23/RyzenPboStudio/releases/latest) oferece dois pacotes para a primeira instalação. Ambos incluem o aplicativo, o y-cruncher e o instalador do PawnIO.
 
-| Sufixo | Quando escolher | Conteúdo |
-| --- | --- | --- |
-| **`-net8contained.zip`** (recomendado) | Não sabe se tem .NET 8 ou prefere extrair e executar | Aplicativo + runtime .NET 8 + y-cruncher + instalador PawnIO |
-| **`-lite.zip`** | [.NET 8 Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/8.0) já instalado, download menor | Aplicativo + y-cruncher + instalador PawnIO (sem runtime) |
-| **`-update.zip` / `-net8patch-*.zip`** | **Para atualizações automáticas** | Apenas arquivos de atualização (sem y-cruncher nem ferramentas) |
+- **`-net8contained.zip`** inclui o .NET 8 e é indicado quando a versão do runtime instalado é desconhecida.
+- **`-lite.zip`** ocupa menos espaço e requer a instalação prévia do [.NET 8 Desktop Runtime (x64)](https://dotnet.microsoft.com/download/dotnet/8.0).
+
+O aplicativo usa `-update.zip` e `-net8patch-*.zip` nas atualizações automáticas. Esses pacotes não incluem as ferramentas.
+
+A primeira execução requer a extração de todo o conteúdo do arquivo e a abertura de `AMD Ryzen PBO Studio.exe` como administrador. Se o driver [PawnIO](https://pawnio.eu) estiver ausente, o aplicativo solicitará autorização para instalar a cópia incluída no pacote. Recomenda-se anotar os valores atuais de CO, CS e Fmax antes de alterá-los.
 
 > [!WARNING]
-> Alterar o PBO ou a memória pode causar erros de cálculo, telas azuis, reinicializações ou perda de dados. Uma falha no treinamento da memória pode impedir a inicialização. Salve seu trabalho e confira os valores e o procedimento de recuperação da placa-mãe antes de gravar na BIOS.
-
-1. **Extraia todo o arquivo** e execute `AMD Ryzen PBO Studio.exe` como administrador.
-2. Se solicitado, aceite instalar o driver [PawnIO](https://pawnio.eu) incluído. Nos ajustes do PBO, confira frequências por núcleo, CO e consumo.
-3. Antes do primeiro teste, anote seus valores atuais de CO / CS e Fmax. Vá para **Teste de estabilidade**, clique em **Alinhamento de tensão** se quiser gerar valores iniciais de CO por núcleo, ajuste CO / CS, selecione o modo manual e todos os núcleos, escolha os testes e inicie a execução.
-4. Confira as rodadas no registro. Após aprovação em todos os testes, consulte os valores finais de CO em `profiles\final_offsets.txt`. O resultado vale apenas para as cargas escolhidas. Teste seus aplicativos de uso diário antes de aplicar o PBO automaticamente na inicialização.
+> Alterar o PBO ou os parâmetros de memória pode causar erros de cálculo, telas azuis, reinicializações ou perda de dados. Uma falha no treinamento da memória pode impedir a inicialização. É necessário salvar o trabalho em andamento antes dos testes. Antes de gravar na BIOS, é preciso verificar os valores-alvo e consultar o procedimento de recuperação da placa-mãe.
 
 <a id="mcp"></a>
 
 ## 🤖 Ajuste com IA via MCP
 
-A partir da versão 4.1.0, o aplicativo permite que a IA controle o overclock via MCP. Com o [RyzenPboStudio-MCP](https://github.com/lengmo23/RyzenPboStudio-MCP), agentes de IA como Claude Code, Codex e Cursor podem ler os sensores, executar testes de estabilidade, ajustar CO / CS / PBO e preencher os valores-alvo da memória para você.
+Desde a versão 4.1.0, o aplicativo admite o controle de overclock via MCP. Com o [RyzenPboStudio-MCP](https://github.com/lengmo23/RyzenPboStudio-MCP), agentes de IA como Claude Code, Codex e Cursor podem ler os sensores, executar testes de estabilidade, ajustar CO / CS / PBO e preencher os valores-alvo da memória.
 
-1. **Instalar**: envie este texto a um agente de IA que possa executar comandos no seu PC, e ele instala tudo sozinho. Para instalar manualmente, baixe o pacote em [Releases](https://github.com/lengmo23/RyzenPboStudio-MCP/releases/latest) e siga o [guia de instalação (em inglês)](https://github.com/lengmo23/RyzenPboStudio-MCP/blob/main/docs/installation.md).
+1. Para a **instalação automática**, um agente de IA com permissão para executar comandos locais pode usar a instrução a seguir. A instalação manual utiliza o pacote disponível em [Releases](https://github.com/lengmo23/RyzenPboStudio-MCP/releases/latest) e segue as etapas do [guia de instalação (em inglês)](https://github.com/lengmo23/RyzenPboStudio-MCP/blob/main/docs/installation.md).
 
    ```text
-   Instale o RyzenPboStudio-MCP para mim seguindo o guia de instalação do repositório: https://github.com/lengmo23/RyzenPboStudio-MCP
+   Instale o RyzenPboStudio-MCP conforme o guia de instalação do repositório https://github.com/lengmo23/RyzenPboStudio-MCP
    ```
 
-2. **Permitir acesso**: ative **Configurações → Controle MCP** no aplicativo e reinicie o agente.
-3. **Começar**: diga ao agente o que você quer, por exemplo “Mostre o estado atual da minha CPU”, “Faça overclock da minha CPU” ou “Faça overclock da minha memória”.
+2. A **autorização de acesso** requer a ativação de **Configurações → Controle MCP** no aplicativo e a reinicialização do agente.
+3. As **operações disponíveis** incluem a consulta ao estado atual da CPU e o overclock da CPU e da memória.
 
-O controle MCP vem desativado por padrão e só aceita conexões deste PC. Cada gravação reduz CO ou CS em no máximo `5`, e os valores de PBO têm limite. O alinhamento de tensão reduz o CO passo a passo e pode ir além disso. **Só você pode gravar as configurações de memória na BIOS.** Se um travamento interromper um teste iniciado pela IA, ele não é retomado sozinho: você escolhe entre continuar ou deixar com a IA.
+O controle MCP permanece desativado por padrão e aceita apenas conexões locais. Cada gravação pode reduzir o CO ou o CS em até `5`. Os valores de PBO têm limites máximos. O alinhamento de tensão reduz o CO em etapas e pode resultar em uma redução total maior. **Somente o usuário pode gravar os ajustes de memória na BIOS.** Se um travamento interromper um teste iniciado pela IA, o aplicativo aguarda a decisão do usuário de retomar o teste ou devolver o controle ao agente.
 
 > [!IMPORTANT]
-> **A IA nem sempre está certa.** Os valores e as conclusões dela servem apenas de referência. Baseie-se na estabilidade real do seu PC nos testes de estresse e no uso diário. Se surgirem erros, telas azuis ou reinicializações, volte às últimas configurações estáveis e confira você mesmo cada valor antes de gravar as configurações de memória na BIOS.
+> **As recomendações da IA são apenas uma referência e podem conter erros.** A estabilidade deve ser verificada em testes de estresse e nos aplicativos de uso cotidiano. Em caso de erros, telas azuis ou reinicializações, é necessário restaurar a última configuração estável. O usuário deve revisar cada parâmetro de memória antes de gravar na BIOS.
 
-## ✨ Recursos
+<a id="pbo"></a>
 
-### Ajustes e monitoramento por núcleo
+## ✨ Ajuste por núcleo e monitoramento da CPU
 
-- **Ajustes do PBO** — Edite o CO por núcleo, PPT, TDC, EDC e Fmax quando disponível. No Ryzen 9000, o Curve Shaper (CS) oferece cinco faixas de frequência e três de temperatura. Os cartões de CO, CS e PBO podem ser abertos cada um em sua própria janela.
-- **Medição individual** — Leia frequência, frequência efetiva e Core VID de cada núcleo.
-- **Alinhamento de tensão** — **Recurso principal.** Compara tensões na mesma frequência com um núcleo de referência por CCD e preenche sugestões de CO no editor. Os valores não são salvos automaticamente; valide sempre a estabilidade do CO em testes de estresse após o alinhamento.
-- **Teste HTFmax e limites por núcleo** — Acompanhe o teto de frequência com o aumento da temperatura e limite cada núcleo separadamente.
+A página **Ajuste de PBO** permite comparar os núcleos sob a mesma carga. A barra superior mostra potência, corrente e temperatura. O painel de cada CCD exibe a frequência, a frequência efetiva (**EFF**), o valor do Curve Optimizer (**CO**) e o Core VID de cada núcleo.
 
-<table>
-<tr>
-<td width="50%" valign="top"><img src="../docs/images/htfmax-test.png" width="390" alt="Curva do teste HTFmax"><br><b>Teste HTFmax</b>: Acompanha o teto de frequência conforme a temperatura sobe, com modo somente registro e exportação CSV.</td>
-<td width="50%" valign="top"><img src="../docs/images/per-core-limit.png" width="390" alt="Limites de frequência por núcleo"><br><b>Limites por núcleo</b>: Calibra ou ajusta CPPC MaxPerf por núcleo em cada CCD, com aplicação opcional na inicialização.</td>
-</tr>
-</table>
+Os cartões inferiores permitem ajustar o CO por núcleo e alterar PPT, TDC, EDC e Fmax conforme o suporte do processador. Nos Ryzen 9000, o Curve Shaper (**CS**) permite definir compensações para cinco faixas de frequência e três faixas de temperatura. Cada cartão pode ser aberto em uma janela independente.
 
-#### As 5 etapas do alinhamento de tensão
+*As capturas de tela apresentam dados de exemplo. Cada imagem contém um link para a versão em tamanho original.*
 
-Depois de clicar no botão de alinhamento de tensão e escolher o CO inicial, o programa executa estas etapas automaticamente:
+[![Ajustes do PBO e monitoramento em tempo real](../docs/images/en/pbo-tuning.png)](../docs/images/en/pbo-tuning.png)
 
-1. **Definir o CO inicial**: Todos os núcleos recebem o mesmo CO inicial. O CS não muda.
-2. **Medição single-core**: A frequência e a tensão de cada núcleo são medidas. Em cada CCD, entre os núcleos de maior CPPC, o que precisa de menos tensão na mesma frequência vira o núcleo de referência.
-3. **Alinhamento de tensão**: As tensões são comparadas na mesma frequência. Nos núcleos mais de 5 mV acima da referência, o CO é reduzido passo a passo e o CCD é medido de novo após cada rodada, até 8 rodadas.
-4. **Alinhamento de frequência**: O CO de todo o CCD é reduzido em rodadas de 4 passos até a frequência parar de subir. Se o Fmax for atingido antes, são feitas mais 3 rodadas para baixar a tensão. Depois o CO sobe 2 passos a partir do menor valor medido corretamente. Todos os núcleos são medidos de novo, e os que ficam mais de 15 MHz abaixo do mais rápido recebem ajuste fino. Mudanças sem ganho são desfeitas.
-5. **Realinhamento de tensão**: Cada passo de CO altera a tensão de forma diferente em cada núcleo, por isso as tensões voltam a se afastar após a etapa 4. A etapa 3 é repetida com o CO reduzido, até 4 rodadas por CCD.
+<details>
+<summary>Teste HTFmax · Relação entre temperatura e limite de frequência</summary>
 
-Um núcleo com erro de cálculo volta ao último CO sem erros e deixa de ser reduzido. Se você interromper o processo, o CO daquele momento é mantido.
+[**HTFmax**](https://skatterbencher.com/2024/10/01/ryzen-9-9950x-htfmax/) (High-Temperature Fmax) é o limite da frequência de boost que, em alguns modelos Ryzen, diminui à medida que a temperatura da CPU aumenta. Na curva simulada, **Freq Limit** permanece abaixo de **Fmax** a partir de aproximadamente 64 °C. O aplicativo usa esse ponto para estimar a temperatura de início da limitação.
 
-### Testes de estresse por núcleo ou CCD
+A opção **Freq Limit** exibe o gráfico da frequência máxima em função da temperatura da CPU. O modo **Somente registrar** coleta as leituras sem aplicar carga adicional. A exportação em CSV permite comparar os resultados de diferentes testes.
 
-Teste todos os núcleos, uma seleção, um CCD ou cada CCD em sequência. Recomenda-se o modo **Sequencial**.
+[![Curva do teste HTFmax](../docs/images/en/htfmax-test.png)](../docs/images/en/htfmax-test.png)
+
+</details>
+
+<details>
+<summary>Limite por núcleo · Calibração e ajuste da frequência máxima</summary>
+
+A opção **Limite por núcleo**, ao lado do nome do CCD, permite calibrar a frequência-alvo do CCD ou fazer o ajuste fino do CPPC MaxPerf de cada núcleo. **Aplicar limite ao iniciar** reaplica os limites salvos no início da sessão do Windows.
+
+[![Limites de frequência por núcleo](../docs/images/en/per-core-limit.png)](../docs/images/en/per-core-limit.png)
+
+</details>
+
+<a id="alignment"></a>
+
+## ⚡ Medição por núcleo e alinhamento de tensão
+
+Em **Teste de estabilidade**, **Boost single-core** mede a frequência, a frequência efetiva e o Core VID com o CO atual. **Alinhar tensão** usa o CO inicial selecionado para reduzir as diferenças de tensão na mesma frequência. Durante o processo, o aplicativo altera o CO diretamente na CPU e, ao final, preenche o editor com os resultados. **É necessário verificar a estabilidade dos valores antes de salvá-los manualmente.**
+
+[![Botões de medição por núcleo e alinhamento de tensão à direita do teste de estabilidade](../docs/images/en/alignment-entry.png)](../docs/images/en/alignment-entry.png)
+
+### Procedimento de ajuste automático do CO
+
+1. **CO inicial**. O aplicativo atribui o mesmo CO inicial a todos os núcleos e mantém o CS inalterado. Se o CO inicial for negativo, antes ele mede a tensão padrão com CO 0 como base de comparação.
+2. **Medição por núcleo**. O aplicativo mede a frequência e a tensão de cada núcleo. Entre os núcleos com a maior pontuação CPPC de cada CCD, seleciona como referência o que exige a menor tensão na mesma frequência.
+3. **Alinhamento de tensão**. Para uma mesma frequência, o aplicativo reduz gradualmente o CO dos núcleos cuja tensão excede a referência em mais de 5 mV. Após cada rodada, repete a medição do CCD, até o limite de 8 rodadas.
+4. **Alinhamento de frequência**. O aplicativo reduz o CO de todo o CCD em 4 passos por rodada até que a frequência pare de aumentar. Se a frequência atingir o Fmax antes disso, o aplicativo executa mais 3 rodadas para reduzir a tensão. Em seguida, aumenta o CO em 2 passos a partir do menor valor medido sem erros. Após medir novamente todos os núcleos, ajusta os que estão mais de 15 MHz abaixo do mais rápido e reverte as alterações sem ganho de frequência.
+5. **Realinhamento de tensão**. O efeito de cada passo de CO sobre a tensão varia entre os núcleos. Para corrigir as diferenças após a etapa 4, o aplicativo repete a etapa 3 com o CO reduzido, até o limite de 4 rodadas por CCD.
+
+Em caso de erro de cálculo, o aplicativo restaura o último CO sem erros do núcleo afetado e suspende novas reduções nesse núcleo. A interrupção manual mantém o CO em vigor naquele momento.
+
+<details>
+<summary>Gráfico de alinhamento de tensão e tabela de resultados</summary>
+
+A opção **Gráfico** compara as medições padrão (CO 0) e finais do CCD selecionado. A faixa verde indica a margem de ±5 mV em relação ao núcleo de referência. No exemplo, seis dos outros sete núcleos ficaram nessa faixa. Um erro de cálculo interrompeu o ajuste do C05.
+
+[![Alinhamento por CCD com faixa de ±5 mV e CO por núcleo](../docs/images/en/voltage-alignment.png)](../docs/images/en/voltage-alignment.png)
+
+A **Tabela de resultados** mostra a frequência, a tensão, a diferença de tensão e o CO final de cada núcleo. O gráfico do último alinhamento concluído continua disponível durante o Boost single-core e após o cancelamento de um novo alinhamento.
+
+[![Medições por núcleo antes e depois do alinhamento de tensão, com CO final e status](../docs/images/en/alignment-table.png)](../docs/images/en/alignment-table.png)
+
+</details>
+
+<a id="stability"></a>
+
+## 🧪 Testes de estabilidade e estatísticas por núcleo
+
+O modo **Manual** verifica as configurações atuais e interrompe o teste em caso de erro, sem alterar o CO. No modo **Auto**, o aplicativo aumenta o CO dos núcleos afetados e repete o teste. Para o primeiro teste, recomenda-se a combinação de **Sequencial** e **Todos os núcleos**. Também é possível testar apenas os núcleos selecionados, um único CCD ou cada CCD por vez.
+
+Em **Por núcleo**, a linha selecionada mostra o horário, o teste e a rodada de cada alteração do CO. No exemplo, o C05 registrou quatro erros locais e um ajuste em grupo. Com cinco incrementos de `+2`, o CO passou de `−26` para `−16`. O símbolo `?` indica uma alteração sem confirmação.
+
+[![Estatísticas e histórico do CO do C05 no teste de estabilidade](../docs/images/en/stability-test.png)](../docs/images/en/stability-test.png)
+
+<details>
+<summary>Log de execução · Relação entre erros nas threads e ajustes do CO</summary>
+
+O horário indicado em **Por núcleo** permite localizar o evento correspondente no **Log de execução**. No exemplo, o y-cruncher registrou uma falha na thread lógica 10, que nessa CPU corresponde ao núcleo físico 05. O CO desse núcleo passou de `−26` para `−24`.
+
+[![Registro de execução e histórico](../docs/images/en/logging.png)](../docs/images/en/logging.png)
+
+</details>
+
+<details>
+<summary>Testes único, sequencial e combinado · Duração padrão</summary>
 
 | Modo | Execução e personalização | Plano padrão e tempo estimado |
 | --- | --- | --- |
-| **Individual** | Escolha 1 item entre os 8 testes de estresse do y-cruncher (`BKT`, `BBP`, `SFTv4`, `SNT`, `SVT`, `FFTv4`, `N63`, `VT3`) ou `YC018` (benchmark Pi 5b / 10b focado em memória, sempre todos os núcleos), com rodadas e duração personalizáveis. | `VT3` × 10 rodadas, 2 min/rodada (~20 min); `YC018` varia conforme o hardware |
-| **Sequencial (recomendado para iniciantes)** | Conclui todas as rodadas de cada teste em ordem; lista, rodadas e duração são personalizáveis. | `VT3` 20 rodadas → `BKT` 10 → `SVT` 10, 2 min/rodada (~80 min) |
-| **Combinado** | Executa os testes selecionados em sequência a cada rodada; testes, rodadas e duração são personalizáveis. | `VT3 → BKT → SVT` (2 min cada) × 10 rodadas (~6 min/rodada, ~60 min no total) |
+| **Teste único** | Seleção de 1 dos 8 testes de estresse do y-cruncher (`BKT`, `BBP`, `SFTv4`, `SNT`, `SVT`, `FFTv4`, `N63`, `VT3`) ou de `YC018` (benchmark Pi 5b / 10b com uso intensivo de memória, sempre em todos os núcleos). O número de rodadas e a duração são configuráveis. | `VT3` × 10 rodadas, 2 min/rodada (~20 min). A duração de `YC018` depende do hardware. |
+| **Sequencial (recomendado para o primeiro teste)** | O aplicativo conclui todas as rodadas de cada teste antes de iniciar o seguinte. A lista de testes, as rodadas e a duração são configuráveis. | `VT3` 20 rodadas → `BKT` 10 → `SVT` 10, 2 min/rodada (~80 min) |
+| **Combinado** | Cada rodada inclui todos os testes selecionados em sequência. A seleção de testes, as rodadas e a duração são configuráveis. | `VT3 → BKT → SVT` (2 min cada) × 10 rodadas (~6 min/rodada, ~60 min no total) |
 
-Estimativas para uma única seleção; o tempo real pode aumentar caso erros exijam novas tentativas. Ao testar os CCDs separadamente, cada um executa a sequência completa.
+As estimativas correspondem a uma única seleção de núcleos. Novas tentativas após erros podem prolongar o teste. Nos testes por CCD, a sequência completa se repete em cada CCD.
 
-#### Tratamento de erros e recuo automático do CO
+</details>
 
-Quando o y-cruncher relata um erro, o aplicativo mapeia a thread lógica com falha para o núcleo físico correspondente. No modo automático, apenas o CO dos núcleos físicos afetados recua pelo passo configurado, os demais permanecem inalterados e a rodada atual é executada novamente.
+<details>
+<summary>Correção automática do CO em caso de erro</summary>
+
+O aplicativo identifica o núcleo físico de cada thread lógica que falhou. O CO de cada núcleo afetado aumenta no máximo um passo por rodada. O passo padrão é `+2`, ajustável de `+1` a `+5`. O teste é interrompido se um núcleo com falha já estiver em `+30` ou se nenhum núcleo do grupo tiver margem para outro aumento.
 
 | Caso de falha | Modo manual | Modo automático |
 | --- | --- | --- |
-| Núcleo com falha identificado | Avisa e para sem alterar parâmetros | Recua apenas os núcleos físicos afetados (sem duplicar, uma vez por núcleo na rodada) |
-| O y-cruncher fecha sem identificar núcleo | Avisa e para sem alterar parâmetros | Recua apenas os núcleos no escopo do teste atual; os demais permanecem inalterados |
+| Núcleo com falha identificado | Notificação e interrupção sem alteração dos parâmetros | Aumento do CO apenas nos núcleos físicos afetados, uma vez por núcleo a cada rodada |
+| Encerramento inesperado do y-cruncher sem identificação do núcleo | Notificação e interrupção sem alteração dos parâmetros | Aumento do CO limitado aos núcleos incluídos no teste atual |
 
-O modo manual valida a estabilidade das configurações atuais; o modo automático converge o CO por núcleo automaticamente. O passo vai de `+1` a `+5` (padrão `+2`), com limite de `+30`; quando não há mais margem de recuo, o teste para automaticamente.
+</details>
 
-### Registros e retomada
+### Resultados e testes interrompidos
 
-O registro mostra threads com erro, núcleos físicos correspondentes e ajustes de CO. Os registros ficam em `logs\` e as configurações e o progresso em `profiles\`.
+Após a aprovação em todas as rodadas, os valores finais de CO ficam disponíveis em `profiles\final_offsets.txt`. O resultado abrange apenas as cargas testadas. Recomenda-se verificar a estabilidade nos aplicativos de uso cotidiano antes de ativar a aplicação automática do PBO na inicialização. O aplicativo salva os logs completos em `logs\` e as configurações e o progresso dos testes em `profiles\`.
 
-**Se ocorrer travamento do sistema ou queda de energia durante o teste, o aplicativo reinicia automaticamente após entrar no Windows e retoma a etapa interrompida.** Por padrão, a recuperação recua um passo em todos os slots de CO ativos; se você assumiu o controle manualmente, seus valores manuais são mantidos.
+Após um travamento ou uma queda de energia, o aplicativo pode retomar a etapa interrompida no próximo início de sessão do Windows. Por padrão, a recuperação aumenta o CO em um passo em **todos os núcleos habilitados**. Se o usuário assumiu o controle manual do CO durante a interrupção, o aplicativo mantém os valores definidos manualmente. A retomada de testes iniciados pela IA depende da decisão do usuário.
 
-<table>
-<tr>
-<td width="50%" valign="top"><img src="../docs/images/stability-test.png" width="390" alt="Modos do teste de estabilidade, escopo e opções de CO"><br><b>Teste de estabilidade</b>: Escolha testes individuais, sequenciais ou combinados, escopo de núcleos, medição individual e alinhamento de tensão.</td>
-<td width="50%" valign="top"><img src="../docs/images/logging.png" width="390" alt="Registro de execução e histórico"><br><b>Registro</b>: Registra cada rodada, threads com erro mapeadas para núcleos físicos e cada recuo automático de CO.</td>
-</tr>
-</table>
+<a id="ddr5"></a>
 
-### Overclock de memória DDR5
+## 💾 Overclock de memória DDR5
 
-Confira SPD, chips, temporizações JEDEC e perfis EXPO / XMP por slot. Use os valores do EXPO ou importe perfis deste aplicativo ou do Cat-girl memoryOC. Confira frequência, temporizações e tensões antes de exportar. Em desktops, preencher a partir do EXPO / XMP também define CPU VDDIO em 1,40 V: o perfil não traz esse valor, e o padrão de 1,10 V da placa-mãe pode impedir a inicialização.
+Em **OC de memória**, as colunas **Atual** e **Alvo** permitem comparar os valores antes de alterar a frequência, as temporizações, as tensões ou os parâmetros de sinal. Um traço indica que o valor-alvo é somente leitura. No exemplo, o tREFI exibe `65535` e não possui campo de edição.
 
-O botão **Gravar na BIOS** vem bloqueado por padrão e requer ativar o modo especialista nas configurações (além de suporte a `AMD_ACPI` na placa-mãe). Reinicie, aguarde o treinamento da memória e confira os valores. Consultar o SPD e editar metas dispensa o modo especialista.
+[![Overclock DDR5 valores atuais e metas](../docs/images/en/memory-oc.png)](../docs/images/en/memory-oc.png)
 
-#### Requisitos de alta tensão do PMIC
+<details>
+<summary>Detalhes SPD · Módulos e perfis de memória</summary>
 
-Clique no status de alta tensão ACPI acima de `DRAM VDD`. Basta atender a **uma** das condições para solicitar alta tensão via ACPI.
+A seleção de um slot exibe os chips de memória, as leituras do PMIC, as temporizações JEDEC e os perfis EXPO / XMP do módulo. A consulta ao SPD e a edição dos valores-alvo estão disponíveis mesmo com o modo avançado desativado.
 
-1. Indicador de alta tensão EXPO (`SPD[0x347] bit 0 = 1`).
+[![Detalhes SPD DDR5 por slot](../docs/images/en/spd-details.png)](../docs/images/en/spd-details.png)
+
+</details>
+
+Os valores-alvo podem ser carregados do EXPO / XMP ou importados de um perfil deste aplicativo ou do Cat-girl memoryOC. Após a revisão dos valores, a exportação do perfil permite conservar uma cópia. Em desktops, o carregamento do EXPO / XMP também preenche o campo CPU VDDIO com `1.40 V`. O perfil omite esse parâmetro e alguns sistemas podem não iniciar com a tensão padrão de `1.10 V` da placa-mãe.
+
+<details>
+<summary>Alta tensão DRAM ACPI · Limite de tensão e condições de desbloqueio</summary>
+
+A opção **Alta tensão DRAM ACPI**, acima de **DRAM VDD**, indica as condições atendidas pelo hardware. Basta atender a uma das condições a seguir para solicitar alta tensão via ACPI.
+
+1. O indicador de alta tensão do EXPO está ativo (`SPD[0x347] bit 0 = 1`).
 2. O PMIC consta na lista de permissões do AGESA APCB.
-3. Na BIOS, abra `AMD Overclocking → Onboard Voltage Control → VDDIO Voltage Control` e defina **as duas opções** `VDD Stepping Control` e `VDDQ Stepping Control` como `10 mV`.
+3. No menu da BIOS `AMD Overclocking → Onboard Voltage Control → VDDIO Voltage Control`, **as duas opções** `VDD Stepping Control` e `VDDQ Stepping Control` estão configuradas para `10 mV`.
+
+[![Requisitos de alta tensão ACPI](../docs/images/en/acpi-hv.png)](../docs/images/en/acpi-hv.png)
 
 > [!IMPORTANT]
-> **O desbloqueio não garante a aplicação da tensão.** Com a opção 3, um PMIC fora da lista do fabricante da placa-mãe pode rejeitar a solicitação. Após reiniciar, compare as leituras de `DRAM VDD` e `DRAM VDDQ` da placa com os valores definidos.
+> **O desbloqueio não garante a aplicação da tensão solicitada.** Com a opção 3, um PMIC fora da lista do fabricante da placa-mãe pode rejeitar a solicitação. Após a reinicialização, é necessário comparar as leituras de `DRAM VDD` e `DRAM VDDQ` da placa com os valores-alvo.
 >
-> Os limites de gravação de `1.65 V` em desktops e `1.50 V` em notebooks não são recomendações. Se a gravação falhar, consulte o [guia de alta tensão ACPI](https://lengmo23.github.io/RyzenPboStudio/en/#acpi-dram-high-voltage).
+> Os limites de gravação de `1.65 V` em desktops e `1.50 V` em notebooks não representam valores recomendados. O [guia de alta tensão ACPI](https://lengmo23.github.io/RyzenPboStudio/en/#acpi-dram-high-voltage) descreve o procedimento em caso de falha na gravação.
 
-<table>
-<tr>
-<td width="33%" valign="top"><img src="../docs/images/memory-oc.png" width="260" alt="Overclock DDR5 valores atuais e metas"><br><b>OC de memória</b>: Compare valores atuais e metas de frequência, temporizações, tensões e sinalização antes de gravar na BIOS.</td>
-<td width="33%" valign="top"><img src="../docs/images/spd-details.png" width="260" alt="Detalhes SPD DDR5 por slot"><br><b>Detalhes SPD</b>: Verifique chips, sensores PMIC, temporizações JEDEC e perfis EXPO / XMP por slot.</td>
-<td width="33%" valign="top"><img src="../docs/images/acpi-hv.png" width="260" alt="Requisitos de alta tensão ACPI"><br><b>Alta tensão ACPI</b>: Confira o teto de tensão ativo e o status das três condições de desbloqueio.</td>
-</tr>
-</table>
+</details>
 
-## Compatibilidade
+A opção **Gravar na BIOS** requer uma placa-mãe compatível com `AMD_ACPI` e a ativação de **Configurações → Modo avançado**. Cada valor-alvo deve ser revisado antes da confirmação. Após reiniciar o PC, é necessário aguardar o fim do treinamento da memória e comparar as leituras reais com os valores-alvo.
+
+## ✅ Compatibilidade
 
 Requer **Windows 10 / 11 x64** e privilégios de administrador. Os recursos disponíveis dependem da CPU, da placa-mãe e da BIOS, conforme detectados em tempo de execução.
 
-As PM Tables da maioria dos processadores Ryzen 5000 / 7000 / 9000 convencionais já são compatíveis. Caso certas plataformas móveis, modelos mais novos ou versões recentes de AGESA apresentem leituras ausentes ou incorretas de consumo, tensão ou frequência, envie os arquivos de `logs\` junto com sua CPU, placa-mãe e versão da BIOS pelo [GitHub Issues](https://github.com/lengmo23/RyzenPboStudio/issues) ou grupo QQ para adaptação. Você também pode anexar o CSV de **Log de execução → Exportar PM Table**.
+O aplicativo reconhece as PM Tables da maioria dos processadores Ryzen 5000 / 7000 / 9000. Em algumas plataformas móveis, modelos recentes ou versões novas do AGESA, as leituras de consumo, tensão ou frequência podem estar ausentes ou incorretas. Ao relatar essas ocorrências no [GitHub Issues](https://github.com/lengmo23/RyzenPboStudio/issues) ou no grupo do QQ, recomenda-se anexar os arquivos de `logs\` e informar os modelos da CPU e da placa-mãe e a versão da BIOS. O relatório também pode incluir o CSV gerado em **Log de execução → Exportar PM Table**.
 
 | Recurso | Ryzen 5000 · Zen 3 | Ryzen 7000 · Zen 4 | Ryzen 9000 · Zen 5 |
 | --- | :---: | :---: | :---: |
 | CO por núcleo, PPT / TDC / EDC | Sim | Sim | Sim |
-| Alterar Fmax | — | Sim | Sim |
+| Alteração do Fmax | — | Sim | Sim |
 | Curve Shaper | — | — | Sim |
-| Classificação CPPC | Ativar CPPC na BIOS | Sim | Sim |
+| Classificação CPPC | Requer CPPC habilitado na BIOS | Sim | Sim |
 
 <a id="qq-group"></a>
 
@@ -171,16 +229,29 @@ As PM Tables da maioria dos processadores Ryzen 5000 / 7000 / 9000 convencionais
 
 [![GitHub Issues](https://img.shields.io/badge/GitHub-Issues-181717?logo=github&logoColor=white)](https://github.com/lengmo23/RyzenPboStudio/issues) [![QQ 1132124359](<https://img.shields.io/badge/QQ-1132124359-12B7F5?logo=qq&logoColor=white>)](https://qm.qq.com/q/H6Pdg4hcS6)
 
-Relate erros ou sugira recursos em [GitHub Issues](https://github.com/lengmo23/RyzenPboStudio/issues). Para tirar dúvidas e compartilhar ajustes e resultados, entre no grupo [QQ **1132124359**](https://qm.qq.com/q/H6Pdg4hcS6) ou procure o número do grupo no QQ.
+O [GitHub Issues](https://github.com/lengmo23/RyzenPboStudio/issues) centraliza os relatos de erros e as sugestões de recursos. O grupo [QQ **1132124359**](https://qm.qq.com/q/H6Pdg4hcS6) é destinado a dúvidas técnicas e ao compartilhamento de ajustes e resultados de testes. Também é possível localizar o grupo pelo número no QQ.
 
-Informe a versão do aplicativo, CPU, placa-mãe, versão da BIOS e passos para reproduzir o problema. Oculte dados pessoais em capturas e registros.
+### Relato de problemas e informações de diagnóstico
 
-## 🔧 Compilar a partir do código-fonte
+Envie as informações disponíveis sobre a falha pelo [formulário de relato de problemas em inglês](https://github.com/lengmo23/RyzenPboStudio/issues/new?template=bug_report.yml). Marque como desconhecidos os dados que não puder confirmar.
+
+- **Ambiente de execução** — Versões do aplicativo e do Windows, modelo e Stepping da CPU, modelo da placa-mãe e versões da BIOS e do AGESA.
+- **Configuração atual** — CO, CS, Fmax, PPT, TDC, EDC, Scalar, BCLK e parâmetros de memória relevantes.
+- **Descrição da falha** — Etapas para reproduzi-la, resultado esperado e resultado observado, data, horário e frequência das ocorrências.
+- **Anexos de diagnóstico** — Capturas de tela relevantes, log completo da falha ou do teste, mensagens de erro originais e rastreamentos de pilha das exceções.
+- **Problemas de monitoramento ou compatibilidade** — Se disponível, anexe o CSV gerado em **Log de execução → Exportar PM Table**.
+- **Problemas nos testes de estabilidade** — Plano de testes, núcleos incluídos, estatísticas por núcleo e histórico de correções do CO após as falhas.
+
+Nos **relatos com auxílio de IA**, o agente deve reunir e organizar os dados de diagnóstico disponíveis, as mensagens de erro originais e o contexto de cada ocorrência. Deve listar as etapas da investigação e os resultados das verificações, distinguindo as observações e medições das hipóteses.
+
+Antes do envio, revise o texto e os anexos e remova dados pessoais, números de série dos dispositivos, nomes de usuário e outras informações sensíveis. O agente de IA deve apresentar todo o conteúdo ao usuário e obter sua confirmação antes de carregar arquivos ou enviar o relato.
+
+## 🔧 Compilação a partir do código-fonte
 
 <details>
 <summary>.NET 8 SDK · PowerShell</summary>
 
-Execute no PowerShell na raiz do repositório.
+O comando a seguir deve ser executado no PowerShell a partir da raiz do repositório.
 
 ```powershell
 dotnet publish .\RyzenPboStudio\RyzenPboStudio.csproj -c Release -r win-x64 `
@@ -188,7 +259,7 @@ dotnet publish .\RyzenPboStudio\RyzenPboStudio.csproj -c Release -r win-x64 `
   -o .\publish
 ```
 
-A saída em `publish\` requer .NET 8 Desktop Runtime. A compilação copia os itens disponíveis na raiz (`y-cruncher v0.8.7.9547b\`, `PawnIO_setup.exe`, `dram-presets\`) e ignora os ausentes. Baixe uma versão publicada para obter todas as ferramentas.
+A versão gerada em `publish\` requer o .NET 8 Desktop Runtime. A compilação copia os recursos disponíveis na raiz do repositório (`y-cruncher v0.8.7.9547b\`, `PawnIO_setup.exe`, `dram-presets\`) e ignora os ausentes. Os pacotes de instalação publicados incluem todas as ferramentas.
 
 </details>
 
@@ -208,7 +279,7 @@ Desenvolvido por [@lengmo23](https://github.com/lengmo23) ([冷漠OC](https://v.
 
 ## ⭐ Histórico de estrelas
 
-Se o AMD Ryzen PBO Studio economizou seu tempo, dê uma estrela no [GitHub](https://github.com/lengmo23/RyzenPboStudio) para ajudar outros usuários Ryzen a encontrá-lo.
+O gráfico apresenta a evolução do número de estrelas do repositório do AMD Ryzen PBO Studio no [GitHub](https://github.com/lengmo23/RyzenPboStudio).
 
 <a href="https://www.star-history.com/#lengmo23/RyzenPboStudio&Date">
   <picture>
@@ -217,6 +288,14 @@ Se o AMD Ryzen PBO Studio economizou seu tempo, dê uma estrela no [GitHub](http
   </picture>
 </a>
 
+<a id="attribution"></a>
+
 ## 📄 Licença
 
-Copyright © 2026 [@lengmo23](https://github.com/lengmo23). Distribuído sob [GPL-3.0](../LICENSE) sem garantia. Componentes de terceiros mantêm suas próprias licenças. Consulte os [avisos de terceiros](../THIRD-PARTY-NOTICES.txt).
+Copyright © 2026 [@lengmo23](https://github.com/lengmo23). Distribuído sob a licença [GPL-3.0](../LICENSE), sem garantia. Os componentes de terceiros mantêm as licenças especificadas nos [avisos de terceiros](../THIRD-PARTY-NOTICES.txt).
+
+Preserve os avisos de licença e de ausência de garantia e inclua o texto integral da GPL-3.0. Distribua as versões modificadas sob a GPL-3.0 e informe em destaque que você modificou o software e em que data. Se oferecer executáveis para download, inclua na mesma página um link para obter o código-fonte completo correspondente à versão distribuída, sem custo adicional.
+
+Sugerimos incluir um crédito como este na janela “Sobre” ou nas notas da versão.
+
+> Este software é baseado no [AMD Ryzen PBO Studio](https://github.com/lengmo23/RyzenPboStudio), desenvolvido por [@lengmo23](https://github.com/lengmo23) (冷漠OC).

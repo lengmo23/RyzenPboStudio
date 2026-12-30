@@ -64,10 +64,10 @@
       </section>
 
       <figure class="screenshot">
-        <a href="../images/pbo-tuning.png" aria-label="View the full-size PBO Tuning screenshot">
-          <img src="../images/pbo-tuning.png" alt="AMD Ryzen PBO Studio's PBO Tuning page, with live monitoring grouped by CCD above the CO, Curve Shaper, PBO settings, and run log panels." width="1803" height="1003">
+        <a href="../images/en/pbo-tuning.png" aria-label="View the full-size PBO Tuning screenshot">
+          <img src="../images/en/pbo-tuning.png" alt="AMD Ryzen PBO Studio's PBO Tuning page, with live monitoring grouped by CCD above the CO, Curve Shaper, PBO settings, and run log panels." width="1420" height="790">
         </a>
-        <figcaption>The PBO Tuning page in the Simplified Chinese interface. The screenshots show one example system.</figcaption>
+        <figcaption>PBO Tuning in the English interface. The screenshots use simulated readings and example settings.</figcaption>
       </figure>
 
       <section class="chapter" id="install" aria-labelledby="install-title">
@@ -90,7 +90,7 @@
               <tr><th scope="row">Curve Optimizer</th><td>Yes</td><td>Yes</td><td>Yes</td></tr>
               <tr><th scope="row">Curve Shaper</th><td>—</td><td>—</td><td>Yes</td></tr>
               <tr><th scope="row">PPT / EDC / TDC</th><td>Yes</td><td>Yes</td><td>Yes</td></tr>
-              <tr><th scope="row">Adjust FMax</th><td>—</td><td>Yes</td><td>Yes</td></tr>
+              <tr><th scope="row">Adjust Fmax</th><td>—</td><td>Yes</td><td>Yes</td></tr>
               <tr><th scope="row">CPPC core ranking</th><td>Enable CPPC in BIOS</td><td>Yes</td><td>Yes</td></tr>
             </tbody>
           </table>
@@ -116,34 +116,35 @@
         <p><strong>System Overview</strong> in the sidebar shows the CPU, memory capacity, live FCLK and UCLK, motherboard model, BIOS and AGESA versions, GPU and driver, and Windows version. The <strong>System Overview</strong> card shows the topology below the CPU name as <code>x CCD / x CCX / x PHY CORES</code>. The physical core count excludes fused-off cores and cores disabled in the BIOS. The live monitor appears at the top of <strong>PBO Tuning</strong>, <strong>Stability Test</strong>, and <strong>Run Log</strong>. It collapses on <strong>Memory OC</strong>.</p>
         <dl class="specs">
           <div><dt>Power, current, and temperature</dt><dd>Current readings and limits for PPT (package power), TDC (sustained current), EDC (peak current), and THM (temperature).</dd></div>
-          <div><dt>Voltage and frequency</dt><dd>TEL, VID, Vdroop, FMax, <strong>Freq Limit</strong>, and BCLK. Systems with asynchronous base clocks show BCLK and BCLK2 separately. <strong>Freq Limit</strong> shows the current global frequency limit reported by the SMU, based on a 100 MHz BCLK. When HTFmax (High-Temperature Fmax) is active, the column is labeled <strong>HTFmax</strong> in amber.</dd></div>
+          <div><dt>Voltage and frequency</dt><dd>TEL, VID, Vdroop, Fmax, <strong>Freq Limit</strong>, and BCLK. Systems with asynchronous base clocks show BCLK and BCLK2 separately. <strong>Freq Limit</strong> shows the current global frequency limit reported by the SMU, based on a 100 MHz BCLK. When HTFmax (High-Temperature Fmax) is active, the column is labeled <strong>HTFmax</strong> in amber.</dd></div>
           <div><dt>CCD and per-core readings</dt><dd>Each CCD shows average utilization and hotspot temperature. Each core shows its CPPC rank (gold marker for first, silver for second), frequency, effective frequency (EFF), CO, and Core VID.</dd></div>
         </dl>
         <p>Use <strong>EFF</strong> to see a core's effective frequency during a test. If CPPC rankings are blank on Ryzen 5000, check whether CPPC is enabled in BIOS.</p>
 
         <h3 id="htfmax-test">HTFmax Test</h3>
         <figure class="screenshot chapter-shot">
-          <a href="../images/htfmax-test.png" aria-label="View the full-size screenshot of HTFmax Test">
-            <img src="../images/htfmax-test.png" alt="HTFmax Test" width="1803" height="1003" loading="lazy">
+          <a href="../images/en/htfmax-test.png" aria-label="View the full-size screenshot of HTFmax Test">
+            <img src="../images/en/htfmax-test.png" alt="HTFmax Test" width="1420" height="790" loading="lazy">
           </a>
         </figure>
         <ul>
           <li>Click the <strong>Freq Limit</strong> column to open the <strong>HTFmax Test</strong> window.</li>
           <li><strong>Start test</strong> applies a load to all threads, ramping it linearly from 0% to 100% over 4 minutes while recording the Tctl and frequency limit curves. The test ends at the temperature limit, a temperature plateau, or the time limit. When HTFmax engagement is detected, the test shows its temperature under <strong>HTFmax onset</strong>.</li>
+          <li>The load starts after the first valid temperature and frequency-limit readings. HTFmax stops if readings become invalid or the monitor stops reporting.</li>
           <li><strong>Watch only</strong> records the curves without applying a load. It is the only mode available during a stress test or single-core measurement.</li>
           <li>Click <strong>Export CSV</strong> to export the results.</li>
         </ul>
 
         <h3 id="per-core-limit">Per-Core Limit</h3>
         <figure class="screenshot chapter-shot">
-          <a href="../images/per-core-limit.png" aria-label="View the full-size screenshot of Per-Core Limit">
-            <img src="../images/per-core-limit.png" alt="Per-Core Limit" width="1803" height="1003" loading="lazy">
+          <a href="../images/en/per-core-limit.png" aria-label="View the full-size screenshot of Per-Core Limit">
+            <img src="../images/en/per-core-limit.png" alt="Per-Core Limit" width="1420" height="790" loading="lazy">
           </a>
         </figure>
         <ul>
           <li>Click <strong>Per-Core Limit</strong> next to a CCD card title to set that CCD's maximum frequency through CPPC MaxPerf. Enable <strong>Apply limit at startup</strong> to apply the saved limits automatically at startup.</li>
           <li>On Zen 4 / Zen 5, enable PSS Support (CPPC) in the BIOS. The button is grayed out when PSS Support is disabled.</li>
-          <li>After <strong>PBO Apply</strong> or <strong>Apply PBO at startup</strong> writes FMax / PPT, each thread's CPPC MaxPerf is restored to its pre-write value, including any frequency limits set by the motherboard.</li>
+          <li>After <strong>PBO Apply</strong> or <strong>Apply PBO at startup</strong> writes Fmax / PPT, each thread's CPPC MaxPerf is restored to its pre-write value, including any frequency limits set by the motherboard.</li>
         </ul>
       </section>
 
@@ -160,11 +161,11 @@
         <p>Starting in v4.1.0, the CO, CS, and PBO cards can each be opened in a separate window and put back at any time. CO, CS, and PBO cannot be applied while a single-core measurement or Voltage Alignment is running.</p>
 
         <h3 id="limits">Frequency, power, current, and Scalar</h3>
-        <p>At the bottom of the page, set FMax (MHz), PPT (W), EDC (A), TDC (A), and PBO Scalar (1X–10X), then click <strong>Apply</strong> on the same row. FMax and Scalar availability depends on the CPU and firmware. The program records FMax, PPT, EDC, and TDC when a test starts or you apply the limits manually, so it can restore them when resuming a test.</p>
+        <p>At the bottom of the page, set Fmax (MHz), PPT (W), EDC (A), TDC (A), and PBO Scalar (1X–10X), then click <strong>Apply</strong> on the same row. Fmax and Scalar availability depends on the CPU and firmware. The program records Fmax, PPT, EDC, and TDC when a test starts or you apply the limits manually, so it can restore them when resuming a test.</p>
 
         <h3 id="boot-apply">Apply PBO at startup</h3>
-        <p>After passing a stability test, save a CO profile matching the current CPU's core count and save a CS profile if needed. Then turn on <strong>Apply PBO at startup</strong> in the sidebar. At each Windows sign-in, the program applies the saved CO and supported CS values, along with the last FMax, PPT, EDC, and TDC limits applied on the PBO page. It writes only limits that differ from the current values and retains the firmware's Scalar setting.</p>
-        <p>Starting in v4.1.1, <strong>Apply PBO at startup</strong> also covers sleep and hibernation. If CO, CS, or PBO values were reset when the PC wakes up, the program applies them again.</p>
+        <p>After passing a stability test, save a CO profile matching the current CPU's core count and save a CS profile if needed. Then turn on <strong>Apply PBO at startup</strong> in the sidebar. At each Windows sign-in, the program applies the saved CO and supported CS values, along with the last Fmax, PPT, EDC, and TDC limits applied on the PBO page. It writes only limits that differ from the current values and retains the firmware's Scalar setting.</p>
+        <p>With <strong>Apply PBO at startup</strong> enabled, the app compares each core’s CO before and after sleep. It restores saved values only on cores confirmed to have reset. Manual values that survived sleep stay in place. Turning the switch off cancels a pending restore. The app skips automatic Curve Shaper writes if it cannot read the current values or they already match.</p>
         <p>If the system restarts unexpectedly soon after applying settings at startup, the program skips the next startup apply. Check <strong>Run Log</strong> for the reason and review your saved settings.</p>
 
         <h3 id="pbo-bios">Write PBO settings to BIOS</h3>
@@ -175,10 +176,10 @@
       <section class="chapter" id="testing" aria-labelledby="testing-title">
         <h2 id="testing-title">Stability testing</h2>
         <figure class="screenshot chapter-shot">
-          <a href="../images/stability-test.png" aria-label="View the full-size Stability Test screenshot">
-            <img src="../images/stability-test.png" alt="The Stability Test page shows test settings on the left and per-core voltage alignment results and a summary on the right." width="1420" height="790" loading="lazy">
+          <a href="../images/en/stability-test.png" aria-label="View the full-size Stability Test screenshot">
+            <img src="../images/en/stability-test.png" alt="Core stats during a stability test. C05 has four core errors and one group backoff, taking its CO from −26 to −16." width="1420" height="790" loading="lazy">
           </a>
-          <figcaption>On <strong>Stability Test</strong>, choose a test plan, CO adjustment mode, and core scope, then click <strong>Start</strong>.</figcaption>
+          <figcaption>Choose a plan, a CO adjustment mode and a core scope on <strong>Stability Test</strong>, then click <strong>Start</strong>. The <strong>Core stats</strong> tab shows results by CCD.</figcaption>
         </figure>
 
         <h3 id="test-plans">y-cruncher test plans</h3>
@@ -198,6 +199,15 @@
         </dl>
         <p>After all rounds pass, <strong>Run Log</strong> shows the final CO and available Curve Shaper data. <code>profiles\final_offsets.txt</code> records the test plan, scope, and passing per-core CO values. After a single-CCD test passes, run an all-core test to validate the full configuration.</p>
 
+        <h3 id="core-stats">Core stats and CO history</h3>
+        <p>Select a row in <strong>Core stats</strong> to see the test, round, time and CO for each change. Use the CCD buttons at the top right to switch chiplets. If the history contains more than five steps, use the arrows or the mouse wheel to change pages.</p>
+        <dl class="specs">
+          <div><dt>Core errors</dt><dd>y-cruncher identified this physical core. Multiple failing threads on the same core count once per round.</dd></div>
+          <div><dt>Group steps</dt><dd>When y-cruncher crashes without identifying a core, the program backs off the current test group. Recovery after a system crash can also cause a group step. A core counts a step only if its CO increased.</dd></div>
+          <div><dt>CO backed off</dt><dd>The sum of confirmed increases, excluding manual edits. A question mark flags an unconfirmed write.</dd></div>
+        </dl>
+        <p>In the example, C05 had four core errors and one group backoff. Five steps of +2 raised its CO from −26 to −16. The passed-round count applies to the current settings, test and core scope.</p>
+
         <h3 id="measure">Single Core Boost and Voltage Alignment</h3>
         <p>Both tools are on the right side of <strong>Stability Test</strong> and require AVX2 and FMA. Stop any running stress test before starting a measurement.</p>
         <dl class="specs">
@@ -207,13 +217,23 @@
         <p>Starting in v4.0.5, you can set a custom starting CO in the Voltage Alignment window even at the standard CPU base clock. The result table and log show per-core measurements and alignment status, and starting in v4.1.1 also the frequencies before and after alignment. Click <strong>Stop</strong> to end the run.</p>
         <h4 id="align-steps">The five steps of Voltage Alignment</h4>
         <ol>
-          <li><strong>Same starting CO</strong> Sets every core to the same starting CO. CS stays unchanged.</li>
+          <li><strong>Same starting CO</strong> Sets every core to the same starting CO. CS stays unchanged. Starting in v4.1.2, a negative starting CO is preceded by a default voltage measurement at CO 0, which provides the readings to compare against.</li>
           <li><strong>Single-core measurement</strong> Measures the frequency and voltage of each core. Among the cores with the highest CPPC rank in each CCD, the one with the lowest voltage at the same frequency becomes the reference core.</li>
           <li><strong>Voltage alignment</strong> Lowers CO step by step on cores more than 5 mV above the reference core at the same frequency, and measures the CCD again after each round, up to 8 rounds.</li>
-          <li><strong>Frequency alignment</strong> Lowers CO for the whole CCD, 4 at a time, until the frequency stops rising. If FMax is reached first, it is lowered for 3 more rounds to reduce the voltage. CO is then raised by 2 from the lowest value that measured correctly, and cores with a lower frequency are fine-tuned.</li>
+          <li><strong>Frequency alignment</strong> Lowers CO for the whole CCD, 4 at a time, until the frequency stops rising. If Fmax is reached first, it is lowered for 3 more rounds to reduce the voltage. CO is then raised by 2 from the lowest value that measured correctly, and cores with a lower frequency are fine-tuned.</li>
           <li><strong>Voltage re-alignment</strong> Aligns the voltages again at the lowered CO, up to 4 rounds per CCD.</li>
         </ol>
         <p>The 3 extra rounds in step 4 and all of step 5 are available starting in v4.1.1. A core with computation errors returns to its last CO that measured correctly and is not lowered further. Always run a stress test afterwards.</p>
+
+        <h3 id="alignment-chart">Voltage alignment chart</h3>
+        <p>After alignment finishes, open <strong>Stability Test → Voltage Align</strong> and click <strong>Chart</strong> at the top right. The separate window keeps the latest completed alignment in the current session. Single Core Boost and cancelled or failed runs leave that chart available.</p>
+        <figure class="screenshot chapter-shot">
+          <a href="../images/en/voltage-alignment.png" aria-label="Open full-size screenshot · A separate window compares single-core frequency and voltage offset at equal frequency, with final CO and status for each core.">
+            <img src="../images/en/voltage-alignment.png" alt="A separate window compares single-core frequency and voltage offset at equal frequency, with final CO and status for each core." width="1180" height="574" loading="lazy">
+          </a>
+          <figcaption>Hollow dots show default readings (CO 0) and solid dots show final readings. The green band marks the ±5 mV target. Switch to the <a href="../images/en/alignment-table.png">result table</a> for individual readings.</figcaption>
+        </figure>
+        <p>Each CCD has its own reference core. Here C00 is the reference and six of the seven other cores are aligned. A computation error stopped further adjustments to C05. The chart distinguishes intentionally low voltage from overshoot and flags error stops. A dash replaces the aligned count if the reference measurement is invalid.</p>
 
         <h3 id="memory-test">YC018 and memory validation</h3>
         <p>YC018 is a memory-intensive Pi benchmark available as a single test. It selects 2.5, 5, or 10 billion digits based on installed memory and uses all cores. The round count sets the number of runs. YC018 ignores the duration and core scope settings. To isolate memory changes, keep CO fixed, choose <strong>Manual</strong>, confirm the live frequency and timings after restarting, then validate with suitable memory stability tests.</p>
@@ -222,8 +242,8 @@
       <section class="chapter" id="memory" aria-labelledby="memory-title">
         <h2 id="memory-title">Memory overclocking</h2>
         <figure class="screenshot chapter-shot">
-          <a href="../images/memory-oc.png" aria-label="View the full-size Memory OC screenshot">
-            <img src="../images/memory-oc.png" alt="The Memory OC page shows SPD information and profile controls above the voltage, DRAM timing, and signal control panels." width="1803" height="1003" loading="lazy">
+          <a href="../images/en/memory-oc.png" aria-label="View the full-size Memory OC screenshot">
+            <img src="../images/en/memory-oc.png" alt="The Memory OC page shows SPD information and profile controls above the voltage, DRAM timing, and signal control panels." width="1420" height="790" loading="lazy">
           </a>
           <figcaption><strong>Memory OC</strong> displays current and target values side by side. Blue text marks pending changes.</figcaption>
         </figure>
@@ -244,8 +264,8 @@
         <h3 id="spd-details">SPD Details</h3>
         <p><strong>SPD Details</strong> shows the full DDR5 SPD decode for each slot. It covers <strong>Module &amp; DRAM IC</strong> (module and chip manufacturers, part number, production date, serial number, organization, row and column bit widths, and SPD Hub), <strong>PMIC &amp; Sensors</strong> (PMIC chip, live temperature, live power, current limit, and shutdown temperature threshold), <strong>JEDEC Base Timings</strong>, and <strong>EXPO / XMP Profiles</strong>. Choose <strong>Copy Full Report</strong> or <strong>Export Full TXT</strong>.</p>
         <figure class="screenshot chapter-shot">
-          <a href="../images/spd-details.png" aria-label="View the full-size screenshot of SPD Details">
-            <img src="../images/spd-details.png" alt="SPD Details" width="1803" height="1003" loading="lazy">
+          <a href="../images/en/spd-details.png" aria-label="View the full-size screenshot of SPD Details">
+            <img src="../images/en/spd-details.png" alt="SPD Details" width="1420" height="790" loading="lazy">
           </a>
         </figure>
 
@@ -264,8 +284,8 @@
           </li>
         </ol>
         <figure class="screenshot chapter-shot">
-          <a href="../images/acpi-hv.png" aria-label="View the full-size screenshot of ACPI DRAM high voltage unlock conditions">
-            <img src="../images/acpi-hv.png" alt="ACPI DRAM high voltage unlock conditions" width="1803" height="1003" loading="lazy">
+          <a href="../images/en/acpi-hv.png" aria-label="View the full-size screenshot of ACPI DRAM high voltage unlock conditions">
+            <img src="../images/en/acpi-hv.png" alt="ACPI DRAM high voltage unlock conditions" width="1420" height="790" loading="lazy">
           </a>
         </figure>
 
@@ -286,6 +306,7 @@
           <li>Review the result, restart your computer, and give it time to complete memory training. Settings that were written and read back correctly stay highlighted until the program closes. Open the program again to check live frequency and timings, then run a stability test.</li>
         </ol>
         <p>The maximum writable <strong>DRAM VDD / VDDQ</strong> is <code>1.65 V</code> on desktops and <code>1.50 V</code> on laptops. When <strong>ACPI DRAM High Voltage</strong> shows <strong>Limited</strong>, the target voltage is still written. The voltage applied after a restart depends on the memory PMIC and motherboard. If it falls short of the target, reset the motherboard BIOS (or restore the AMD Overclocking voltage settings to <code>Auto</code>), then set the voltage manually in the motherboard BIOS.</p>
+        <p>Stress tests and measurements are blocked during a BIOS write. The result lists the number submitted, how many matched on readback, which differed and which could not be read. Verify the actual settings after restart and memory training.</p>
         <p>If the write fails partway through, some settings may already have been written. Review <strong>Run Log</strong> and the values read back from firmware before deciding how to recover.</p>
       </section>
 
@@ -304,7 +325,7 @@
         <dl class="specs">
           <div><dt>Connection</dt><dd><strong>MCP control</strong> is off by default and accepts connections from this PC only. The program remembers the switch, and you can turn it off in Settings at any time.</dd></div>
           <div><dt>CO / CS</dt><dd>Each write lowers CO or CS by at most <code>5</code>. Voltage Alignment lowers CO step by step and can go further.</dd></div>
-          <div><dt>PBO</dt><dd>FMax, PPT, EDC, and TDC are capped.</dd></div>
+          <div><dt>PBO</dt><dd>Fmax, PPT, EDC, and TDC are capped.</dd></div>
           <div><dt>Memory</dt><dd>AI can only fill in targets. You review the memory settings and write them to the BIOS yourself.</dd></div>
         </dl>
         <aside class="notice">
@@ -317,6 +338,12 @@
         <h2 id="recovery-title">Logs and recovery</h2>
         <h3 id="logs">Find logs and configuration files</h3>
         <p><strong>Run Log</strong> shows the full log, also mirrored on the right side of <strong>PBO Tuning</strong>. It records y-cruncher rounds, timings and speeds, failing-core mappings, CO backoffs, and BIOS writes. Starting in v4.0.5, you can export the full log from the <strong>Run Log</strong> page. Starting in v4.1.0, <strong>Export PM Table</strong> samples the PM table at idle and under load and saves it as CSV. It takes about 35 seconds and helps when reporting wrong readings. <strong>Clear log</strong> clears the displayed log. Files in <code>logs\</code> remain available.</p>
+        <figure class="screenshot chapter-shot">
+          <a href="../images/en/logging.png" aria-label="Open full-size screenshot · Run Log with single-core measurements, a failing logical thread and a CO backoff.">
+            <img src="../images/en/logging.png" alt="Run Log with single-core measurements, a failing logical thread and a CO backoff." width="1420" height="790" loading="lazy">
+          </a>
+          <figcaption>Match timestamps and core numbers with CO history in Core stats to inspect the events around a change.</figcaption>
+        </figure>
         <dl class="specs">
           <div><dt><code>logs\</code></dt><dd>Application sessions, y-cruncher output, exported PM tables, and firmware commands and responses in <code>acpi-command-trace.jsonl</code>.</dd></div>
           <div><dt><code>profiles\</code></dt><dd>CO and CS profiles, test plans and results, write history, recovery state, program settings, and memory BIOS backups.</dd></div>
@@ -387,7 +414,9 @@
         <a href="#boot-apply">Apply PBO at startup</a>
         <a href="#pbo-bios">Write PBO to BIOS</a>
         <a href="#test-plans">y-cruncher test plans</a>
+        <a href="#core-stats">Core stats</a>
         <a href="#measure">Single Core Boost &amp; Voltage Alignment</a>
+        <a href="#alignment-chart">Voltage alignment chart</a>
         <a href="#spd-details">SPD Details</a>
         <a href="#acpi-dram-high-voltage">ACPI DRAM High Voltage</a>
         <a href="#targets">SPD &amp; target values</a>
