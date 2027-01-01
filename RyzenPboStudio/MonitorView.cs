@@ -699,13 +699,15 @@ internal sealed class MonitorView : UserControl
             }
 
             // Global frequency limit, shown unscaled (100 MHz BCLK reference) like Fmax and HWiNFO.
-            double freqLimit = 0, htfCap = 0;
-            bool htfLimit = false;
-            if (ptLayout is { FreqLimitIdx: >= 0 } fll && ptSnap is { } flt && flt.Length > fll.FreqLimitIdx
-                && flt[fll.FreqLimitIdx] is >= 0.2f and <= 7.5f)
+            double freqLimit = 0, ccd1Limit = 0, htfCap = 0;
+            bool htfLimit = false, htfTest = false, htfOnsetByCap = false;
+            if (ptLayout is { } fll && ptSnap is { } flt && fll.ReadFreqLimits(flt) is { Limit: > 0 } read)
             {
-                freqLimit = flt[fll.FreqLimitIdx] * 1000.0;
+                (freqLimit, ccd1Limit) = read;
                 int htfIdx = RyzenSmu.HtfCapIdx(ptVersion, fll.FreqLimitIdx);
+                htfTest = htfIdx >= 0;
+                // On Strix Halo the power cap is far below the HTF cap under full load, so the limit itself shows no onset.
+                htfOnsetByCap = fll.Ccd1FreqLimitIdx >= 0;
                 htfLimit = RyzenSmu.IsHtfLimiting(flt, fll.FreqLimitIdx, htfIdx);
                 if (htfIdx >= 0 && flt.Length > htfIdx && flt[htfIdx] is >= 0.2f and <= 7.5f) htfCap = flt[htfIdx] * 1000.0;
             }
@@ -815,7 +817,7 @@ internal sealed class MonitorView : UserControl
                     i, i / (int)coresPerCcd, R(fFreq[i], 0), R(fEff[i], 0), R(fVolt[i], 3), double.IsFinite(fOcc[i]) ? Math.Round(fOcc[i], 1) : 0)).ToList(),
                 fTemp.Select(t => R(t, 1)).ToList(), R(tctl, 1), R(thmLimit, 0),
                 R(pptCurrent, 1), R(pptLimit, 0), R(tdcCurrent, 1), R(tdcLimit, 0), R(edcCurrent, 1), R(edcLimit, 0),
-                R(peakVid, 3), R(telVolt, 3), R(fmaxCur, 0), R(freqLimit, 0), htfLimit, R(htfCap, 0), R(curBclk, 2), R(fclk, 0), R(uclk, 0),
+                R(peakVid, 3), R(telVolt, 3), R(fmaxCur, 0), R(Math.Max(freqLimit, ccd1Limit), 0), htfLimit, R(htfCap, 0), R(curBclk, 2), R(fclk, 0), R(uclk, 0),
                 edcEstimate is float estimate ? R(estimate, 1) : null);
             _latest = sample;
             Sampled?.Invoke(sample);
@@ -834,9 +836,9 @@ internal sealed class MonitorView : UserControl
                         tdcCurrent, tdcLimit,
                         edcCurrent, edcLimit, edcEstimate,
                         pptCurrent, pptLimit,
-                        fmaxCur, freqLimit, htfLimit);
+                        fmaxCur, freqLimit, ccd1Limit, htfLimit, htfTest);
                     // A display fallback must not mask loss of the sensor used by the heating test.
-                    if (freqLimit > 0) HtfSampled?.Invoke(new HtfSample(smnTctl, fmaxCur, freqLimit, htfCap, htfLimit, thmLimit));
+                    if (htfTest) HtfSampled?.Invoke(new HtfSample(smnTctl, fmaxCur, freqLimit, htfCap, htfLimit, thmLimit, htfOnsetByCap));
                     if (limits != null && !CppcLimit.GuardPaused && !quiet)
                         for (int c = 0; c < limits.Length; c++) ShowLimit(c, limits[c], plan, peaks[c]);
                     for (uint c = 0; c < ccds; c++)
@@ -866,14 +868,15 @@ internal sealed class KpiTelemetryStrip : Control
     private float? _edcEstimate;
     private int _thmLim, _pptLim, _tdcLim, _edcLim;
     private uint _fmax;
-    private double _freqLimit;
+    private double _freqLimit, _ccd1Limit;
+    private bool _htfTest;
     private bool _htfLimit;
     private readonly ToolTip _tip = new() { AutoPopDelay = 12000, InitialDelay = 350, ReshowDelay = 120 };
     private Rectangle _limRect, _edcRect;
     private bool _limHover, _edcHover;
     private string _tipText = "";
 
-    /// <summary>Raised when the Freq Limit column is clicked while it shows a value.</summary>
+    /// <summary>Raised when the Freq Limit column is clicked on a CPU with a known HTFmax cap.</summary>
     public event Action? FreqLimitClick;
 
     private Font? _lblFont;
@@ -930,7 +933,7 @@ internal sealed class KpiTelemetryStrip : Control
         float tdcCur, int tdcLim,
         float edcCur, int edcLim, float? edcEstimate,
         float pptCur, int pptLim,
-        uint fmax, double freqLimit, bool htfLimit)
+        uint fmax, double freqLimit, double ccd1Limit, bool htfLimit, bool htfTest)
     {
         _bclk = bclk;
         _bclkPll = bclkPll;
@@ -948,7 +951,9 @@ internal sealed class KpiTelemetryStrip : Control
         _pptLim = pptLim;
         _fmax = fmax;
         _freqLimit = freqLimit;
+        _ccd1Limit = ccd1Limit;
         _htfLimit = htfLimit;
+        _htfTest = htfTest;
         if (_limHover || _edcHover) RefreshLimitTip();
         Invalidate();
     }
@@ -960,9 +965,10 @@ internal sealed class KpiTelemetryStrip : Control
             text = L.T("EDC estimated from core activity") + $"\nPM Table · {_edcCur:F1} A";
         else if (_limHover && _freqLimit > 0)
         {
-            string limit = L.F("Current CPU frequency limit: {0} MHz @ 100 MHz BCLK", _freqLimit.ToString("F0"));
+            string limit = L.F("Current CPU frequency limit: {0} MHz @ 100 MHz BCLK",
+                _ccd1Limit > 0 ? $"CCD0 {_freqLimit:F0} / CCD1 {_ccd1Limit:F0}" : _freqLimit.ToString("F0"));
             text = _htfLimit ? L.T("High-Temperature Fmax active") + "\n" + limit
-                             : limit + "\n" + L.T("Some CPU models have an HTFmax limit");
+                 : _htfTest ? limit + "\n" + L.T("Some CPU models have an HTFmax limit") : limit;
         }
         if (text == _tipText) return;
         _tipText = text;
@@ -974,7 +980,7 @@ internal sealed class KpiTelemetryStrip : Control
         base.OnMouseMove(e);
         bool hover = _limRect.Contains(e.Location);
         bool edc = _edcRect.Contains(e.Location);
-        Cursor = hover && _freqLimit > 0 ? Cursors.Hand : Cursors.Default;
+        Cursor = hover && _htfTest ? Cursors.Hand : Cursors.Default;
         if (hover == _limHover && edc == _edcHover) return;
         _limHover = hover;
         _edcHover = edc;
@@ -984,7 +990,7 @@ internal sealed class KpiTelemetryStrip : Control
     protected override void OnMouseClick(MouseEventArgs e)
     {
         base.OnMouseClick(e);
-        if (e.Button == MouseButtons.Left && _freqLimit > 0 && _limRect.Contains(e.Location)) FreqLimitClick?.Invoke();
+        if (e.Button == MouseButtons.Left && _htfTest && _limRect.Contains(e.Location)) FreqLimitClick?.Invoke();
     }
 
     protected override void OnMouseLeave(EventArgs e)
@@ -1122,8 +1128,9 @@ internal sealed class KpiTelemetryStrip : Control
                                     TextRenderer.MeasureText(g, "0.000 / 0.000 V", _valFont, Size.Empty, lblFlags).Width);
         int rightColW = Math.Max(TextRenderer.MeasureText(g, "0000 MHz", _valFont, Size.Empty, lblFlags).Width,
                                  TextRenderer.MeasureText(g, "Freq Limit", _lblFont, Size.Empty, lblFlags).Width) + 2;
+        int limColW = _ccd1Limit > 0 ? TextRenderer.MeasureText(g, "0000 / 0000", _valFont, Size.Empty, lblFlags).Width + 2 : rightColW;
         int rightColGap = (int)Math.Round(12 * s);
-        int rightContentW = rightColW * 2 + rightColGap;
+        int rightContentW = rightColW + rightColGap + limColW;
         int leftEnd = card.Left + padX + leftContentW;
         int gap = Math.Max((int)Math.Round(8 * s), (card.Right - padX - rightContentW - leftEnd) / 2);
         int splitX = Math.Min(leftEnd + gap, card.Right - padX - rightContentW);
@@ -1152,7 +1159,7 @@ internal sealed class KpiTelemetryStrip : Control
         string voltText = $"{(_telVolt > 0 ? _telVolt.ToString("F3") : "--")} / {(_peakVid > 0 ? _peakVid.ToString("F3") : "--")} V";
         TextRenderer.DrawText(g, voltText, _valFont, new Rectangle(card.Left + padX, botY, leftW, botH), Theme.TextHi, leftFlags);
 
-        // Right: Fmax ceiling, then the SMU's global frequency limit
+        // Right: Fmax ceiling, then the SMU's frequency limit, one per CCD where they differ
         int rightX = Math.Min(splitX + gap, card.Right - padX - rightContentW);
         int rightW = Math.Max(10, Math.Min(rightColW, card.Right - padX - rightX));
         TextRenderer.DrawText(g, "Fmax", _lblFont, new Rectangle(rightX, topY, rightW, topH), Theme.TextLo, leftFlags);
@@ -1175,7 +1182,7 @@ internal sealed class KpiTelemetryStrip : Control
         }
         else
             TextRenderer.DrawText(g, "Freq Limit", _lblFont, new Rectangle(limX, topY, limW, topH), Theme.TextLo, lblFlags);
-        string limText = _freqLimit > 0 ? $"{_freqLimit:F0} MHz" : "--";
+        string limText = _freqLimit <= 0 ? "--" : _ccd1Limit > 0 ? $"{_freqLimit:F0} / {_ccd1Limit:F0}" : $"{_freqLimit:F0} MHz";
         TextRenderer.DrawText(g, limText, _valFont, new Rectangle(limX, botY, limW, botH), _htfLimit ? Theme.Warn : Theme.TextHi, leftFlags);
     }
 

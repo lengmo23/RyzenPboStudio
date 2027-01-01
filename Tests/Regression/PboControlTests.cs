@@ -20,11 +20,12 @@ internal static class PboControlTests
         var zen3 = new Zen3Settings();
         var zen4 = new Zen4Settings();
         var zen5 = new Zen5Settings();
+        var rembrandt = new APUSettings1_Rembrandt();
         var mobile = new APUSettings1_Phoenix();
         var halo = ZenStates.Core.GetMaintainedSettings.GetByType(ZenStates.Core.Cpu.CodeName.StrixHalo);
         var point = ZenStates.Core.GetMaintainedSettings.GetByType(ZenStates.Core.Cpu.CodeName.StrixPoint);
-        Check.That(halo.Rsmu.SMU_MSG_GetDldoPsmMargin == 0 && point.Rsmu.SMU_MSG_GetDldoPsmMargin == 0xAF,
-                   "Strix Halo cannot use the Strix Point getter that reports +525 on every core");
+        Check.That(halo.Rsmu.SMU_MSG_GetDldoPsmMargin == 0x60 && point.Rsmu.SMU_MSG_GetDldoPsmMargin == 0xAF,
+                   "Strix Halo has its own CO getter; the Strix Point one reports +525 on every core");
         Check.That(halo.Mp1Smu.SMU_MSG_SetDldoPsmMargin == 0x4B &&
                    new[] { "ppt", "tdc", "edc", "fmax", "scalar" }.All(key => RyzenSmu.SupportsPbo(halo, key)),
                    "Strix Halo retains its separate CO setter and PBO commands");
@@ -33,8 +34,11 @@ internal static class PboControlTests
                    "Strix Halo does not inherit desktop Curve Shaper commands");
         Check.That(!RyzenSmu.SupportsPbo(zen3, "fmax") && RyzenSmu.SupportsPbo(zen3, "tdc")
             && RyzenSmu.SupportsPbo(zen4, "fmax") && RyzenSmu.SupportsPbo(zen5, "scalar"), "desktop message capabilities");
-        Check.That(RyzenSmu.SupportsPbo(mobile, "fmax") && !RyzenSmu.SupportsPbo(new APUSettings1_Cezanne(), "fmax"),
-                   "mobile features depend on the mailbox");
+        Check.That(!RyzenSmu.SupportsPbo(rembrandt, "fmax") && rembrandt.Rsmu.SMU_MSG_GetBoostLimitFrequency == 0x42
+                   && new[] { "ppt", "tdc", "edc" }.All(key => RyzenSmu.SupportsPbo(rembrandt, key)),
+                   "Rembrandt keeps Fmax readback and power limits without Fmax writes");
+        Check.That(RyzenSmu.SupportsPbo(mobile, "fmax") && mobile.Rsmu.SMU_MSG_SetBoostLimitFrequencyAllCores == 0x47
+                   && !RyzenSmu.SupportsPbo(new APUSettings1_Cezanne(), "fmax"), "Phoenix retains Fmax writes and Cezanne has none");
         mobile.Rsmu.SMU_MSG_SetEDCVDDLimit = 0;
         Check.That(RyzenSmu.SupportsPbo(mobile, "edc"), "MP1-only EDC");
         mobile.Mp1Smu.SMU_MSG_SetEDCVDDLimit = 0;

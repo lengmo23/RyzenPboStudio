@@ -5,8 +5,9 @@ using System.Text.RegularExpressions;
 
 namespace RyzenPboStudio;
 
-/// <summary>One monitor poll round of HTFmax readings; MHz values are at the 100 MHz BCLK reference.</summary>
-internal readonly record struct HtfSample(float Tctl, double Fmax, double Limit, double HtfCap, bool Htf, int ThmLimit);
+/// <summary>One monitor poll round of HTFmax readings; MHz values are at the 100 MHz BCLK reference.
+/// OnsetByCap reads the onset from HtfCap where another cap holds Limit down under load.</summary>
+internal readonly record struct HtfSample(float Tctl, double Fmax, double Limit, double HtfCap, bool Htf, int ThmLimit, bool OnsetByCap = false);
 
 /// <summary>HTFmax test window. Start runs a synthetic load on every logical CPU and raises its duty cycle linearly
 /// from 0 to 100 %, and ends at the temperature limit, a plateau or a time cap; Watch only records without load.
@@ -23,7 +24,7 @@ internal static class HtfTestDialog
 
     private enum Phase { Idle, Heating, Watching }
 
-    private sealed record Rec(double Sec, HtfSample S);
+    internal sealed record Rec(double Sec, HtfSample S);
 
     /// <summary>One load per logical CPU at 0 %, with the duty windows spread over their period.</summary>
     private static List<SyntheticLoad> StartLoads(CancellationToken ct)
@@ -73,8 +74,10 @@ internal static class HtfTestDialog
     {
         if (records.Count == 0) return;
         var (onset, minLim, minAt) = HtfChart.Summary(records);
+        string found = records[^1].S.OnsetByCap ? "HTFmax test: onset ≈ {0} °C, lowest HTFmax {1} MHz at {2} °C"
+                                                : "HTFmax test: onset ≈ {0} °C, lowest Freq Limit {1} MHz at {2} °C";
         Log.Write(onset is { } t
-            ? L.F("HTFmax test: onset ≈ {0} °C, lowest Freq Limit {1} MHz at {2} °C", t, minLim.ToString("F0"), minAt.ToString("F0"))
+            ? L.F(found, t, minLim.ToString("F0"), minAt.ToString("F0"))
             : L.F("HTFmax test: no HTFmax limit seen, highest Tctl {0} °C", records.Max(r => r.S.Tctl).ToString("F1")));
     }
 
@@ -408,7 +411,7 @@ internal static class HtfTestDialog
     /// overshoot at the Fmax knee), raw samples as faint dots, Fmax as a dashed line and the HTFmax onset marked.
     /// Points every 5 °C are marked on the curve; while idle they can be picked with the mouse to read their values. Drawn from the
     /// current size, so it follows DPI and window-zoom scaling.</summary>
-    private sealed class HtfChart : Control
+    internal sealed class HtfChart : Control
     {
         private const float DesignH = 280f;
         private static readonly Color LimitColor = Theme.Telemetry, CapColor = Theme.Warn, FmaxColor = Theme.TextLo;
@@ -444,7 +447,7 @@ internal static class HtfTestDialog
             var bins = Bins(records);
             if (bins.Count == 0) return new();
             var (lim, cap) = Curves(bins);
-            int? onset = Onset(bins, records[^1].S.Fmax);
+            int? onset = Onset(bins, records[^1].S);
             return Points(bins[0].T, bins[^1].T, onset).Select(t => (t, lim.Eval(t), CapAt(cap, t), t == onset)).ToList();
         }
         private int? _onset;
@@ -656,23 +659,26 @@ internal static class HtfTestDialog
 
         /// <summary>First bucket from which Freq Limit stays below Fmax for good (no bucket after it is back at Fmax),
         /// provided it ends clearly below Fmax; earlier dips that return to Fmax are fluctuation, not the onset.</summary>
-        private static int? Onset(List<Bin> bins, double fmax)
+        private static int? Onset(List<Bin> bins, HtfSample last)
         {
+            if (last.OnsetByCap) bins = bins.Where(b => b.Cap > 0).ToList();
             if (bins.Count == 0) return null;
-            if (fmax <= 0) fmax = bins.Max(b => b.Raw);
-            if (bins[^1].Raw > fmax - OnsetDropMHz) return null;
+            double Value(Bin b) => last.OnsetByCap ? b.Cap : b.Raw;
+            double fmax = last.Fmax > 0 ? last.Fmax : bins.Max(Value);
+            if (Value(bins[^1]) > fmax - OnsetDropMHz) return null;
             int i = bins.Count - 1;
-            while (i > 0 && bins[i - 1].Raw <= fmax - OnsetTolMHz) i--;
+            while (i > 0 && Value(bins[i - 1]) <= fmax - OnsetTolMHz) i--;
             return bins[i].T;
         }
 
-        /// <summary>HTFmax onset, and the lowest fitted Freq Limit with its Tctl.</summary>
+        /// <summary>HTFmax onset, and the lowest fitted value of the curve it is read from with its Tctl.</summary>
         public static (int? Onset, double MinLimit, double MinAt) Summary(List<Rec> records)
         {
             var bins = Bins(records);
             if (bins.Count == 0) return (null, 0, 0);
-            var min = bins.MinBy(b => b.Limit)!;
-            return (Onset(bins, records[^1].S.Fmax), min.Limit, min.T);
+            var last = records[^1].S;
+            var (min, at) = bins.Select(b => (last.OnsetByCap && b.Cap > 0 ? b.Cap : b.Limit, b.T)).Min();
+            return (Onset(bins, last), min, at);
         }
 
         protected override void OnMouseMove(MouseEventArgs e)
@@ -815,7 +821,7 @@ internal static class HtfTestDialog
             if (capCurve != null) Series(capCurve, CapColor, 2f, DashStyle.Dot, false);
             Series(limCurve, LimitColor, 2.5f, DashStyle.Solid, true);
 
-            _onset = Onset(bins, fmax);
+            _onset = Onset(bins, _records[^1].S);
             if (_onset is { } on)
             {
                 using var pen = new Pen(CapColor, Math.Max(1f, s)) { DashStyle = DashStyle.Dash };
@@ -832,7 +838,8 @@ internal static class HtfTestDialog
             using (var hole = new SolidBrush(Theme.Surface))
                 foreach (int t in _points)
                 {
-                    float px = X(t), py = Y(limCurve.Eval(t)), r = 3.5f * s;
+                    double v = _records[^1].S.OnsetByCap && CapAt(capCurve, t) is { } mark ? mark : limCurve.Eval(t);
+                    float px = X(t), py = Y(v), r = 3.5f * s;
                     g.FillEllipse(hole, px - r, py - r, 2 * r, 2 * r);
                     g.DrawEllipse(t == _onset ? onsetRing : ring, px - r, py - r, 2 * r, 2 * r);
                 }

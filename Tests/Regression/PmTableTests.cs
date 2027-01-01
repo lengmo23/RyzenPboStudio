@@ -470,6 +470,21 @@ internal static class PmTableTests
                    "Strix Halo VDD EDC is six floats after its limit");
         Check.That(lay.ReadTemperature(t, version, 0) == t[719] && lay.ReadTemperature(t, version, 68) == 68,
                    "Strix Halo package temperature backs up a missing SMN reading");
+        Check.That(lay.FreqLimitIdx == 66 && RyzenSmu.HtfCapIdx(version, 66) == 75 && RyzenSmu.HtfCapIdx(0x640107, 66) < 0,
+                   "Strix Halo CCD0 frequency limit and HTFmax cap");
+        bool Limiting(float limit, float htf, float power)
+        {
+            for (int i = 67; i <= 80; i++) t[i] = 5.15f;
+            (t[66], t[75], t[78]) = (limit, htf, power);
+            return RyzenSmu.IsHtfLimiting(t, 66, 75);
+        }
+        Check.That(Limiting(5.104f, 5.104f, 5.15f) && !Limiting(4.344f, 5.019f, 4.344f) && !Limiting(5.15f, 5.15f, 5.15f)
+                   && !Limiting(4.841f, 5.15f, 5.15f), "Strix Halo HTFmax is told apart from a power limit and the idle limit");
+        t[66] = 4.841f; t[81] = 5.05f;
+        Check.That(lay.ReadFreqLimits(t) is { Limit: > 4840.9 and < 4841.1, Ccd1: > 5049.9 and < 5050.1 }, "CCD1 can be allowed more than CCD0");
+        t[81] = 0;
+        Check.That(lay.ReadFreqLimits(t) is { Limit: > 4840, Ccd1: 0 } && new RyzenSmu.PtLayout().ReadFreqLimits(t) == (0, 0),
+                   "missing frequency limits read as zero");
         Check.That(lay.ReadCpuRail(t) == (1.15f, 1.14f) && lay.ReadCpuRail(t, 8) == null,
                    "a sleeping CCD cannot borrow the other CCD's supply");
         t[200] = 1.23f; t[201] = 1.12f;

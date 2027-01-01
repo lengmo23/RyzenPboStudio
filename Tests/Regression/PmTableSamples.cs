@@ -252,6 +252,12 @@ internal static class PmTableSamples
                        $"{name} expected VID/FREQ {volt}/{freq}, got {layout.PerCoreVoltIdx}/{layout.PerCoreFreqIdx}");
             if (strixHalo)
             {
+                // Each CCD stays at or below its own limit and its busy cores run at it.
+                foreach (var (ccd, limit) in new[] { (0, 66), (1, 81) })
+                    for (int i = ccd * 8; i < ccd * 8 + 8; i++)
+                        Check.That(t[freq + i] <= t[limit] + 0.01f && (t[freq + 2 * slots + i] < 100 || t[limit] - t[freq + i] < 0.01f),
+                                   $"{name} slot {i} stays at or below its CCD limit");
+                Check.That(layout.ReadFreqLimits(t) == (t[66] * 1000.0, t[81] * 1000.0), $"{name} frequency limit per CCD");
                 int peak = name.EndsWith("core15_med") ? 200 : 205;
                 Check.That(layout.ReadCpuRail(t) == (t[peak], t[peak + 1]), $"{name} peak VID and paired TEL");
                 if (name.Contains("_core"))

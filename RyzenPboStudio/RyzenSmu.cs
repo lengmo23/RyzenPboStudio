@@ -438,6 +438,7 @@ internal static class RyzenSmu
         public int PerCoreVoltIdx = -1; // Per-core voltage segment; -1 when absent.
         public int PerCoreFreqIdx { get; private set; } = -1; // Only valid for the current frame.
         public int FreqLimitIdx = -1; // Global frequency limit (HWiNFO "Frequency Limit - Global"); -1 when absent.
+        public int Ccd1FreqLimitIdx = -1; // Set when each CCD has its own limit; FreqLimitIdx is then CCD0 only.
 
         private (int Volt, int Freq) _confirmed = (-1, -1), _pending = (-1, -1);
         private int _misses;
@@ -455,6 +456,13 @@ internal static class RyzenSmu
             var first = Rail(CpuVidIdx);
             var second = Rail(Ccd1VidIdx);
             return first == null || second?.Vid > first.Value.Vid ? second : first;
+        }
+
+        /// <summary>Frequency limits in MHz at 100 MHz BCLK, zero when absent. Ccd1 is set only when CCDs are limited separately.</summary>
+        internal (double Limit, double Ccd1) ReadFreqLimits(float[] t)
+        {
+            double Mhz(int i) => i >= 0 && i < t.Length && IsPtFreq(t[i]) ? t[i] * 1000.0 : 0;
+            return (Mhz(FreqLimitIdx), Mhz(Ccd1FreqLimitIdx));
         }
 
         internal float ReadTemperature(float[] t, uint version, float smn)
@@ -787,12 +795,13 @@ internal static class RyzenSmu
         return -1;
     }
 
-    /// <summary>Index of the HTF (high-temperature Fmax) cap inside [27..38], the cap the global limit follows
-    /// as temperature rises; -1 for other table versions.</summary>
+    /// <summary>Index of the HTF (high-temperature Fmax) cap, the cap the frequency limit follows as temperature
+    /// rises; -1 for other table versions. It sits inside [27..38], or [67..80] for CCD0 of Strix Halo.</summary>
     internal static int HtfCapIdx(uint tableVersion, int freqLimitIdx) => (tableVersion >> 16) switch
     {
         0x62 => 33, // Zen5 Granite Ridge
         0x54 => freqLimitIdx == 275 ? 36 : 37, // Zen4 Dragon Range : Raphael
+        0x64 when tableVersion == StrixHaloTable => 75,
         _ => -1,
     };
 
@@ -804,7 +813,8 @@ internal static class RyzenSmu
     {
         if (globalIdx < 0 || htfIdx < 0 || t.Length <= globalIdx) return false;
         float htf = t[htfIdx], level = 0;
-        for (int i = 27; i <= 38; i++)
+        var (first, last) = htfIdx == 75 ? (67, 80) : (27, 38);
+        for (int i = first; i <= last; i++)
             if (i != htfIdx && t[i] is >= 0.2f and <= 7.5f) level = Math.Max(level, t[i]);
         return htf is >= 0.2f and <= 7.5f && level > 0
             && htf < level - 0.025f && Math.Abs(t[globalIdx] - htf) <= 0.010f;
@@ -948,6 +958,7 @@ internal static class RyzenSmu
             PptLimitIdx = 2, PptCurrentIdx = 3, TdcLimitIdx = 12, TdcCurrentIdx = 13,
             EdcLimitIdx = 36, EdcCurrentIdx = 42, ThmLimitIdx = 18,
             CpuVidIdx = 205, CpuTelIdx = 206, Ccd1VidIdx = 200,
+            FreqLimitIdx = 66, Ccd1FreqLimitIdx = 81,
         };
     }
 

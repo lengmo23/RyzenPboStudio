@@ -10,6 +10,19 @@ internal static class SafetyTests
             Check.That(!HtfTestDialog.Usable(sample with { Tctl = t }), "invalid temperature stops heating");
         Check.That(!HtfTestDialog.Usable(sample with { Limit = 0 }) &&
                    !HtfTestDialog.Usable(sample with { Limit = double.NaN }), "a missing limit is not a sample");
+        // Strix Halo under full load: power holds the limit near 4.4 GHz while the cap falls by about 10 MHz per °C.
+        foreach (var (fmax, onset) in new[] { (5150, 76), (5350, 56) })
+        {
+            var ramp = Enumerable.Range(45, 50).Select(c => new HtfTestDialog.Rec(c, new HtfSample(c, fmax, c < 50 ? fmax : 4400,
+                Math.Min(fmax, 5894 - 9.935 * c), false, 97, OnsetByCap: true))).ToList();
+            var got = HtfTestDialog.HtfChart.Summary(ramp);
+            Check.That(got.Onset is { } at && Math.Abs(at - onset) <= 1 && Math.Abs(got.MinLimit - 4960) < 15 && got.MinAt == 94,
+                       $"HTFmax onset with Fmax {fmax} ignores the power limit: {got}");
+            Check.That(HtfTestDialog.HtfChart.Summary(ramp.Select(r => r with { S = r.S with { HtfCap = fmax } }).ToList()).Onset == null,
+                       "a power limit alone is not HTFmax");
+            var desktop = ramp.Select(r => r with { S = r.S with { Limit = r.S.HtfCap, OnsetByCap = false } }).ToList();
+            Check.That(HtfTestDialog.HtfChart.Summary(desktop).Onset is { } same && Math.Abs(same - onset) <= 1, "desktop onset still follows Freq Limit");
+        }
         Check.That(HtfTestDialog.NextDuty(1, null, 1000) == 0, "wait for the first fresh sample");
         Check.That(HtfTestDialog.NextDuty(240, null, 1000) == null, "never ramp to full with no data");
         Check.That(HtfTestDialog.NextDuty(240, 210, 1000) == null, "lost telemetry aborts before the time limit");
