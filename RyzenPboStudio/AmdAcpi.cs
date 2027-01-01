@@ -223,6 +223,20 @@ internal static class AmdAcpi
         return (min, max, step);
     }
 
+    internal static long? ReadCoMax()
+    {
+        try
+        {
+            using var guard = new AodMutexGuard();
+            lock (RyzenSmu.IoLock)
+            {
+                using var mo = OpenAod(out _);
+                return QuerySignedOrUnsignedRange(mo, CmdCo, signed: false).Max;
+            }
+        }
+        catch { return null; }
+    }
+
     private static bool InRange(long v, long min, long max, long step) =>
         step > 0 && min <= max && v >= min && v <= max && (v - min) % step == 0;
 

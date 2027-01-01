@@ -44,8 +44,7 @@ internal sealed partial class MainForm
     {
         var (co, pbo, cs) = AiGuard.PlanProfile(p);
         RequireReady();
-        var offsets = CoProfile.Load().Offsets;
-        if (co) for (int i = 0; i < _coSlotCount && i < offsets.Count; i++) SetCell(i, offsets[i]);
+        if (co) LoadCoProfile();
         if (pbo && PboJournal.ReadLastSaved() is { } limits)
         {
             static void Fill(PboLimitBox box, decimal? value)

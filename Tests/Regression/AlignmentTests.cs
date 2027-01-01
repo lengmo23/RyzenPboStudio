@@ -1,9 +1,12 @@
+using CodeName = ZenStates.Core.Cpu.CodeName;
+
 namespace RyzenPboStudio;
 
 internal static class AlignmentTests
 {
     public static void Run()
     {
+        CoLimits();
         using var cancelled = new CancellationTokenSource();
         cancelled.Cancel();
         int writes = 0;
@@ -70,6 +73,32 @@ internal static class AlignmentTests
         var individual = Search([], 3, (s, co, count) => s == 3 && count == 1 && co == -24);
         Check.That(individual.Realign?.SetEquals([3]) == true && individual.Writes.Last()[3] == -20,
                    "per-core error undoes both pending steps before voltage realignment");
+    }
+
+    private static void CoLimits()
+    {
+        foreach (var cpu in new[] { CodeName.Vermeer, CodeName.Cezanne, CodeName.Rembrandt, CodeName.Chagall, CodeName.Milan })
+            Check.That(new long?[] { null, 0, 10, 30, 50, 60 }.All(max => VoltageAlign.GenerationCoMin(cpu, max) == -30),
+                       $"{cpu} keeps the fixed CO minimum");
+        foreach (var cpu in new[] { CodeName.Raphael, CodeName.GraniteRidge, CodeName.Phoenix, CodeName.KrackanPoint, CodeName.StrixPoint, CodeName.StrixHalo })
+            foreach (var (max, expected) in new (long?, int)[] { (30, -30), (50, -50), (60, -50), (0, -50), (null, -50), (1, -1), (-1, -50) })
+                Check.That(VoltageAlign.GenerationCoMin(cpu, max) == expected, $"{cpu} CO minimum with BIOS Max {max}");
+
+        using var cell = new NumericUpDown { Minimum = -50, Maximum = Config.CoMax, Value = -42 };
+        using var other = new NumericUpDown { Minimum = -50, Maximum = Config.CoMax, Value = 5 };
+        MainForm.SetCoMinimum(cell, -30);
+        MainForm.SetCoMinimum(other, -30);
+        Check.That(cell.Value == -42 && cell.Minimum == -42 && other.Value == 5 && other.Minimum == -30 && other.Maximum == 30,
+                   "a late CO range preserves edits and only widens the affected cell");
+        MainForm.SetCoReading(other, -40);
+        Check.That(other.Value == -40 && other.Minimum == -40 && RyzenSmu.DecodeMargin(0xFFD8) == -40,
+                   "a CO below the editor minimum is shown as read");
+        cell.Minimum = -42;
+        other.Minimum = -40;
+        Check.That(MainForm.LoadCoValues([cell, other], [-48, -41], -30) && cell.Value == -30 && other.Value == -30,
+                   "saved CO values use the CPU limit even in widened cells");
+        Check.That(!MainForm.LoadCoValues([cell, other], [-25, 30], -30) && cell.Value == -25 && other.Value == 30,
+                   "valid saved CO values do not trigger a warning");
     }
 
     private static (List<int[]> Writes, HashSet<int>? Realign) Search(HashSet<int> stopped, int lagging,

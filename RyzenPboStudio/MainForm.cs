@@ -2461,7 +2461,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
     {
         var cell = new NumericUpDown
         {
-            Minimum = Config.CoMin,
+            Minimum = VoltageAlign.GenerationCoMin(),
             Maximum = Config.CoMax,
             Value = 0,
             Width = 58,
@@ -2473,6 +2473,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
             Anchor = AnchorStyles.None,   // centered in the row: its height follows the font, not the layout scale
             Margin = new Padding(0, 2, 0, 2),
         };
+        cell.ValueChanged += (_, _) => SetCoMinimum(cell, VoltageAlign.GenerationCoMin());
         DarkSpin.Apply(cell);
         return cell;
     }
@@ -2780,15 +2781,37 @@ internal sealed partial class MainForm : Form, IMessageFilter
     private void StepRange(int from, int to, int delta)
     {
         for (int i = from; i < to && i < _coCells.Count; i++)
-            SetCell(i, (int)_coCells[i].Value + delta);
+            SetCell(i, Math.Max((int)_coCells[i].Minimum, (int)_coCells[i].Value + delta));
     }
 
-    /// <summary>Clamps and sets one core’s CO input.</summary>
+    /// <summary>Sets one core’s CO input without clipping a lower CPU reading.</summary>
     private void SetCell(int i, int v)
     {
         if (i < 0 || i >= _coSlotCount || i >= _coCells.Count || !_coCells[i].Enabled) return;
-        var cell = _coCells[i];
-        cell.Value = Math.Clamp(v, (int)cell.Minimum, (int)cell.Maximum);
+        SetCoReading(_coCells[i], v);
+    }
+
+    // Raising Minimum also changes Value. Keep a lower reading or edit until the cell moves back into range.
+    internal static void SetCoMinimum(NumericUpDown cell, int minimum) =>
+        cell.Minimum = Math.Min(minimum, cell.Value);
+
+    internal static void SetCoReading(NumericUpDown cell, int value)
+    {
+        if (value < cell.Minimum) cell.Minimum = value;
+        cell.Value = Math.Min(value, cell.Maximum);
+    }
+
+    internal static bool LoadCoValues(IReadOnlyList<NumericUpDown> cells, IReadOnlyList<int> offsets, int minimum)
+    {
+        bool clamped = false;
+        for (int i = 0; i < cells.Count && i < offsets.Count; i++)
+        {
+            var cell = cells[i];
+            if (!cell.Enabled) continue;
+            cell.Value = Math.Clamp(offsets[i], minimum, (int)cell.Maximum);
+            clamped |= offsets[i] < minimum;
+        }
+        return clamped;
     }
 
     /// <summary>Reports that the running measurement must finish before tuning values can change.</summary>
@@ -2915,9 +2938,15 @@ internal sealed partial class MainForm : Form, IMessageFilter
 
     private void OnCoLoad()
     {
-        var p = CoProfile.Load();
-        for (int i = 0; i < _coSlotCount && i < p.Offsets.Count; i++) SetCell(i, p.Offsets[i]);
+        LoadCoProfile();
         Log.Write(L.T("CO profile loaded (not applied; click Apply to confirm)"));
+    }
+
+    private void LoadCoProfile()
+    {
+        int minimum = VoltageAlign.GenerationCoMin();
+        if (LoadCoValues(_coCells, CoProfile.Load().Offsets, minimum))
+            Log.Write(L.F("Some saved CO values were raised to the minimum of {0} in the editor.", minimum), "WARN");
     }
 
     /// <summary>PBO values to write; null leaves one unchanged.</summary>
@@ -3154,6 +3183,12 @@ internal sealed partial class MainForm : Form, IMessageFilter
             else if (!IsDisposed && !await Task.Run(RyzenSmu.ProbeCoInterface)) Log.Write(RyzenSmu.InterfaceLockedHint, "WARN");
             if (cs && !IsDisposed) await OnCsRefresh();
             if (!IsDisposed) await InitPboBoxesAsync();
+            if (!IsDisposed && _coCells.Count > 0)
+            {
+                int minimum = await Task.Run(() => VoltageAlign.DetectCoMin(readBios: true));
+                if (!IsDisposed)
+                    foreach (var cell in _coCells) SetCoMinimum(cell, minimum);
+            }
         }
         finally
         {

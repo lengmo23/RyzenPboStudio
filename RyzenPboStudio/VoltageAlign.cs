@@ -74,16 +74,23 @@ internal static class VoltageAlign
 
     internal static string CoLabel(int co) => co > 0 ? $"+{co}" : co.ToString();
 
-    /// <summary>Zen3 accepts CO down to -30, Zen4 / Zen5 down to -50.</summary>
-    internal static int GenerationCoMin()
+    private static volatile int _coMin;
+
+    internal static int GenerationCoMin() => _coMin != 0 ? _coMin : DetectCoMin(readBios: false);
+
+    internal static int DetectCoMin(bool readBios)
     {
+        long? max = readBios && CppcLimit.IsZen4OrLater() ? AmdAcpi.ReadCoMax() : null;
         lock (RyzenSmu.IoLock)
-        {
-            var c = RyzenSmu.SharedCpu.info.codeName;
-            return c is Cpu.CodeName.Vermeer or Cpu.CodeName.Cezanne or Cpu.CodeName.Chagall
-                     or Cpu.CodeName.Milan or Cpu.CodeName.Rembrandt
-                ? Zen3CoMin : Zen4CoMin;
-        }
+            return _coMin = GenerationCoMin(RyzenSmu.SharedCpu.info.codeName, max);
+    }
+
+    internal static int GenerationCoMin(Cpu.CodeName codeName, long? biosMax)
+    {
+        if (codeName is Cpu.CodeName.Vermeer or Cpu.CodeName.Cezanne or Cpu.CodeName.Chagall
+                     or Cpu.CodeName.Milan or Cpu.CodeName.Rembrandt) return Zen3CoMin;
+        // The firmware range describes the magnitude of a negative offset.
+        return biosMax is > 0 and <= -Zen4CoMin ? -(int)biosMax.Value : Zen4CoMin;
     }
 
     /// <summary>Longest run time.</summary>
