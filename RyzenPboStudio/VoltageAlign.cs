@@ -23,12 +23,11 @@ internal static class VoltageAlign
     private const int CoarseFrequencyStep = 4;
     private const int FineFrequencyStep = 2;
     private const int MaxCoarseRounds = 12;
-    private const int PlateauRounds = 2;
     private const int FmaxRounds = 3;   // rounds after Fmax is reached; they only lower the voltage
     private const double FmaxTolMHz = 25;
     private const double PlateauGainMHz = 10;
     private const double NearPeakMHz = 5;
-    private const int FrequencyBackoff = 2;   // final CCD-wide shift = deepest valid shift minus this
+    private const int FrequencyBackoff = 2;   // keep this margin from the deepest valid shift
 
     // Per-core frequency alignment after the plateau search
     private const double FreqAlignTolMHz = 15;      // within this of the CCD's best core counts as aligned
@@ -98,7 +97,8 @@ internal static class VoltageAlign
     {
         int cores = Enumerable.Range(0, RyzenSmu.SlotCount).Count(s => !RyzenSmu.IsSlotDisabled(s));
         int ccdCount = CoreTopology.CcdCount; // OS L3 groups, so a BIOS-disabled CCD is not counted
-        return (cores * (3 + MaxIterations + MaxFreqAlignRounds + MaxRealignIterations) + ccdCount * 3 * (1 + MaxCoarseRounds + 3)) * SingleCoreBoost.SecondsPerCore;
+        const int probePoints = 1 + MaxCoarseRounds + 2 + 1;   // baseline, coarse, both fine neighbors, candidate
+        return (cores * (3 + MaxIterations + MaxFreqAlignRounds + MaxRealignIterations) + ccdCount * 3 * probePoints) * SingleCoreBoost.SecondsPerCore;
     }
 
     /// <summary>Confirmation dialog; the target core is chosen from the starting measurement, not by the user.
@@ -830,6 +830,19 @@ internal static class VoltageAlign
         }
     }
 
+    private sealed record FrequencyPoint(int Shift, double Peak, double Mean)
+    {
+        // Give the fastest core and the whole cohort equal weight when locating the plateau.
+        public double Score => (Peak + Mean) / 2;
+    }
+
+    private static FrequencyPoint? MeasurePoint(FrequencyProbe probe, List<int> cores, int shift, string tag)
+    {
+        var pass = probe.Measure(cores, tag);
+        if (pass.Count != cores.Count || pass.Values.Any(r => !FvAnalysis.Usable(r))) return null;
+        return new FrequencyPoint(shift, pass.Values.Max(r => r.Freq), pass.Values.Average(r => r.Freq));
+    }
+
     /// <summary>Finds each CCD's frequency plateau with a short representative-core probe, checks every core, then aligns
     /// frequencies and voltages again at the new CO.</summary>
     internal static bool ProbeFrequencyPlatforms(FrequencyProbe probe, Dictionary<int, List<int>> ccds,
@@ -850,9 +863,9 @@ internal static class VoltageAlign
                 if (probeCores.Count >= 3) break;
                 if (!probeCores.Contains(s)) probeCores.Add(s);
             }
-            var baseline = probe.Measure(probeCores, L.F("CCD{0} frequency search start", ccd));
+            var baseline = MeasurePoint(probe, probeCores, 0, L.F("CCD{0} frequency search start", ccd));
             if (ct.IsCancellationRequested) break;
-            if (baseline.Count != probeCores.Count || baseline.Values.Any(r => !FvAnalysis.Usable(r)))
+            if (baseline == null)
             {
                 string skipped = L.F("CCD{0}: start measurement invalid, frequency search skipped", ccd);
                 Log.Write(skipped, "WARN");
@@ -875,10 +888,10 @@ internal static class VoltageAlign
                 return true;
             }
 
-            var observed = new Dictionary<int, double> { [0] = baseline.Values.Max(r => r.Freq) };
-            double peakMHz = observed[0];
-            int lastValidShift = 0;
-            int noGain = 0, roundsAtFmax = 0;
+            var observed = new List<FrequencyPoint> { baseline };
+            double peakMHz = baseline.Peak;
+            int lastValidShift = 0, roundsAtFmax = 0;
+            bool weakWindow = false;
             bool AtFmax() => probe.FmaxMHz > 0 && peakMHz >= probe.FmaxMHz - FmaxTolMHz;
             string stopReason = L.T("CO lower limit reached");
             string probes = string.Join(L.T(", "), probeCores.Select(s => $"{s:D2}"));
@@ -892,63 +905,97 @@ internal static class VoltageAlign
                     break;
                 }
                 int shift = Math.Min(maxShift, currentShift + CoarseFrequencyStep);
-                if (shift == currentShift) break;
+                if (shift <= currentShift) break;
                 if (!SetShift(shift, L.F("CCD{0} all -{1}", ccd, shift))) return false;
 
-                var pass = probe.Measure(probeCores, L.F("CCD{0} frequency search round {1}", ccd, round));
+                var point = MeasurePoint(probe, probeCores, shift, L.F("CCD{0} frequency search round {1}", ccd, round));
                 if (ct.IsCancellationRequested) break;
-                if (pass.Count != probeCores.Count || pass.Values.Any(r => !FvAnalysis.Usable(r)))
+                if (point == null)
                 {
                     stopReason = L.T("invalid measurement");
                     Log.Write(L.F("CCD{0}: invalid measurement, search stopped", ccd), "WARN");
                     break;
                 }
 
-                double mhz = pass.Values.Max(r => r.Freq);
-                observed[shift] = mhz;
+                observed.Add(point);
                 lastValidShift = shift;
-                Log.Write(L.F("CCD{0}: all -{1}, {2:F0} MHz", ccd, shift, mhz));
-                noGain = mhz >= peakMHz + PlateauGainMHz ? 0 : noGain + 1;
-                peakMHz = Math.Max(peakMHz, mhz);
-                if (noGain >= PlateauRounds && !AtFmax())
+                Log.Write(L.F("CCD{0}: all -{1}, {2:F0} MHz", ccd, shift, point.Peak));
+                peakMHz = Math.Max(peakMHz, point.Peak);
+                if (round >= 2 && !AtFmax())
                 {
-                    stopReason = L.T("frequency at its peak");
-                    break;
+                    // Compare across two steps. A marginal gain needs a second weak window before stopping.
+                    var from = observed[^3];
+                    double gain = Math.Max(point.Peak - from.Peak, point.Mean - from.Mean);
+                    bool weak = gain < PlateauGainMHz + NearPeakMHz;
+                    if (gain < PlateauGainMHz - NearPeakMHz || (weak && weakWindow))
+                    {
+                        stopReason = L.T("frequency at its peak");
+                        break;
+                    }
+                    weakWindow = weak;
                 }
                 if (round == MaxCoarseRounds) stopReason = L.T("round limit reached");
             }
 
             if (ct.IsCancellationRequested) break;
-            int center = observed.Where(p => p.Value >= peakMHz - NearPeakMHz).Min(p => p.Key);
             int selectionLimit = lastValidShift;
+            double threshold = observed.Max(p => p.Score) - NearPeakMHz;
+            int center = observed.Where(p => p.Score >= threshold).Min(p => p.Shift);
             for (int shift = Math.Max(0, center - FineFrequencyStep);
                  shift <= Math.Min(lastValidShift, center + FineFrequencyStep) && !ct.IsCancellationRequested;
                  shift += FineFrequencyStep)
             {
-                if (observed.ContainsKey(shift)) continue;
+                if (probeCores.Any(probe.Stopped.Contains)) break;
+                if (observed.Any(p => p.Shift == shift)) continue;
                 if (!SetShift(shift, L.F("CCD{0} all -{1}", ccd, shift))) return false;
-                var pass = probe.Measure(probeCores, L.F("CCD{0} frequency fine-tune -{1}", ccd, shift));
+                var point = MeasurePoint(probe, probeCores, shift, L.F("CCD{0} frequency fine-tune -{1}", ccd, shift));
                 if (ct.IsCancellationRequested) break;
-                if (pass.Count != probeCores.Count || pass.Values.Any(r => !FvAnalysis.Usable(r)))
+                if (point == null)
                 {
                     stopReason = L.T("invalid measurement");
                     selectionLimit = Math.Min(selectionLimit, Math.Max(0, shift - FineFrequencyStep));
                     Log.Write(L.F("CCD{0}: invalid measurement, search stopped", ccd), "WARN");
                     break;
                 }
-                observed[shift] = pass.Values.Max(r => r.Freq);
-                Log.Write(L.F("CCD{0}: all -{1}, {2:F0} MHz", ccd, shift, observed[shift]));
+                observed.Add(point);
+                Log.Write(L.F("CCD{0}: all -{1}, {2:F0} MHz", ccd, shift, point.Peak));
             }
 
             if (ct.IsCancellationRequested) break;
-            // Deepest shift that measured valid, less a small margin: past the frequency plateau extra CO still
-            // lowers voltage, so the search keeps most of it instead of going back to where the plateau began
-            int deepestValid = observed.Keys.Where(s => s <= selectionLimit).Max();
-            int chosenShift = Math.Max(0, deepestValid - FrequencyBackoff);
+            // Keep the early Fmax allowance, but cap longer searches one coarse step past the refined plateau.
+            var valid = observed.Where(p => p.Shift <= selectionLimit).ToList();
+            threshold = valid.Max(p => p.Score) - NearPeakMHz;
+            int plateauStart = valid.Where(p => p.Score >= threshold).Min(p => p.Shift);
+            int earlyLimit = FmaxRounds * CoarseFrequencyStep - FrequencyBackoff;
+            int chosenShift = Math.Min(Math.Max(0, valid.Max(p => p.Shift) - FrequencyBackoff),
+                                       Math.Max(earlyLimit, plateauStart + CoarseFrequencyStep));
+
+            // The back-off can land between measured points. Never mix a stopped core at its starting CO
+            // into a new sample of the original cohort.
+            bool rejected = false;
+            if (!probeCores.Any(probe.Stopped.Contains))
+            {
+                var candidate = valid.FirstOrDefault(p => p.Shift == chosenShift);
+                if (candidate == null)
+                {
+                    if (!SetShift(chosenShift, L.F("CCD{0} all -{1}", ccd, chosenShift))) return false;
+                    candidate = MeasurePoint(probe, probeCores, chosenShift, L.F("CCD{0} frequency fine-tune -{1}", ccd, chosenShift));
+                    if (ct.IsCancellationRequested) break;
+                    rejected = candidate == null;
+                }
+                if (candidate != null && chosenShift > 0)
+                {
+                    // The best point may lie beyond the back-off margin. Compare only with reachable alternatives.
+                    var earlier = valid.Where(p => p.Shift < chosenShift).ToList();
+                    double floor = earlier.Max(p => p.Score) - NearPeakMHz;
+                    if (candidate.Score < floor)
+                        chosenShift = earlier.Where(p => p.Score >= floor).Max(p => p.Shift);
+                }
+            }
             if (!SetShift(chosenShift, L.F("CCD{0} chosen all -{1}", ccd, chosenShift))) return false;
-            var final = probe.Measure(cores, L.F("CCD{0} re-measure all cores", ccd));
+            var final = rejected ? null : probe.Measure(cores, L.F("CCD{0} re-measure all cores", ccd));
             if (ct.IsCancellationRequested) break;
-            if (final.Count != cores.Count || final.Values.Any(r => !FvAnalysis.Usable(r)))
+            if (final == null || final.Count != cores.Count || final.Values.Any(r => !FvAnalysis.Usable(r)))
             {
                 if (!SetShift(0, L.F("CCD{0} restore voltage alignment result", ccd))) return false;
                 string skipped = L.F("CCD{0}: re-measurement invalid, voltage alignment result restored", ccd);

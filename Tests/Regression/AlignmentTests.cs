@@ -8,6 +8,7 @@ internal static class AlignmentTests
     {
         CoLimits();
         HardwareSelection();
+        FrequencySearch();
         using var cancelled = new CancellationTokenSource();
         cancelled.Cancel();
         int writes = 0;
@@ -74,6 +75,89 @@ internal static class AlignmentTests
         var individual = Search([], 3, (s, co, count) => s == 3 && count == 1 && co == -24);
         Check.That(individual.Realign?.SetEquals([3]) == true && individual.Writes.Last()[3] == -20,
                    "per-core error undoes both pending steps before voltage realignment");
+    }
+
+    private static void FrequencySearch()
+    {
+        // The fourth core participates only in the final CCD check. No per-core tuning is needed there.
+        (int Shift, List<int> Writes, Dictionary<int, int> Visits, HashSet<int> Stopped) Run(
+            Func<int, int, double> frequency, int minimum = -50, int failAt = -1, int cancelAt = -1, int invalidAt = -1)
+        {
+            List<int> offsets = [-10, -10, -10, -10];
+            var ccds = new Dictionary<int, List<int>> { [0] = [0, 1, 2, 3] };
+            var visits = new Dictionary<int, int>();
+            var writes = new List<int>();
+            var stopped = new HashSet<int>();
+            using var cancel = new CancellationTokenSource();
+            ScbRow Row(int s, double mhz) => new(s, s, 0, mhz, mhz, 1.2, 1.2, 1.2, 50, 10, 100, s, 0, 20, true);
+            var latest = ccds[0].ToDictionary(s => s, s => Row(s, 5600));
+            Dictionary<int, ScbRow> Read(List<int> cores, string tag)
+            {
+                if (cores.Count == 4) return cores.ToDictionary(s => s, s => Row(s, 5700));
+                int shift = -10 - offsets[1];
+                visits[shift] = visits.GetValueOrDefault(shift) + 1;
+                var rows = cores.ToDictionary(s => s, s => Row(s, frequency(shift, s)));
+                if (shift == failAt) rows[0] = rows[0] with { Errors = 1 };
+                if (shift == cancelAt) cancel.Cancel();
+                if (shift == invalidAt) rows.Remove(1);
+                return rows;
+            }
+            var probe = new VoltageAlign.FrequencyProbe(5750, s => s + 1, stopped, Read,
+                (next, _) => { writes.Add(-10 - next[1]); return true; });
+            bool ok = VoltageAlign.ProbeFrequencyPlatforms(probe, ccds, offsets, latest, minimum, cancel.Token,
+                [], [], _ => true);
+            Check.That(ok, "frequency search completes");
+            return (-10 - offsets[1], writes, visits, stopped);
+        }
+
+        var flat = Run((_, _) => 5680);
+        Check.That(flat.Shift == 6 && flat.Writes.SequenceEqual([4, 8, 2, 6]) && flat.Visits.Count == 5 && flat.Visits.Values.All(n => n == 1),
+                   "baseline, coarse, fine and chosen points are measured once each");
+        foreach (double gain in new[] { 9.0, 10.0 })
+        {
+            var gradual = Run((d, _) => 5600 + Math.Min(16, d) * gain / 4);
+            Check.That(gradual.Shift == 18, $"sustained {gain} MHz steps reach the same plateau");
+        }
+        foreach (int peak in new[] { 5724, 5725 })
+        {
+            var near = Run((d, _) => peak - 4 * Math.Max(0, 12 - d));
+            Check.That(near.Shift == 16 && near.Writes.Max() == (peak == 5725 ? 24 : 20),
+                       $"plateau at {peak} MHz keeps its shift across the Fmax threshold");
+        }
+        foreach (int third in new[] { 4, 8 })
+        {
+            var mixed = Run((d, s) => 5600 - s * 10 + Math.Min(16, d) * (s == 0 ? 16 : s == 1 ? 8 : third) / 4.0);
+            Check.That(mixed.Shift == 20, $"a third core gaining {third} MHz cannot mask the fastest core's rise");
+        }
+        var fine = Run((d, _) => d == 10 ? 5644 : 5600 + 4 * Math.Min(12, d));
+        Check.That(fine.Shift == 14, "a confirmed near-peak fine reading moves the chosen shift");
+        var slow = Run((d, _) => 5600 + 1.125 * d);
+        Check.That(slow.Writes.Max() == 12 && slow.Shift == 10,
+                   "two marginal windows confirm a slow climb before stopping");
+        var decline = Run((d, _) => 5600 + 4 * Math.Min(12, d) - 4 * Math.Max(0, d - 12));
+        Check.That(decline.Shift == 12, "a falling clock returns to the last measured point on the plateau");
+        var dip = Run((d, _) => d == 10 ? 5700 : 5750);
+        Check.That(dip.Visits.GetValueOrDefault(10) == 1 && dip.Shift == 8,
+                   "an untested candidate is measured before it can displace a confirmed plateau point");
+        var rejected = Run((_, _) => 5750, failAt: 10);
+        Check.That(rejected.Stopped.SetEquals([0]) && rejected.Shift == 0 && rejected.Visits[10] == 1,
+                   "a computation error while confirming the chosen point restores the voltage alignment");
+        var limit = Run((d, _) => 5600 + 5 * d, minimum: -17);
+        Check.That(limit.Shift == 5 && limit.Writes.Max() == 7 && limit.Visits[7] == 1,
+                   "a partial last step respects the CO floor and the two-count margin");
+        var clipped = Run((d, _) => d == 7 ? 5400 : 5600 + 10 * d, minimum: -19);
+        Check.That(clipped.Shift == 4, "when the peak is beyond the margin, avoid a dip relative to eligible readings");
+        var tightened = Run((_, _) => 5600, minimum: -8);
+        Check.That(tightened.Writes.Count == 0, "a newly tightened CO floor cannot turn a search step positive");
+        var failed = Run((_, _) => 5600, failAt: 4);
+        Check.That(failed.Visits[4] == 1 && failed.Stopped.SetEquals([0]) && failed.Writes.SequenceEqual([4, 0]),
+                   "an error stops the search immediately and restores the starting CO");
+        var incomplete = Run((_, _) => 5600, invalidAt: 0);
+        Check.That(incomplete.Visits[0] == 1 && incomplete.Writes.Count == 0,
+                   "an incomplete baseline skips the search");
+        var cancelled = Run((_, _) => 5600, cancelAt: 4);
+        Check.That(cancelled.Visits[4] == 1 && cancelled.Writes.SequenceEqual([4]),
+                   "cancelling a point prevents all further sampling and writes");
     }
 
     private static void HardwareSelection()
