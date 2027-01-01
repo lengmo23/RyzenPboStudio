@@ -3,7 +3,9 @@ using System.IO.Compression;
 using System.Net.Http;
 using System.Net.Http.Json;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
+using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 
@@ -33,9 +35,9 @@ internal sealed class GhAsset
 internal sealed record ReleaseNote(string Title, string Detail);
 
 /// <summary>Available update metadata; Sha256 is null when the Release does not publish a digest. Forced updates install
-/// without asking.</summary>
+/// without asking. NewRuntime is the .NET version of a release that has to be downloaded by hand, otherwise null.</summary>
 internal sealed record UpdateInfo(Version Version, string Tag, IReadOnlyList<ReleaseNote> Notes, string DownloadUrl, long Size,
-    string? Sha256, bool Forced);
+    string? Sha256, bool Forced, int? NewRuntime = null);
 
 /// <summary>
 /// Checks GitHub Releases and applies updates.
@@ -81,15 +83,14 @@ internal static class Updater
         typeof(Updater).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion is { } v
         && v.Split('+')[0].Contains('-');
 
-    // Asset-name marker of the self-contained package; it must never contain "update", "lite" or "full", which installs
-    // without bundled .NET (including older versions) select by.
-    private const string SelfContainedTag = "net8contained";
+    // Assets with bundled .NET, named "...-net<major><kind>.zip":
+    //   contained        app, tools and runtime
+    //   patch-rt<x.y.z>  app only, for self-contained installs on exactly that runtime
+    // These names must never contain "update", "lite" or "full", and only "contained" may contain "net8contained":
+    // versions up to 4.1.2 select by those words.
+    private static readonly Regex RuntimeAssetPattern = new(@"net(\d+)(contained|patch-rt[\d.]+)\.zip$", RegexOptions.IgnoreCase);
 
-    // Asset-name marker of the self-contained app-only package, named "...-net8patch-rt<runtime>.zip". Besides the words
-    // above it must not contain "net8contained", which 3.0.3–3.0.5 self-contained installs select by.
-    private const string SelfContainedPatchTag = "net8patch";
-
-    /// <summary>True when .NET 8 is bundled next to the executable rather than installed on the system.</summary>
+    /// <summary>True when .NET is bundled next to the executable rather than installed on the system.</summary>
     private static bool IsSelfContained => File.Exists(Path.Combine(AppContext.BaseDirectory, "coreclr.dll"));
 
     /// <summary>Returns the latest update, or null when absent or unavailable. currentNotes holds the Release notes of
@@ -113,33 +114,65 @@ internal static class Updater
         var zips = release.Assets
             .Where(a => a.Name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) && a.DownloadUrl.Length > 0)
             .ToList();
-        GhAsset? zip;
-        if (IsSelfContained)
-        {
-            // update.zip relies on an installed .NET 8, so a bundled-runtime install takes the self-contained packages.
-            // The app-only package keeps the installed runtime and fits only the runtime it was built against.
-            var rt = Environment.Version;
-            string patchSuffix = $"-{SelfContainedPatchTag}-rt{rt.Major}.{rt.Minor}.{rt.Build}.zip";
-            zip = zips.FirstOrDefault(a => a.Name.EndsWith(patchSuffix, StringComparison.OrdinalIgnoreCase))
-                  ?? zips.FirstOrDefault(a => a.Name.Contains(SelfContainedTag, StringComparison.OrdinalIgnoreCase))
-                  ?? throw new InvalidOperationException(L.F("{0} has no package with .NET 8 included; download it from the project page.", release.TagName));
-        }
-        else
-        {
-            // Prefer the smaller update archive; use lite (named full before 3.0.3) only when update is absent.
-            var plain = zips.Where(a => !a.Name.Contains(SelfContainedTag, StringComparison.OrdinalIgnoreCase)
-                                        && !a.Name.Contains(SelfContainedPatchTag, StringComparison.OrdinalIgnoreCase)).ToList();
-            zip = plain.FirstOrDefault(a => a.Name.Contains("update", StringComparison.OrdinalIgnoreCase))
-                  ?? plain.FirstOrDefault(a => a.Name.Contains("lite", StringComparison.OrdinalIgnoreCase)
-                                            || a.Name.Contains("full", StringComparison.OrdinalIgnoreCase))
-                  ?? plain.FirstOrDefault();
-        }
+        if (NewerRuntime(zips, Environment.Version.Major) is { } net)
+            return (new UpdateInfo(latest, release.TagName, ParseNotes(release.Body), "", 0, null, false, net), null);
+        GhAsset? zip = SelectAsset(zips, Environment.Version, IsSelfContained);
+        if (zip == null && IsSelfContained)
+            throw new InvalidOperationException(L.F("{0} has no package with .NET included; download it from the project page.", release.TagName));
         if (zip == null) return (null, null);
 
         string? sha256 = ParseSha256(zip.Digest);
         // The archive may come from a mirror, so nothing installs unattended without GitHub's digest.
         bool forced = sha256 != null && HasForceMarker(release.Body) && !WasForced(latest);
         return (new UpdateInfo(latest, release.TagName, ParseNotes(release.Body), zip.DownloadUrl, zip.Size, sha256, forced), null);
+    }
+
+    /// <summary>The .NET version of a release built only for a newer .NET than <paramref name="current"/>, otherwise null.</summary>
+    internal static int? NewerRuntime(IReadOnlyList<GhAsset> zips, int current)
+    {
+        var majors = zips.Select(a => RuntimeAssetPattern.Match(a.Name)).Where(m => m.Success).Select(m => int.Parse(m.Groups[1].Value)).ToList();
+        return majors.Count > 0 && majors.Min() > current ? majors.Max() : null;
+    }
+
+    /// <summary>Picks the archive that runs on this install; null when there is none.</summary>
+    internal static GhAsset? SelectAsset(IReadOnlyList<GhAsset> zips, Version runtime, bool selfContained)
+    {
+        if (selfContained)
+        {
+            // The app-only package keeps the installed runtime and fits only the runtime it was built against.
+            string patch = $"-net{runtime.Major}patch-rt{runtime.Major}.{runtime.Minor}.{runtime.Build}.zip";
+            string contained = $"-net{runtime.Major}contained.zip";
+            return zips.FirstOrDefault(a => a.Name.EndsWith(patch, StringComparison.OrdinalIgnoreCase))
+                   ?? zips.FirstOrDefault(a => a.Name.EndsWith(contained, StringComparison.OrdinalIgnoreCase));
+        }
+        // Prefer the smaller update archive; use lite (named full before 3.0.3) only when update is absent.
+        var plain = zips.Where(a => !RuntimeAssetPattern.IsMatch(a.Name)).ToList();
+        return plain.FirstOrDefault(a => a.Name.Contains("update", StringComparison.OrdinalIgnoreCase))
+               ?? plain.FirstOrDefault(a => a.Name.Contains("lite", StringComparison.OrdinalIgnoreCase)
+                                         || a.Name.Contains("full", StringComparison.OrdinalIgnoreCase))
+               ?? plain.FirstOrDefault();
+    }
+
+    /// <summary>True when the .NET installation running this program also has a Desktop Runtime of the same major version
+    /// that is at least <paramref name="required"/>. False with bundled .NET, which does not use installed runtimes.</summary>
+    private static bool HasDesktopRuntime(Version required)
+    {
+        if (IsSelfContained) return false;
+        // <dotnet>\shared\Microsoft.NETCore.App\<version>\
+        string shared = Path.GetFullPath(Path.Combine(RuntimeEnvironment.GetRuntimeDirectory(), "..", ".."));
+        string desktop = Path.Combine(shared, "Microsoft.WindowsDesktop.App");
+        return Directory.Exists(desktop) && Directory.EnumerateDirectories(desktop)
+            .Any(d => Version.TryParse(Path.GetFileName(d), out var v) && v.Major == required.Major && v >= required);
+    }
+
+    /// <summary>The .NET version a package needs installed, or null when it includes the runtime.</summary>
+    internal static Version? RequiredRuntime(string runtimeConfigJson)
+    {
+        using var doc = JsonDocument.Parse(runtimeConfigJson);
+        var options = doc.RootElement.GetProperty("runtimeOptions");
+        if (options.TryGetProperty("includedFrameworks", out _)) return null;
+        return options.GetProperty("frameworks").EnumerateArray()
+            .Select(f => Version.Parse(f.GetProperty("version").GetString()!)).Max();
     }
 
     /// <summary>True when the Release notes carry a <c>&lt;!-- force-update --&gt;</c> line.</summary>
@@ -533,7 +566,7 @@ internal static class Updater
 
     /// <summary>
     /// Extracts the update and finds its root by locating the main executable.
-    /// Rejects packages without the executable before replacing installed files.
+    /// Rejects packages without the executable, or whose .NET version is missing, before replacing installed files.
     /// </summary>
     public static string ExtractAndVerify(string zipPath)
     {
@@ -554,6 +587,13 @@ internal static class Updater
                 throw new InvalidDataException(L.F("Unexpected update package layout: {0} not found.", exeName));
             root = match;
         }
+
+        string configName = Path.ChangeExtension(exeName, ".runtimeconfig.json");
+        string config = Path.Combine(root, configName);
+        if (!File.Exists(config))
+            throw new InvalidDataException(L.F("Unexpected update package layout: {0} not found.", configName));
+        if (RequiredRuntime(File.ReadAllText(config)) is { } required && !HasDesktopRuntime(required))
+            throw new InvalidDataException(L.F("This update needs the .NET {0} Desktop Runtime, which is not installed.", required.Major));
         return root;
     }
 

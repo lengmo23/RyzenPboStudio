@@ -13,6 +13,13 @@
     Updater prefers assets whose names contain "update"; a self-contained install takes the net8patch
     matching its runtime, otherwise "net8contained".
 
+    Moving to a newer .NET, e.g. 10: 4.1.3 and later .NET 8 versions see net10contained without any net8 package and
+    ask the user to download the release again, so no update package is needed. Versions up to 4.1.2 cannot ask:
+      net10contained.zip    must be the only .zip; their lite installs take it automatically and it runs without .NET 10
+      lite                  needs .NET 10 installed, so pack it as .7z, which they ignore
+    They always jump to the latest release, so every later .NET 10 release has to follow this too. In-app updates between
+    .NET 10 versions therefore need packages that are not .zip.
+
     All archives use the same fixed top-level folder. Updater.ExtractAndVerify
     locates it by the main executable. README and notices come from the repository
     root rather than the ZenStates-Core build output.

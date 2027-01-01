@@ -1785,6 +1785,12 @@ internal sealed partial class MainForm : Form, IMessageFilter
             RefreshUpdateTip();
         }
 
+        if (info.NewRuntime != null)
+        {
+            if (manual || (_promptedVersion != info.Version && !UpdateBlocked(notify: false))) PromptRedownload(info);
+            return;
+        }
+
         var prepare = PrepareUpdate(info);
         if (!manual)
         {
@@ -1794,6 +1800,23 @@ internal sealed partial class MainForm : Form, IMessageFilter
             if (IsDisposed || _updateBusy || _promptedVersion == info.Version || UpdateBlocked(notify: false)) return;
         }
         await PromptAndInstallAsync(info, prepare);
+    }
+
+    /// <summary>Offers the download page for a release that moved to a newer .NET, which is not installed in place.</summary>
+    private void PromptRedownload(UpdateInfo info)
+    {
+        _updateBusy = true;
+        _promptedVersion = info.Version;
+        try
+        {
+            using var prompt = BuildUpdatePrompt(info, ready: false);
+            if (prompt.ShowDialog(Form.ActiveForm ?? this) == DialogResult.Yes) OpenUrl($"{Updater.ReleasesPage}/latest");
+            else Updater.SkipVersion(info.Version);
+        }
+        finally
+        {
+            _updateBusy = false;
+        }
     }
 
     /// <summary>The background download and extraction of <paramref name="info"/>, started once per version; a failed
@@ -2125,7 +2148,8 @@ internal sealed partial class MainForm : Form, IMessageFilter
     }
 
     /// <summary>Update prompt: version headline and download size, the release notes, then a restart note.
-    /// <paramref name="ready"/> means the update is already downloaded. Returns DialogResult.Yes to update.</summary>
+    /// <paramref name="ready"/> means the update is already downloaded. Returns DialogResult.Yes to update, or to open the
+    /// download page when the release has to be downloaded by hand.</summary>
     private static Form BuildUpdatePrompt(UpdateInfo info, bool ready)
     {
         const int width = NotesDialogWidth;
@@ -2134,16 +2158,19 @@ internal sealed partial class MainForm : Form, IMessageFilter
 
         root.Controls.Add(NotesPara(L.F("{0} is available", info.Tag), 16F, Theme.Accent, width, bold: true));
         double sizeMb = info.Size / 1024.0 / 1024.0;
-        root.Controls.Add(NotesPara(L.F("Current version v{0} · update about {1:F1} MB", Updater.CurrentVersion, sizeMb),
+        root.Controls.Add(NotesPara(info.NewRuntime is { } net ? L.F("Current version v{0} · the new version uses .NET {1}", Updater.CurrentVersion, net)
+                                                               : L.F("Current version v{0} · update about {1:F1} MB", Updater.CurrentVersion, sizeMb),
             9F, Theme.TextLo, width, margin: new Padding(0, 4, 0, 0)));
         root.Controls.Add(new Panel { Size = new Size(width, 1), BackColor = Theme.Border, Margin = new Padding(0, 14, 0, 12) });
         root.Controls.Add(BuildNotesScroller(info.Notes));
 
-        root.Controls.Add(NotesPara(ready ? L.T("The update is downloaded; the program restarts to finish installing.")
-                                          : L.T("The program closes during the update and restarts when it's installed."),
+        root.Controls.Add(NotesPara(info.NewRuntime != null ? L.T("Download this version again, close the program and replace the files in its folder. Settings and logs are kept.")
+                                    : ready ? L.T("The update is downloaded; the program restarts to finish installing.")
+                                            : L.T("The program closes during the update and restarts when it's installed."),
             8.5F, Theme.TextLo, width, margin: new Padding(0, 6, 0, 0)));
 
-        var ok = Pill(ready ? L.T("Restart now") : L.T("Update now"), 104, primary: true);
+        var ok = Pill(info.NewRuntime != null ? L.T("Open download page") : ready ? L.T("Restart now") : L.T("Update now"), 104, primary: true);
+        ok.Width = Math.Max(ok.Width, DpiForm.DesignPx(TextRenderer.MeasureText(ok.Text, ok.Font).Width) + 24);
         var later = Pill(L.T("Later"), 104);
         ok.DialogResult = DialogResult.Yes;
         later.DialogResult = DialogResult.No;
