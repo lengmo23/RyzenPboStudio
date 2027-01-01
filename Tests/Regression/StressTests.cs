@@ -4,6 +4,19 @@ internal static class StressTests
 {
     public static void Run()
     {
+        Check.That(RyzenSmu.DecodeMargin(0x020D) == null && RyzenSmu.DecodeMargin(600) == null &&
+                   RyzenSmu.DecodeMargin(31) == null && RyzenSmu.DecodeMargin(0xFFCD) == null,
+                   "out-of-range mailbox data is never a CO value");
+        Check.That(RyzenSmu.DecodeMargin(0xFFCE) == -50 && RyzenSmu.DecodeMargin(0x1070FFEC) == -20 &&
+                   RyzenSmu.DecodeMargin(0) == 0 && RyzenSmu.DecodeMargin(30) == 30,
+                   "signed CO decoding retains the valid range and ignores the slot bits");
+        Check.That(CcdTilePanel.CoText(RyzenSmu.DecodeMargin(525)) == "—" && CcdTilePanel.CoText(0) == "0"
+                   && CcdTilePanel.CoText(-20) == "-20" && CcdTilePanel.CoText(30) == "+30",
+                   "a missing CO reading is distinct from zero and valid offsets");
+        var halo = Enumerable.Repeat(RyzenSmu.DecodeMargin(525), 16).ToArray();
+        Check.That(RyzenSmu.CompleteOffsets(halo, new bool[16]) == null &&
+                   MainForm.ResumeCo(new int[16], halo, halo, new bool[16]) is { Complete: false, Slots.Count: 0 },
+                   "the 395's repeated 525 cannot seed recovery or backoff");
         Check.That(RyzenSmu.CompleteOffsets([-20, null], [false, false]) == null, "unreadable active CO blocks backoff");
         Check.That(RyzenSmu.CompleteOffsets([-20, null], [false, true]) is [-20, 0], "disabled slot may be unreadable");
         Check.That(RyzenSmu.CompleteOffsets([-20, 0], [false, false]) is [-20, 0], "active CO zero is a real reading");

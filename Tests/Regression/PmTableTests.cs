@@ -25,9 +25,17 @@ internal static class PmTableTests
 
     public static void Run()
     {
+        ClockTableOffsets();
+        UnlistedAm5Offsets();
+        MatisseHeader();
+        MatisseCommands();
         Zen3Readings();
-        VermeerEdc();
+        Am4Edc();
         CezanneHeader();
+        ApuHeader();
+        Zen5ApuHeader();
+        StrixHaloHeader();
+        StrixHaloSlots();
         ColdCoreVid();
         FrequencySegments();
         PmTableSamples.Run();
@@ -73,6 +81,140 @@ internal static class PmTableTests
                    { Ppt: 999, Tdc: 1000, Edc: 255 }, "Zen5 preserves unlocked limits when power telemetry drops out");
         Check.That(RyzenSmu.PtLimit(1) == 1 && new[] { 0, -1, 1001, float.PositiveInfinity, float.NaN }
                    .All(v => RyzenSmu.PtLimit(v) == null), "invalid or non-finite readings never become PBO targets");
+    }
+
+    /// <summary>Float indices of the clocks and voltages ZenStates-Core reads for an exact table version.</summary>
+    internal static (int Fclk, int Uclk, int Mclk, int Soc, int Vddp, int Misc) ClockOffsets(uint version)
+    {
+        const System.Reflection.BindingFlags any = (System.Reflection.BindingFlags)60;
+        var tables = (System.Collections.IEnumerable)typeof(ZenStates.Core.PowerTable).GetField("PowerTables", any)!.GetValue(null)!;
+        foreach (object def in tables)
+        {
+            int At(string name) => (int)def.GetType().GetField(name, any)!.GetValue(def)! is var at and >= 0 ? at / sizeof(float) : -1;
+            if ((uint)def.GetType().GetField("tableVersion", any)!.GetValue(def)! == version)
+                return (At("offsetFclk"), At("offsetUclk"), At("offsetMclk"), At("offsetVddcrSoc"), At("offsetCldoVddp"), At("offsetVddMisc"));
+        }
+        throw new InvalidOperationException($"0x{version:X6} is not listed");
+    }
+
+    private static void ClockTableOffsets()
+    {
+        // The rail is 15 floats before the EDC limit that SMUDebugTool lists for each version.
+        foreach (var (version, rail) in new[]
+        {
+            (0x540000u, 27), (0x540001u, 27), (0x540100u, 27), (0x540101u, 27),
+            (0x540002u, 40), (0x540003u, 40), (0x540102u, 40), (0x540103u, 40),
+            (0x540004u, 46), (0x540005u, 46), (0x540104u, 46), (0x540105u, 46),
+            (0x540108u, 47), (0x540208u, 47)
+        })
+        {
+            var at = ClockOffsets(version);
+            Check.That(at.Fclk == rail + 24 && at.Uclk == rail + 28 && at.Mclk == rail + 32
+                       && at.Soc == rail + 6 && at.Misc == rail + 11, $"0x{version:X6} clocks and voltages follow the CPU rail");
+        }
+        Check.That(ClockOffsets(0x240803) == ClockOffsets(0x240903), "both Matisse tables share clock and voltage positions");
+        foreach (uint version in new[] { 0x240803u, 0x240903u })
+            Check.That(ClockOffsets(version) is { Fclk: 70, Uclk: 74, Mclk: 78 }, $"0x{version:X6} memory clocks");
+        foreach (uint version in new[] { 0x380804u, 0x380805u, 0x380904u, 0x380905u })
+            Check.That(ClockOffsets(version) is { Fclk: 74, Uclk: 78, Mclk: 82 }, $"0x{version:X6} memory clocks");
+        foreach (uint version in new[] { 0x540003u, 0x540103u })
+            Check.That(ClockOffsets(version).Vddp == 262, $"0x{version:X6} VDDP");
+        Check.That(ClockOffsets(0x400005) == (82, 86, 90, 103, 565, -1), "Cezanne clocks and voltages");
+        Check.That(ClockOffsets(0x450004) == (93, 97, 101, 114, 648, -1), "Rembrandt 0x450004 clocks and voltages");
+        Check.That(ClockOffsets(0x450005) == (93, 97, 101, 114, 651, -1), "Rembrandt 0x450005 clocks and voltages");
+        Check.That(ClockOffsets(0x000012) == (-1, -1, -1, -1, -1, -1), "unlisted Zen3 APUs have no shared clock or voltage offsets");
+        foreach (var (version, vddp) in new[] { (0x4C0003u, 476), (0x4C0004u, 477), (0x4C0005u, 477), (0x4C0006u, 477), (0x4C0007u, 478) })
+            Check.That(ClockOffsets(version).Vddp == vddp, $"0x{version:X6} VDDP");
+        foreach (uint version in new[] { 0x5D0008u, 0x5D0009u })
+            Check.That(ClockOffsets(version) is { Fclk: 144, Uclk: 150, Mclk: -1 }, $"0x{version:X6} clocks without MCLK");
+        Check.That(ClockOffsets(0x64020C) is { Fclk: 170, Uclk: 176, Mclk: -1 }, "Strix Halo clocks without MCLK");
+    }
+
+    /// <summary>Float indices derived from the CPU rail for an unlisted AM5 version; -1 when absent.</summary>
+    internal static (int Fclk, int Uclk, int Mclk, int Soc, int Vddp, int Misc) RailOffsets(uint version, float[] t, ref int rail)
+    {
+        const System.Reflection.BindingFlags any = (System.Reflection.BindingFlags)60;
+        var follow = typeof(ZenStates.Core.PowerTable).GetMethod("FollowCpuRail", any)!;
+        // Start from non-empty offsets so that anything left over from the generic definition is caught.
+        var generic = typeof(ZenStates.Core.PowerTable).GetMethod("GetDefByVersion", any)!.Invoke(null, [version >> 16 == 0x62 ? 0x620u : 0x400u]);
+        object?[] args = [generic, version, t, rail];
+        object def = follow.Invoke(null, args)!;
+        rail = (int)args[3]!;
+        int At(string name) => (int)def.GetType().GetField(name, any)!.GetValue(def)! is var at and >= 0 ? at / sizeof(float) : -1;
+        return (At("offsetFclk"), At("offsetUclk"), At("offsetMclk"), At("offsetVddcrSoc"), At("offsetCldoVddp"), At("offsetVddMisc"));
+    }
+
+    private static void UnlistedAm5Offsets()
+    {
+        const System.Reflection.BindingFlags any = (System.Reflection.BindingFlags)60;
+        var unlisted = typeof(ZenStates.Core.PowerTable).GetMethod("IsUnlistedAm5", any)!;
+        bool Unlisted(uint version) => (bool)unlisted.Invoke(null, [version])!;
+        Check.That(Unlisted(0x540109) && Unlisted(0x620206), "new AM5 versions follow the CPU rail");
+        Check.That(!new[] { 0x540108u, 0x540208u, 0x620205u, 0x240803u, 0x380906u, 0x4C000Au, 0x5C0404u, 0x730205u }.Any(Unlisted),
+                   "listed versions and other platforms keep the offset list");
+
+        foreach (var (version, gap) in new[] { (0x540109u, 24), (0x620206u, 23) })
+        {
+            string id = $"0x{version:X6}";
+            const int rail = 52;
+            var t = Zen4Or5(rail);
+            t[rail + 6] = 1.2f; t[rail + 11] = 1.1f;
+            t[rail + gap] = 2000; t[rail + gap + 4] = 3000; t[rail + gap + 8] = 3000;
+            var expected = (rail + gap, rail + gap + 4, rail + gap + 8, rail + 6, -1, rail + 11);
+            int found = -1;
+            Check.That(RailOffsets(version, t, ref found) == expected && found == rail, $"{id} offsets move with the rail");
+            t[rail + gap + 8] = 6000;
+            Check.That(RailOffsets(version, t, ref found) == expected, $"{id} accepts MCLK at twice UCLK");
+            t[19] = 0.9f;
+            Check.That(RailOffsets(version, t, ref found) == expected && found == rail, $"{id} keeps the rail for a frame without mirrors");
+            int none = -1;
+            Check.That(RailOffsets(version, t, ref none) == (-1, -1, -1, -1, -1, -1), $"{id} shows nothing before the rail is found");
+            t[rail + gap + 8] = 4100; t[rail + 11] = 55;
+            Check.That(RailOffsets(version, t, ref found) == (-1, -1, -1, rail + 6, -1, -1), $"{id} hides implausible clocks and voltages");
+            Check.That(RailOffsets(version, t[..(rail + 20)], ref found) == (-1, -1, -1, -1, -1, -1), $"{id} short table");
+        }
+    }
+
+    private static void MatisseHeader()
+    {
+        foreach (var (version, rail, length) in new[] { (0x240803u, 40, 505), (0x240903u, 40, 326) })
+        {
+            string id = $"0x{version:X6}";
+            var t = new float[length];
+            t[0] = 142; t[1] = 60; t[2] = 95; t[3] = 30; t[4] = 95; t[5] = t[17] = 50; t[8] = 140; t[9] = 80;
+            t[10] = 1.45f; t[11] = t[rail] = 1.1f;
+            t[rail + 1] = 1.09f; t[rail + 2] = 30; t[24] = t[rail + 3] = 32.7f;
+            t[25] = t[47] = 15; t[13] = t[29] = 60;
+            var layout = new RyzenSmu.PtLayoutCache().Resolve(t, version, 1);
+            Check.That(layout is { PptLimitIdx: 0, TdcLimitIdx: 2, ThmLimitIdx: 4, EdcLimitIdx: 8 }
+                       && layout.CpuVidIdx == rail && layout.CpuTelIdx == rail + 1
+                       && RyzenSmu.ReadTableLimits(t, layout) is { Ppt: 142, Tdc: 95, Edc: 140, Error: null }, $"{id} header under load");
+
+            // At idle neither the VID mirror nor TEL * I = P holds.
+            t[11] = 0.95f; t[rail + 1] = 0.9f; t[rail + 2] = 2;
+            var cache = new RyzenSmu.PtLayoutCache();
+            Check.That(cache.Resolve(t, version, 1) == null && cache.Resolve(t, version, 1)?.CpuVidIdx == rail,
+                       $"{id} idle header needs two frames");
+            t[24] = 31;
+            cache = new();
+            Check.That(cache.Resolve(t, version, 1) == null && cache.Resolve(t, version, 1) == null,
+                       $"{id} idle header needs the CPU power mirror");
+        }
+    }
+
+    private static void MatisseCommands()
+    {
+        var zen2 = new ZenStates.Core.SMUSettings.Zen2Settings();
+        Check.That(zen2.Rsmu.SMU_MSG_GetDldoPsmMargin == 0 && zen2.Rsmu.SMU_MSG_SetDldoPsmMargin == 0
+                   && zen2.Rsmu.SMU_MSG_SetAllDldoPsmMargin == 0 && zen2.Mp1Smu.SMU_MSG_SetDldoPsmMargin == 0
+                   && zen2.Mp1Smu.SMU_MSG_SetAllDldoPsmMargin == 0, "Zen 2 has no Curve Optimizer command");
+        Check.That(new[] { "ppt", "tdc", "edc", "scalar" }.All(name => RyzenSmu.SupportsPbo(zen2, name))
+                   && !RyzenSmu.SupportsPbo(zen2, "fmax"), "Zen 2 keeps PPT, TDC, EDC and Scalar without Fmax");
+        // Zen3Settings derives from Zen2Settings, so it has to set every CO command itself.
+        var zen3 = new ZenStates.Core.SMUSettings.Zen3Settings();
+        Check.That(zen3.Rsmu.SMU_MSG_SetDldoPsmMargin == 0xA && zen3.Rsmu.SMU_MSG_SetAllDldoPsmMargin == 0xB
+                   && zen3.Rsmu.SMU_MSG_GetDldoPsmMargin == 0x7C && zen3.Mp1Smu.SMU_MSG_SetDldoPsmMargin == 0x35
+                   && zen3.Mp1Smu.SMU_MSG_SetAllDldoPsmMargin == 0x36, "Zen 3 keeps its CO commands");
     }
 
     private static void Zen3Readings()
@@ -136,10 +278,11 @@ internal static class PmTableTests
         Check.That(lay.ReadEdc(t, version, disabled) == (0f, (float?)null), "no EDC fabricated from TDC alone");
     }
 
-    private static void VermeerEdc()
+    private static void Am4Edc()
     {
         foreach (var (version, slots, volt, avg) in new[]
         {
+            (0x240803u, 16, 163, 129), (0x240903u, 8, 155, 129),
             (0x380804u, 16, 185, 143), (0x380805u, 16, 188, 146),
             (0x380904u, 8, 177, 143), (0x380905u, 8, 180, 146)
         })
@@ -230,6 +373,146 @@ internal static class PmTableTests
         t[99] = float.NaN;
         Check.That(cache.Resolve(t, version, 1) == null && cache.Resolve(t, version, 1) == null,
                    "invalid Cezanne voltage cannot confirm the header");
+    }
+
+    private static void ApuHeader()
+    {
+        // version, CPU rail, SoC rail, CPU power mirror, per-core voltage, length
+        foreach (var (version, cpu, soc, mirror, volt, length) in new[]
+        {
+            (0x370000u, 95, 99, 34, 200, 545), (0x370003u, 97, 101, 34, 200, 562), (0x370005u, 97, 101, 34, 207, 560),
+            (0x400004u, 98, 102, 34, 208, 593), (0x450004u, 109, 113, 39, 224, 681), (0x450005u, 109, 113, 39, 227, 684),
+            (0x4C0007u, 109, 113, 39, 521, 704), (0x4C0008u, 105, 109, 39, 517, 700), (0x4C0009u, 105, 110, 39, 521, 704),
+        })
+        {
+            string id = $"APU 0x{version:X6}";
+            var cache = new RyzenSmu.PtLayoutCache();
+            var t = new float[length];
+            t[0] = 68; t[2] = t[4] = 80; t[3] = 18; t[6] = 45; t[8] = 65; t[9] = 20; t[10] = 15;
+            t[12] = 140; t[13] = 36; t[14] = 20; t[16] = t[18] = t[20] = 90; t[17] = 55;
+            t[cpu] = 0.795f; t[cpu + 1] = 0.785f; t[cpu + 2] = 20; t[cpu + 3] = t[mirror] = 15.7f;
+            t[soc] = t[soc + 1] = 0.7f; t[soc + 2] = 1.6f; t[soc + 3] = t[mirror + 1] = 1.1f;
+            for (int i = 1; i <= 4; i++) t[cpu - i] = 0.6f + i * 0.05f; // FCLK voltages precede the rails.
+            var lay = cache.Resolve(t, version, 1);
+            Check.That(lay != null && lay.CpuVidIdx == cpu && lay is { ThmLimitIdx: 16, FreqLimitIdx: < 0 } &&
+                       lay.ReadCpuRail(t) == (0.795f, 0.785f) && lay.ReadEdc(t, version, new bool[8]) == (36f, (float?)null) &&
+                       RyzenSmu.ReadTableLimits(t, lay) is { Ppt: 80, Tdc: 65, Edc: 140, Error: null },
+                       $"{id} fast PPT, VDD limits and CPU rail");
+            if (lay == null) continue;
+            Array.Fill(t, 0.78f, volt, 8);
+            Array.Fill(t, 52f, volt + 8, 8);
+            Array.Fill(t, 3.47f, volt + 24, 8);  // IDDMAX resembles a clock.
+            Array.Fill(t, 2.475f, volt + 32, 8);
+            Array.Fill(t, 1.73f, volt + 40, 8);
+            Array.Fill(t, 70f, volt + 48, 8);
+            for (int pass = 0; pass < 2; pass++) lay.UpdateCoreSegments(t, 8, 100, version, 4750, null);
+            Check.That(lay.PerCoreVoltIdx == volt && lay.PerCoreFreqIdx == volt + 32, $"{id} per-core segments");
+            cache.Clear();
+            t[mirror] = 15.6f;
+            Check.That(cache.Resolve(t, version, 1) == null, $"{id} requires the CPU power mirror");
+            t[mirror] = 15.7f; t[mirror + 1] = 0;
+            Check.That(cache.Resolve(t, version, 1) == null, $"{id} requires the SoC power mirror");
+        }
+    }
+
+    private static void Zen5ApuHeader()
+    {
+        // version, TDC, THM, EDC limit, EDC value
+        foreach (var (version, tdc, thm, edc, current) in new[]
+        {
+            (0x5D0008u, 12, 16, 32, 37), (0x5D000Au, 12, 16, 32, 37), (0x5D000Bu, 12, 16, 28, 33), (0x5D000Cu, 14, 18, 30, 35),
+            (0x650005u, 12, 16, 30, 35), (0x650007u, 12, 16, 28, 33), (0x650008u, 14, 18, 30, 35), (0x650009u, 14, 18, 34, 40),
+            (0x65000Cu, 14, 18, 30, 36), (0x64010Cu, 12, 18, 36, 42), (0x64020Bu, 12, 18, 36, 42), (0x64020Du, 14, 20, 38, 44),
+        })
+        {
+            string id = $"Zen5 APU 0x{version:X6}";
+            const int rail = 172;
+            var cache = new RyzenSmu.PtLayoutCache();
+            var t = new float[850];
+            t[2] = 85; t[3] = 9; t[tdc] = 70; t[tdc + 1] = 5;
+            t[thm] = t[thm + 2] = 100; t[thm + 1] = 48;
+            t[edc - 2] = 1.35f; t[edc - 1] = 0.96f; t[edc] = 140; t[current] = 80;
+            var lay = cache.Resolve(t, version, 1);
+            Check.That(lay != null && lay.ThmLimitIdx == thm && lay.TdcCurrentIdx == tdc + 1 && lay.ReadCpuRail(t) == null &&
+                       lay.ReadCpuRail(t, 0) == null && lay.ReadEdc(t, version, new bool[8]) == (80f, (float?)null) &&
+                       RyzenSmu.ReadTableLimits(t, lay) is { Ppt: 85, Tdc: 70, Edc: 140, Error: null }, $"{id} limits without a rail");
+
+            t[rail] = 0.77f; t[rail + 1] = 0.86f; t[rail + 2] = 5; t[rail + 3] = 5.1f; t[rail + 4] = 50;
+            t[rail + 5] = t[rail + 6] = 0.68f; t[rail + 7] = 1.1f; t[rail + 8] = t[46] = 0.85f; t[rail + 9] = 49;
+            cache.Clear();
+            lay = cache.Resolve(t, version, 1);
+            Check.That(lay?.CpuVidIdx == rail && lay.ReadCpuRail(t) == (0.77f, 0.86f)
+                       && lay.Ccd1VidIdx == (version >> 8 == 0x6402 ? rail - 5 : -1), $"{id} CPU rail");
+            cache.Clear();
+            t[edc - 2] = 0;
+            Check.That(cache.Resolve(t, version, 1) == null, $"{id} requires the VID limit before EDC");
+        }
+        Check.That(new RyzenSmu.PtLayoutCache().Resolve(new float[850], 0x5D00FF, 1) == null, "unknown Strix version rejected");
+    }
+
+    private static void StrixHaloHeader()
+    {
+        const uint version = 0x64020C;
+        var cache = new RyzenSmu.PtLayoutCache();
+        var t = new float[1034];
+        t[0] = 85; t[2] = 115; t[3] = 31; t[4] = 95;
+        t[12] = 120; t[13] = 10; t[14] = 80; t[15] = 5; t[16] = 40;
+        t[18] = t[20] = 97; t[19] = 45; t[21] = 59; t[719] = 59.625f;
+        t[36] = 210; t[37] = 125; t[42] = 11.5f; t[43] = 22;
+        t[35] = t[205] = 1.15f; t[206] = 1.14f; t[207] = 5; t[208] = 5.7f;
+        t[55] = t[213] = 2.8f;
+        var lay = cache.Resolve(t, version, 1);
+        Check.That(lay is { CpuVidIdx: 205, CpuTelIdx: 206, PptCurrentIdx: 3, TdcCurrentIdx: 13 } &&
+                   RyzenSmu.ReadTableLimits(t, lay) is { Ppt: 115, Tdc: 120, Edc: 210, Error: null },
+                   "Strix Halo fast PPT and VDD limits with the second rail asleep");
+        if (lay == null) return;
+        Check.That(lay.ReadEdc(t, version, new bool[16]) == (11.5f, (float?)null),
+                   "Strix Halo VDD EDC is six floats after its limit");
+        Check.That(lay.ReadTemperature(t, version, 0) == t[719] && lay.ReadTemperature(t, version, 68) == 68,
+                   "Strix Halo package temperature backs up a missing SMN reading");
+        Check.That(lay.ReadCpuRail(t) == (1.15f, 1.14f) && lay.ReadCpuRail(t, 8) == null,
+                   "a sleeping CCD cannot borrow the other CCD's supply");
+        t[200] = 1.23f; t[201] = 1.12f;
+        Check.That(lay.ReadCpuRail(t) == (1.23f, 1.12f) && lay.ReadCpuRail(t, 7) == (1.15f, 1.14f)
+                   && lay.ReadCpuRail(t, 8) == (1.23f, 1.12f), "keep VID and TEL on the same rail");
+        t[201] = float.NaN;
+        Check.That(lay.ReadCpuRail(t) == (1.15f, 1.14f), "an invalid TEL cannot supply the peak VID");
+        Array.Fill(t, 1.1f, 756, 16);
+        Array.Fill(t, 55f, 772, 16);
+        Array.Fill(t, 4f, 788, 16);
+        Array.Fill(t, 2f, 804, 16);
+        Array.Fill(t, 50f, 820, 16);
+        void Sample() => lay.UpdateCoreSegments(t, 16, 100, version, 5150, null);
+        Sample();
+        Check.That(lay.PerCoreFreqIdx < 0, "one Strix Halo frame cannot establish clocks");
+        Sample();
+        Check.That(lay is { PerCoreVoltIdx: 756, PerCoreFreqIdx: 788 }, "Strix Halo per-core segments");
+        t[803] = 7;
+        Sample();
+        Check.That(lay.PerCoreFreqIdx < 0, "an invalid clock on slot 15 suppresses the frame");
+        Check.That(cache.Resolve(t[..^1], version, 1) == null && cache.Resolve(t, 0x64020A, 1) == null,
+                   "Strix Halo requires the matching length and version");
+        t[213] = 0;
+        Check.That(cache.Resolve(t, version, 1) == null, "Strix Halo rejects a missing SoC power mirror");
+        t[213] = t[55]; t[205] = float.NaN;
+        Check.That(cache.Resolve(t, version, 1) == null, "Strix Halo rejects a bad primary voltage");
+    }
+
+    private static void StrixHaloSlots()
+    {
+        var topo = new ZenStates.Core.Cpu.CpuTopology { ccds = 2, physicalCores = 16, cores = 16, threadsPerCore = 2 };
+        var os = Enumerable.Range(0, 32).Select(i => i / 2).ToArray();
+        var captured = Enumerable.Range(0, 16).Select(i => (0xB9B8 & (1 << i)) != 0).ToArray();
+        var disabled = (bool[])captured.Clone();
+        foreach (var map in new int[]?[] { null, os[..24], new int[32] })
+        {
+            RyzenSmu.ReconcileStrixHaloSlots(topo, map, disabled);
+            Check.That(disabled.SequenceEqual(captured), "missing or partial Windows topology keeps the fuse mask");
+        }
+        RyzenSmu.ReconcileStrixHaloSlots(topo with { cores = 12 }, os, disabled);
+        Check.That(disabled.SequenceEqual(captured), "a reduced-core Strix Halo keeps disabled slots");
+        RyzenSmu.ReconcileStrixHaloSlots(topo, os, disabled);
+        Check.That(!disabled.Any(d => d), "16 Windows cores override the inconsistent 0xB8/0xB9 masks");
     }
 
     private static void ColdCoreVid()

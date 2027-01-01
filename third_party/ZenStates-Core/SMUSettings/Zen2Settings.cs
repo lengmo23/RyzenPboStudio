@@ -29,10 +29,7 @@
             Rsmu.SMU_MSG_IsOverclockable = 0x6F;
             Rsmu.SMU_MSG_GetBoostLimitFrequency = 0x6E;
 
-            // Curve Optimizer
-            Rsmu.SMU_MSG_SetDldoPsmMargin = 0xA; // Not sure
-            Rsmu.SMU_MSG_SetAllDldoPsmMargin = 0xB; // Not sure
-            Rsmu.SMU_MSG_GetDldoPsmMargin = 0x7C; // Not sure
+            // Curve Optimizer starts with Zen3. Leave its commands unset so no mailbox reply is taken for a CO value.
 
             // Debug
             Rsmu.SMU_MSG_GetDramBaseAddress = 0x6;
@@ -64,10 +61,6 @@
             Mp1Smu.SMU_MSG_SetOverclockCpuVid = 0x28;
             Mp1Smu.SMU_MSG_SetPBOScalar = 0x2F;
             Mp1Smu.SMU_MSG_SetPBO_EN = 0x33;
-
-            // Curve Optimizer
-            Mp1Smu.SMU_MSG_SetDldoPsmMargin = 0x34;
-            Mp1Smu.SMU_MSG_SetAllDldoPsmMargin = 0x35;
 
             // Debug
             Mp1Smu.SMU_MSG_GetSustainedPowerAndThmLimit = 0x23;

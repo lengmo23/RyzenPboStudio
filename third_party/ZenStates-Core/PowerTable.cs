@@ -10,6 +10,8 @@ namespace ZenStates.Core
         private readonly Cpu.CodeName _codeName = Cpu.CodeName.Unsupported;
         private readonly RyzenSmu smu;
         private PTDef tableDef;
+        private bool followCpuRail;
+        private int cpuRail = -1;
         public long DramBaseAddress { get; private set; }
         public int TableSize { get; private set; }
         private const int NUM_ELEMENTS_TO_COMPARE = 20;
@@ -133,12 +135,12 @@ namespace ZenStates.Core
             { 0x400002, 0x8D0, 0x63C, 0x640, 0x644, 0x19C, 0x8B4, -1, -1, -1, -1 },
             { 0x400003, 0x944, 0x660, 0x664, 0x668, 0x19C, 0x8D0, -1, -1, -1, -1 },
             { 0x400004, 0x944, 0x664, 0x668, 0x66C, 0x19C, 0x8D4, -1, -1, -1, -1 },
-            { 0x400005, 0x944, 0x664, 0x668, 0x66C, 0x19C, 0x8D4, -1, -1, -1, -1 },
+            { 0x400005, 0x944, 0x148, 0x158, 0x168, 0x19C, 0x8D4, -1, -1, -1, -1 },
             // Rembrandt
-            { 0x450004, 0xAA4, 0x664, 0x668, 0x66C, 0x19C, 0x8D4, -1, -1, -1, -1 },
-            { 0x450005, 0xAB0, 0x6B0, 0x6B4, 0x6B8, 0x1C8, 0x8D4, -1, -1, -1, -1 },
-            // Generic Zen3 APU
-            { 0x000012, 0x948, 0x664, 0x668, 0x66C, 0x19C, 0x8D4, -1, -1, -1, -1 },
+            { 0x450004, 0xAA4, 0x174, 0x184, 0x194, 0x1C8, 0xA20, -1, -1, -1, -1 },
+            { 0x450005, 0xAB0, 0x174, 0x184, 0x194, 0x1C8, 0xA2C, -1, -1, -1, -1 },
+            // Cezanne and Rembrandt share this fallback but have different clock and voltage layouts.
+            { 0x000012, 0x948, -1, -1, -1, -1, -1, -1, -1, -1, -1 },
 
             // KrackanPoint
             { 0x650004, 0xB74, -1, -1, -1, -1, -1, -1, -1, -1, -1 },
@@ -147,8 +149,8 @@ namespace ZenStates.Core
             { 0x000650, 0xB80, -1, -1, -1, -1, -1, -1, -1, -1, -1 },
 
             // StrixPoint
-            { 0x5D0008, 0xD54, -1, -1, -1, -1, -1, -1, -1, -1, -1 },
-            { 0x5D0009, 0xD58, -1, -1, -1, -1, -1, -1, -1, -1, -1 },
+            { 0x5D0008, 0xD54, 0x240, 0x258, -1, 0x2D0, -1, -1, -1, -1, -1 },
+            { 0x5D0009, 0xD58, 0x240, 0x258, -1, 0x2D0, -1, -1, -1, -1, -1 },
             { 0x5D000A, 0xD60, -1, -1, -1, -1, -1, -1, -1, -1, -1 },
             { 0x0005D0, 0xD60, -1, -1, -1, -1, -1, -1, -1, -1, -1 },
 
@@ -162,7 +164,7 @@ namespace ZenStates.Core
             { 0x640208, 0x1010, -1, -1, -1, -1, -1, -1, -1, -1, -1 },
             { 0x640209, 0x1020, -1, -1, -1, -1, -1, -1, -1, -1, -1 },
             { 0x64020A, 0x1020, -1, -1, -1, -1, -1, -1, -1, -1, -1 },
-            { 0x64020C, 0x1028, -1, -1, -1, -1, -1, -1, -1, -1, -1 },
+            { 0x64020C, 0x1028, 0x2A8, 0x2C0, -1, 0x34C, -1, -1, -1, -1, -1 },
             { 0x000640, 0x1028, -1, -1, -1, -1, -1, -1, -1, -1, -1 },
 
             // Zen CPU
@@ -185,8 +187,8 @@ namespace ZenStates.Core
             { 0x240503, 0xD7C, 0xC0, 0xC8, 0xCC, 0xB4, 0x1F4, 0x1F8, -1, 0x24C, -1 },
             { 0x240603, 0xAB0, 0xC0, 0xC8, 0xCC, 0xB4, 0x1F4, 0x1F8, -1, 0x24C, -1 },
             { 0x240703, 0x7E4, 0xC0, 0xC8, 0xCC, 0xB4, 0x1F4, 0x1F8, -1, 0x24C, -1 },
-            { 0x240803, 0x7E4, 0xC0, 0xC8, 0xCC, 0xB4, 0x1F4, 0x1F8, -1, 0x24C, -1 },
-            { 0x240903, 0x518, 0xC0, 0xC8, 0xCC, 0xB4, 0x1F4, 0x1F8, -1, 0x24C, -1 },
+            { 0x240803, 0x7E4, 0x118, 0x128, 0x138, 0xB4, 0x1F4, 0x1F8, -1, 0x24C, -1 },
+            { 0x240903, 0x518, 0x118, 0x128, 0x138, 0xB4, 0x1F4, 0x1F8, -1, 0x24C, -1 },
             // Generic Zen2 CPU (latest known)
             { 0x000203, 0x7E4, 0xC0, 0xC8, 0xCC, 0xB4, 0x1F4, 0x1F8, -1, 0x24C, -1 },
 
@@ -198,25 +200,26 @@ namespace ZenStates.Core
             { 0x380505, 0xF30, 0xC0, 0xC8, 0xCC, 0xB4, 0x224, 0x228, 0x22C, -1, -1 },
             { 0x380605, 0xC10, 0xC0, 0xC8, 0xCC, 0xB4, 0x224, 0x228, 0x22C, -1, -1 },
             { 0x380705, 0x8F0, 0xC0, 0xC8, 0xCC, 0xB4, 0x224, 0x228, 0x22C, -1, -1 },
-            { 0x380804, 0x8A4, 0xC0, 0xC8, 0xCC, 0xB4, 0x224, 0x228, 0x22C, 0x24C, -1 },
-            { 0x380805, 0x8F0, 0xC0, 0xC8, 0xCC, 0xB4, 0x224, 0x228, 0x22C, 0x2B0, -1 },
-            { 0x380904, 0x5A4, 0xC0, 0xC8, 0xCC, 0xB4, 0x224, 0x228, 0x22C, 0x2A4, -1 },
-            { 0x380905, 0x5D0, 0xC0, 0xC8, 0xCC, 0xB4, 0x224, 0x228, 0x22C, 0x2B0, -1 },
+            { 0x380804, 0x8A4, 0x128, 0x138, 0x148, 0xB4, 0x224, 0x228, 0x22C, 0x24C, -1 },
+            { 0x380805, 0x8F0, 0x128, 0x138, 0x148, 0xB4, 0x224, 0x228, 0x22C, 0x2B0, -1 },
+            { 0x380904, 0x5A4, 0x128, 0x138, 0x148, 0xB4, 0x224, 0x228, 0x22C, 0x2A4, -1 },
+            { 0x380905, 0x5D0, 0x128, 0x138, 0x148, 0xB4, 0x224, 0x228, 0x22C, 0x2B0, -1 },
             // Generic Zen 3 CPU
             { 0x000300, 0x948, 0xC0, 0xC8, 0xCC, 0xB4, 0x224, 0x228, 0x22C, -1, -1 },
 
-            // Zen4 (unverified): size should be correct, offsets are not verified yet
-            { 0x540100, 0x618, 0x118, 0x128, 0x138, 0xD0, 0x430, -1, -1, -1, 0xE4 },
-            { 0x540101, 0x61C, 0x118, 0x128, 0x138, 0xD0, 0x430, -1, -1, -1, 0xE4 },
-            { 0x540102, 0x66C, 0x118, 0x128, 0x138, 0xD0, 0x430, -1, -1, -1, 0xE4 },
-            { 0x540103, 0x68C, 0x118, 0x128, 0x138, 0xD0, 0x430, -1, -1, -1, 0xE4 },
+            // Zen4: FCLK sits 24 floats after the CPU rail, and the rail moves between versions.
+            // 0x540104, 0x540108 and 0x540208 match captured tables.
+            { 0x540100, 0x618, 0xCC, 0xDC, 0xEC, 0x84, 0x3C4, -1, -1, -1, 0x98 },
+            { 0x540101, 0x61C, 0xCC, 0xDC, 0xEC, 0x84, 0x3C4, -1, -1, -1, 0x98 },
+            { 0x540102, 0x66C, 0x100, 0x110, 0x120, 0xB8, 0x3F8, -1, -1, -1, 0xCC },
+            { 0x540103, 0x68C, 0x100, 0x110, 0x120, 0xB8, 0x418, -1, -1, -1, 0xCC },
             { 0x540104, 0x6A8, 0x118, 0x128, 0x138, 0xD0, 0x430, -1, -1, -1, 0xE4 },
             { 0x540105, 0x6B4, 0x118, 0x128, 0x138, 0xD0, 0x430, -1, -1, -1, 0xE4 },
-            { 0x540108, 0x6BC, 0x118, 0x128, 0x138, 0xD0, 0x430, -1, -1, -1, 0xE4 },
-            { 0x540000, 0x828, 0x118, 0x128, 0x138, 0xD0, 0x430, -1, -1, -1, 0xE4 },
-            { 0x540001, 0x82C, 0x118, 0x128, 0x138, 0xD0, 0x430, -1, -1, -1, 0xE4 },
-            { 0x540002, 0x87C, 0x118, 0x128, 0x138, 0xD0, 0x430, -1, -1, -1, 0xE4 },
-            { 0x540003, 0x89C, 0x118, 0x128, 0x138, 0xD0, 0x430, -1, -1, -1, 0xE4 },
+            { 0x540108, 0x6BC, 0x11C, 0x12C, 0x13C, 0xD4, 0x434, -1, -1, -1, 0xE8 },
+            { 0x540000, 0x828, 0xCC, 0xDC, 0xEC, 0x84, 0x3C4, -1, -1, -1, 0x98 },
+            { 0x540001, 0x82C, 0xCC, 0xDC, 0xEC, 0x84, 0x3C4, -1, -1, -1, 0x98 },
+            { 0x540002, 0x87C, 0x100, 0x110, 0x120, 0xB8, 0x3F8, -1, -1, -1, 0xCC },
+            { 0x540003, 0x89C, 0x100, 0x110, 0x120, 0xB8, 0x418, -1, -1, -1, 0xCC },
             { 0x540004, 0x8BC, 0x118, 0x128, 0x138, 0xD0, 0x430, -1, -1, -1, 0xE4 },
             { 0x540005, 0x8C8, 0x118, 0x128, 0x138, 0xD0, 0x430, -1, -1, -1, 0xE4 },
             { 0x540208, 0x8D0, 0x11C, 0x12C, 0x13C, 0xD4, 0x434, -1, -1, -1, 0xE8 },
@@ -234,21 +237,21 @@ namespace ZenStates.Core
             { 0x5C0403, 0x980, 0x19C, 0x1B0, 0x1C4, 0x124, -1, -1, -1, -1, 0x138 },
 
             // Phoenix SMU 4.76.15.205
-            { 0x4C0003, 0xB18, 0x174, 0x184, 0x194, 0x74, 0x768, -1, -1, -1, -1 },
-            { 0x4C0004, 0xB1C, 0x174, 0x184, 0x194, 0x74, 0x768, -1, -1, -1, -1 },
-            { 0x4C0005, 0xAF8, 0x174, 0x184, 0x194, 0x74, 0x768, -1, -1, -1, -1 },
-            { 0x4C0006, 0xAFC, 0x174, 0x184, 0x194, 0x74, 0x768, -1, -1, -1, -1 },
-            { 0x4C0007, 0xB00, 0x174, 0x184, 0x194, 0x74, 0x768, -1, -1, -1, -1 },
+            { 0x4C0003, 0xB18, 0x174, 0x184, 0x194, 0x1C8, 0x770, -1, -1, -1, -1 },
+            { 0x4C0004, 0xB1C, 0x174, 0x184, 0x194, 0x1C8, 0x774, -1, -1, -1, -1 },
+            { 0x4C0005, 0xAF8, 0x174, 0x184, 0x194, 0x1C8, 0x774, -1, -1, -1, -1 },
+            { 0x4C0006, 0xAFC, 0x174, 0x184, 0x194, 0x1C8, 0x774, -1, -1, -1, -1 },
+            { 0x4C0007, 0xB00, 0x174, 0x184, 0x194, 0x1C8, 0x778, -1, -1, -1, -1 },
             // Phoenix Desktop SMU 76.80.0
-            { 0x4C0008, 0xAF0, 0x164, 0x174, 0x184, 0x194, 0x768, -1, -1, -1, -1 },
-            { 0x4C0009, 0xB00, 0x164, 0x174, 0x184, 0x194, 0x774, -1, -1, -1, -1 },
+            { 0x4C0008, 0xAF0, 0x164, 0x174, 0x184, 0x1B8, 0x768, -1, -1, -1, -1 },
+            { 0x4C0009, 0xB00, 0x164, 0x174, 0x184, 0x1BC, 0x774, -1, -1, -1, -1 },
 
             // Generic Zen4 Threadripper
             { 0x0005C0, 0xD9C, 0x19C, 0x1B0, 0x1C4, 0x124, -1, -1, -1, -1, -1 },
             // Generic Zen4 Desktop
             { 0x000400, 0x948, 0x118, 0x128, 0x138, 0xD0, 0x430, -1, -1, -1, 0xE4 },
             // Generic Zen4 Phoenix
-            { 0x0004C0, 0xAFC, 0x164, 0x174, 0x184, 0x194, 0x774, -1, -1, -1, -1 },
+            { 0x0004C0, 0xAFC, 0x164, 0x174, 0x184, 0x1BC, 0x774, -1, -1, -1, -1 },
             
             // Zen5
             // GraniteRidge
@@ -409,6 +412,8 @@ namespace ZenStates.Core
 
             DramBaseAddress = smu.DramBaseAddress;
             tableDef = def;
+            followCpuRail = IsUnlistedAm5(smu.PmTableVersion);
+            cpuRail = -1;
             TableSize = def.tableSize;
             // TODO: Move definitions to RyzenSMU.
             // Temporary update the table size in RyzenSMU as it only has very few defined table sizes
@@ -416,6 +421,60 @@ namespace ZenStates.Core
             {
                 smu.PmTableSize = (uint)TableSize;
             }
+        }
+
+        private static bool IsUnlistedAm5(uint version)
+        {
+            uint family = version >> 16;
+            return (family == 0x54 || family == 0x62) && GetDefByVersion(version).tableSize == 0;
+        }
+
+        /// <summary>Finds the Zen4/Zen5 desktop CPU rail block {VID, V, I, P} from the VID and power mirrors in the
+        /// table header. Returns its index, or -1.</summary>
+        public static int FindCpuRail(float[] t)
+        {
+            if (t == null || t.Length <= 22 || !(t[20] > 0) || float.IsInfinity(t[20]))
+                return -1;
+            for (int i = 24; i + 16 < t.Length && i < 200; i++)
+            {
+                if (t[i + 3] != t[20] || !(t[i + 2] > 0) || !(t[i] > 0.3f && t[i] < 2.0f))
+                    continue;
+                // VID can diverge at idle. Require all three CPU/SoC/MISC power mirrors in that case.
+                if (t[i] == t[19] || (t[21] > 0 && t[22] > 0 && t[i + 8] == t[21] && t[i + 13] == t[22]))
+                    return i;
+            }
+            return -1;
+        }
+
+        /// <summary>Offsets for an AM5 table version missing from the list. Implausible readings stay absent, and so do
+        /// VDDP and VDDG, whose distance from the rail varies. The last rail is kept for frames without a match.</summary>
+        private static PTDef FollowCpuRail(PTDef def, uint version, float[] pt, ref int rail)
+        {
+            int found = FindCpuRail(pt);
+            if (found >= 0)
+                rail = found;
+
+            def.offsetFclk = def.offsetUclk = def.offsetMclk = def.offsetVddcrSoc = def.offsetVddMisc = -1;
+            def.offsetCldoVddp = def.offsetCldoVddgIod = def.offsetCldoVddgCcd = -1;
+
+            int clocks = rail + (version >> 16 == 0x62 ? 23 : 24);
+            if (rail < 0 || clocks + 8 >= pt.Length)
+                return def;
+
+            float fclk = pt[clocks], uclk = pt[clocks + 4], mclk = pt[clocks + 8];
+            // MCLK runs at UCLK or twice UCLK.
+            if (fclk >= 400 && fclk <= 4000 && uclk >= 400 && mclk <= 8000
+                && (Math.Abs(mclk - uclk) <= mclk * 0.01f || Math.Abs(mclk - 2 * uclk) <= mclk * 0.01f))
+            {
+                def.offsetFclk = clocks * 4;
+                def.offsetUclk = (clocks + 4) * 4;
+                def.offsetMclk = (clocks + 8) * 4;
+            }
+            if (pt[rail + 6] > 0.4f && pt[rail + 6] < 2.0f)
+                def.offsetVddcrSoc = (rail + 6) * 4;
+            if (pt[rail + 11] > 0.4f && pt[rail + 11] < 2.0f)
+                def.offsetVddMisc = (rail + 11) * 4;
+            return def;
         }
 
         private float GetDiscreteValue(float[] pt, int byteIndex)
@@ -429,6 +488,9 @@ namespace ZenStates.Core
         {
             if (pt == null)
                 return;
+
+            if (followCpuRail)
+                tableDef = FollowCpuRail(tableDef, smu.PmTableVersion, pt, ref cpuRail);
 
             float bclkCorrection = 1.0f;
             double? bclk = AMD_MMIO.Instance.GetBclk();

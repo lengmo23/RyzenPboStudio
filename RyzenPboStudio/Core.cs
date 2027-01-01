@@ -17,6 +17,7 @@ internal static class Config
     public const int MaxStepOnError = 5;
     // Auto-mode CO backoff per reported error; loaded from profiles\setting.json.
     public static int StepOnError { get; set; } = DefaultStepOnError;
+    public const int CoMin = -50;
     public const int CoMax = 30;      // highest CO the SMU accepts; backoff stops here.
 }
 
@@ -623,6 +624,12 @@ internal static class Tuning
                              IReadOnlyCollection<int>? slots, out List<int?>? observed)
     {
         observed = null;
+        // An unverifiable request must not become a crash-recovery target.
+        if (!RyzenSmu.HasCoReadback || offsets.Any(v => v is < Config.CoMin or > Config.CoMax))
+        {
+            observed = [];
+            return false;
+        }
         Journal.Record(offsets, mode, phase, reason); // Persist offsets first.
         bool ok = RyzenSmu.SetOffsets(offsets, slots); // Then apply and verify the selected cores.
         if (!ok)

@@ -80,12 +80,25 @@ internal static class RyzenSmu
             uint map = topo.coreDisableMap != null && ccd < topo.coreDisableMap.Length ? topo.coreDisableMap[ccd] : 0;
             dis[s] = ((map >> (s % perCcd)) & 1) != 0;
         }
+        if (cpu.info.codeName == Cpu.CodeName.StrixHalo && cpu.smu.TableVersion == StrixHaloTable)
+            ReconcileStrixHaloSlots(topo, SystemInfo.GetLogicalToPhysicalMap(), dis);
         MaskBiosDisabled(cpu, dis);
         var os = new int[n];
         int next = 0;
         for (int s = 0; s < n; s++) os[s] = dis[s] ? -1 : next++;
         _slotDisabled = dis;
         _slotOsCore = os;
+    }
+
+    // The desktop fuse address can report disabled slots on a fully populated Max+ 395.
+    // Require Windows to enumerate both SMT siblings of every slot before overriding it.
+    internal static void ReconcileStrixHaloSlots(Cpu.CpuTopology topo, int[]? os, bool[] disabled)
+    {
+        if (topo is not { ccds: 2, physicalCores: 16, cores: 16, threadsPerCore: 2 }
+            || os is not { Length: 32 }) return;
+        for (int i = 0; i < os.Length; i++)
+            if (os[i] != i / 2) return;
+        Array.Clear(disabled);
     }
 
     /// <summary>BIOS CCD Control powers cores off without changing the fuses, so the fused map still lists them and
@@ -155,8 +168,21 @@ internal static class RyzenSmu
         return slot >= 0 && slot < _slotDisabled!.Length && _slotDisabled[slot];
     }
 
-    // CO is encoded as a signed 16-bit value in the SMU response.
-    private static int DecodeMargin(uint raw) => (short)(raw & 0xffff);
+    public static bool HasCoReadback
+    {
+        get
+        {
+            try { lock (IoLock) return GetCpu().smu.Rsmu.SMU_MSG_GetDldoPsmMargin != 0; }
+            catch { return false; }
+        }
+    }
+
+    // CO is signed in the low 16 bits. Never clamp unrelated mailbox data into a writable offset.
+    internal static int? DecodeMargin(uint raw)
+    {
+        int value = unchecked((short)raw);
+        return value is >= Config.CoMin and <= Config.CoMax ? value : null;
+    }
 
     /// <summary>
     /// Reads one core’s CO offset, retrying transient mailbox failures; returns null on failure.
@@ -164,6 +190,7 @@ internal static class RyzenSmu
     /// </summary>
     public static int? TryReadMargin(Cpu cpu, uint ccd, uint core)
     {
+        if (cpu.smu.Rsmu.SMU_MSG_GetDldoPsmMargin == 0) return null;
         uint mask = cpu.MakeCoreMask(core, ccd, 0);
         for (int attempt = 0; attempt < 3; attempt++)
         {
@@ -392,6 +419,8 @@ internal static class RyzenSmu
         }
     }
 
+    internal const uint StrixHaloTable = 0x64020C;
+
     /// <summary>PM Table offsets vary by generation and model.
     /// Probe EDC, per-core segments, and VDDCR_CPU telemetry at runtime.</summary>
     internal sealed class PtLayout
@@ -403,8 +432,9 @@ internal static class RyzenSmu
         public int ThmLimitIdx;
         public int EdcLimitIdx;
         public int EdcCurrentIdx;
-        public int CpuVidIdx; // Start of {VID, TEL, I, P} telemetry group.
+        public int CpuVidIdx; // Start of {VID, TEL, I, P} telemetry group; -1 when absent.
         public int CpuTelIdx; // TEL is measured voltage and satisfies TEL * I = P.
+        public int Ccd1VidIdx = -1; // Strix Halo has a separate supply for slots 8..15.
         public int PerCoreVoltIdx = -1; // Per-core voltage segment; -1 when absent.
         public int PerCoreFreqIdx { get; private set; } = -1; // Only valid for the current frame.
         public int FreqLimitIdx = -1; // Global frequency limit (HWiNFO "Frequency Limit - Global"); -1 when absent.
@@ -412,12 +442,30 @@ internal static class RyzenSmu
         private (int Volt, int Freq) _confirmed = (-1, -1), _pending = (-1, -1);
         private int _misses;
 
+        internal (float Vid, float Tel)? ReadCpuRail(float[] t, int? slot = null)
+        {
+            if (CpuVidIdx < 0) return null;
+            if (Ccd1VidIdx < 0) return (t[CpuVidIdx], t[CpuTelIdx]);
+
+            (float Vid, float Tel)? Rail(int i) =>
+                IsPtVolt(t[i]) && IsPtVolt(t[i + 1]) ? (t[i], t[i + 1]) : null;
+            if (slot.HasValue) return Rail(slot < 8 ? CpuVidIdx : Ccd1VidIdx);
+
+            // The monitor shows the highest awake VID together with its own TEL.
+            var first = Rail(CpuVidIdx);
+            var second = Rail(Ccd1VidIdx);
+            return first == null || second?.Vid > first.Value.Vid ? second : first;
+        }
+
         internal float ReadTemperature(float[] t, uint version, float smn)
         {
-            bool vermeer = IsVermeerTable(version);
-            if (!vermeer && version != 0x400005) return smn;
+            // The two THM pairs are CCD-local. The package reading follows both CCDs.
+            if (version == StrixHaloTable)
+                return IsPtTemp(smn) ? smn : IsPtTemp(t[719]) ? t[719] : 0;
+            bool am4 = IsAm4CpuTable(version);
+            if (!am4 && version != 0x400005) return smn;
             float pm = t[ThmLimitIdx + 1];
-            if (vermeer)
+            if (am4)
             {
                 float actual = t[17];
                 if (IsPtTemp(pm) && IsPtTemp(actual))
@@ -434,12 +482,12 @@ internal static class RyzenSmu
         internal (float Raw, float? Estimate) ReadEdc(float[] t, uint version, bool[] disabled)
         {
             float raw = t[EdcCurrentIdx];
-            bool vermeer = IsVermeerTable(version);
-            if (!vermeer && version != 0x400005) return (raw, null);
-            if (vermeer && raw is not (> 0 and < 1000.5f)) raw = t[21];
+            bool am4 = IsAm4CpuTable(version);
+            if (!am4 && version != 0x400005) return (raw, null);
+            if (am4 && raw is not (> 0 and < 1000.5f)) raw = t[21];
             if (raw is not (> 0 and < 1000.5f)) return (0, null);
 
-            int averageIndex = VermeerFields(version, disabled.Length).AvgCoreCount;
+            int averageIndex = Am4Fields(version, disabled.Length).AvgCoreCount;
             float tdc = t[TdcCurrentIdx];
             if (averageIndex < 0 || !(tdc > 0 && tdc <= raw)
                 || PtLimit(t[EdcLimitIdx]) is not int limit || raw > limit + 0.5f) return (raw, null);
@@ -472,8 +520,8 @@ internal static class RyzenSmu
         {
             float scale = bclk is > 50 and < 200 ? (float)(bclk / 100.0) : 1f;
             // Fmax and CORE_FREQ both use a 100 MHz reference. FREQEFF includes the actual BCLK.
-            var fields = VermeerFields(version, cores);
-            float limit = fmax is >= 1000 and <= 7000 ? fmax * 0.001f : VermeerClockLimit(t, fields.ClockLimit, cores, disabled);
+            var fields = Am4Fields(version, cores);
+            float limit = fmax is >= 1000 and <= 7000 ? fmax * 0.001f : Am4ClockLimit(t, fields.ClockLimit, cores, disabled);
             float ceiling = limit > 0 ? Math.Min(7.5f, limit * 1.10f) : 7.5f;
             PerCoreVoltIdx = PerCoreFreqIdx = -1;
             if (_confirmed.Freq >= 0)
@@ -562,7 +610,8 @@ internal static class RyzenSmu
     internal static PtLayout? MonitorLayout(Cpu cpu, float[] t, int cores, double bclk, uint fmax)
     {
         var layout = PtCache.ResolveCores(cpu, t, cores, bclk, fmax);
-        if (layout is { FreqLimitIdx: < 0 }) layout.FreqLimitIdx = ProbeFreqLimit(t);
+        if (layout is { FreqLimitIdx: < 0 } && (cpu.smu.TableVersion >> 16) is not (0x37 or 0x45 or 0x4C or 0x5D or 0x64 or 0x65))
+            layout.FreqLimitIdx = ProbeFreqLimit(t);
         return layout;
     }
 
@@ -646,12 +695,16 @@ internal static class RyzenSmu
     // Use the extended THM range floor for layout detection only, never for thermal limits or protection.
     private static bool IsPtSensorTemp(float v) => v is >= -49f and <= 115f;
 
-    private static bool IsVermeerTable(uint version) => version is 0x380804 or 0x380805 or 0x380904 or 0x380905;
+    /// <summary>Matisse (Zen 2) and Vermeer (Zen 3) share the header and the per-core block order.</summary>
+    private static bool IsAm4CpuTable(uint version) =>
+        version is 0x240803 or 0x240903 or 0x380804 or 0x380805 or 0x380904 or 0x380905;
 
     // Float indices for AVG_CORE_COUNT, CORE_IDDMAX and CORE_FREQ_LIM_MAX. Keep clock discovery dynamic.
-    private static (int AvgCoreCount, int IddMax, int ClockLimit) VermeerFields(uint version, int slots) =>
+    private static (int AvgCoreCount, int IddMax, int ClockLimit) Am4Fields(uint version, int slots) =>
         (version, slots) switch
         {
+            (0x240803, 16) => (129, 211, 371),
+            (0x240903, 8) => (129, 179, 259),
             (0x380804, 16) => (143, 233, 393),
             (0x380805, 16) => (146, 236, 396),
             (0x380904, 8) => (143, 201, 281),
@@ -659,7 +712,7 @@ internal static class RyzenSmu
             _ => (-1, -1, -1)
         };
 
-    private static float VermeerClockLimit(float[] t, int start, int slots, bool[]? disabled)
+    private static float Am4ClockLimit(float[] t, int start, int slots, bool[]? disabled)
     {
         if (start < 0 || start + slots > t.Length || (disabled != null && disabled.Length != slots)) return 0;
         float highest = 0;
@@ -677,34 +730,25 @@ internal static class RyzenSmu
     {
         confirm = false;
         if (t.Length < 70) return null;
+        if (version == StrixHaloTable) return ProbeStrixHaloHeader(t);
+        if (version >> 16 is 0x5D or 0x64 or 0x65) return ProbeZen5ApuHeader(t, version);
         if (version == 0x400005)
         {
             confirm = true;
             return ProbeCezanneHeader(t);
         }
-        bool vermeer = IsVermeerTable(version);
-        if (!vermeer && ProbeZen4Header(t) is { } modern) return modern;
-        return ProbeZen3Header(t, vermeer, out confirm);
+        if (version >> 16 is 0x37 or 0x40 or 0x45 or 0x4C) return ProbeApuHeader(t);
+        int am4Rail = IsAm4CpuTable(version) ? 40 : -1;
+        if (am4Rail < 0 && ProbeZen4Header(t) is { } modern) return modern;
+        return ProbeAm4Header(t, am4Rail, out confirm);
     }
 
     /// <summary>Finds Zen4/Zen5 telemetry by matching header mirrors for VID and power.
     /// PPT, TDC, and THM use fixed header indices; EDC varies by model.</summary>
     private static PtLayout? ProbeZen4Header(float[] t)
     {
-        float vidRef = t[19], pwrRef = t[20];
-        if (!IsPtTemp(t[10]) || !float.IsFinite(pwrRef) || !(pwrRef > 0)) return null;
-
-        int baseIdx = -1;
-        for (int i = 24; i + 16 < t.Length && i < 200; i++)
-        {
-            if (t[i + 3] != pwrRef || !(t[i + 2] > 0) || t[i] is not (> 0.3f and < 2.0f)) continue;
-            // VID can diverge at idle. Require all three CPU/SoC/MISC power mirrors in that case.
-            if (t[i] == vidRef || (t[21] > 0 && t[22] > 0 && t[i + 8] == t[21] && t[i + 13] == t[22]))
-            {
-                baseIdx = i;
-                break;
-            }
-        }
+        if (!IsPtTemp(t[10])) return null;
+        int baseIdx = PowerTable.FindCpuRail(t);
         if (baseIdx < 0) return null;
 
         return new PtLayout
@@ -766,16 +810,18 @@ internal static class RyzenSmu
             && htf < level - 0.025f && Math.Abs(t[globalIdx] - htf) <= 0.010f;
     }
 
-    /// <summary>Validates the Zen3 header before locating its telemetry mirror.
+    /// <summary>Validates the Zen2 / Zen3 header before locating its telemetry mirror.
     /// Confirms the group with TEL * current = power to avoid matching another layout.</summary>
-    private static PtLayout? ProbeZen3Header(float[] t, bool vermeer, out bool confirm)
+    /// <param name="knownRail">Rail position of a known table version; -1 for other versions.</param>
+    private static PtLayout? ProbeAm4Header(float[] t, int knownRail, out bool confirm)
     {
         confirm = false;
+        bool known = knownRail >= 0;
         if (!IsPtTemp(t[4])) return null;
-        if (!IsPtTemp(t[5]) && !(vermeer && IsPtTemp(t[17])))
+        if (!IsPtTemp(t[5]) && !(known && IsPtTemp(t[17])))
         {
-            // Cold Vermeer headers need both package readings to agree and the rail to repeat.
-            if (!vermeer || !IsPtSensorTemp(t[5]) || !IsPtSensorTemp(t[17])
+            // Cold headers of known versions need both package readings to agree and the rail to repeat.
+            if (!known || !IsPtSensorTemp(t[5]) || !IsPtSensorTemp(t[17])
                 || t[5] == 0 || t[17] == 0 || Math.Abs(t[5] - t[17]) > 2) return null;
             confirm = true;
         }
@@ -791,12 +837,12 @@ internal static class RyzenSmu
             if (Math.Abs(tel * cur - pwr) <= pwr * 0.005f) { baseIdx = i; break; }
         }
         // At idle VID can differ from its mirror and averages of V and I need not multiply to average power.
-        // Vermeer repeats CPU and SoC rail powers independently of the VID/current sampling windows.
-        if (baseIdx < 0 && vermeer && t[24] is > 0 and < 2000 && t[25] is > 0 and < 2000
-            && t[24] == t[43] && t[25] == t[47] && t[13] is > 0 and < 2000 && t[13] == t[29]
-            && IsPtVolt(t[40]) && IsPtVolt(t[41]) && t[42] is > 0 and < 2000)
+        // Known versions repeat CPU and SoC rail powers independently of the VID/current sampling windows.
+        if (baseIdx < 0 && known && t[24] is > 0 and < 2000 && t[25] is > 0 and < 2000
+            && t[24] == t[knownRail + 3] && t[25] == t[47] && t[13] is > 0 and < 2000 && t[13] == t[29]
+            && IsPtVolt(t[knownRail]) && IsPtVolt(t[knownRail + 1]) && t[knownRail + 2] is > 0 and < 2000)
         {
-            baseIdx = 40;
+            baseIdx = knownRail;
             confirm = true;
         }
         if (baseIdx < 0) return null;
@@ -828,6 +874,83 @@ internal static class RyzenSmu
         };
     }
 
+    /// <summary>Renoir, Cezanne, Rembrandt, Phoenix and Hawk Point share the header; only the rail position moves.</summary>
+    private static PtLayout? ProbeApuHeader(float[] t)
+    {
+        int rail = FindApuRail(t, zen5: false);
+        if (rail < 0 || !IsPtTemp(t[16])) return null;
+
+        // Fast PPT, like the setter. [0] STAPM, [4] slow PPT and [6] APU slow PPT are separate limits.
+        return new PtLayout
+        {
+            PptLimitIdx = 2, PptCurrentIdx = 3, TdcLimitIdx = 8, TdcCurrentIdx = 9,
+            EdcLimitIdx = 12, EdcCurrentIdx = 13, ThmLimitIdx = 16, CpuVidIdx = rail, CpuTelIdx = rail + 1,
+        };
+    }
+
+    /// <summary>Strix Point, Krackan and Strix Halo. TDC and EDC positions per version follow SMUDebugTool.</summary>
+    private static PtLayout? ProbeZen5ApuHeader(float[] t, uint version)
+    {
+        bool halo = version >> 16 == 0x64;
+        var (tdc, edc, current) = (halo ? version & 0xFF00FF : version) switch
+        {
+            >= 0x5D0004 and <= 0x5D000A => (12, 32, 37),
+            0x5D000B or 0x650007 => (12, 28, 33),
+            0x5D000C or 0x650008 => (14, 30, 35),
+            >= 0x650002 and <= 0x650006 => (12, 30, 35),
+            0x650009 => (14, 34, 40),
+            >= 0x65000A and <= 0x65000E => (14, 30, 36),
+            >= 0x640003 and <= 0x64000C => (12, 36, 42),
+            0x64000D or 0x64000E => (14, 38, 44),
+            _ => (-1, -1, -1)
+        };
+        if (tdc < 0) return null;
+        // THM follows the TDC pairs. The VID limit and VID always precede the EDC limit.
+        int thm = tdc + (halo ? 6 : 4);
+        if (!IsPtTemp(t[thm]) || !IsPtTemp(t[thm + 2]) || t[edc - 2] is not (>= 1f and <= 1.6f) || !IsPtVolt(t[edc - 1])
+            || PtLimit(t[tdc]) == null || PtLimit(t[edc]) == null) return null;
+
+        int rail = FindApuRail(t, zen5: true); // Limits stay valid without a recognized rail.
+        return new PtLayout
+        {
+            PptLimitIdx = 2, PptCurrentIdx = 3, TdcLimitIdx = tdc, TdcCurrentIdx = tdc + 1,
+            EdcLimitIdx = edc, EdcCurrentIdx = current, ThmLimitIdx = thm, CpuVidIdx = rail, CpuTelIdx = rail + 1,
+            Ccd1VidIdx = rail >= 0 && version >> 8 == 0x6402 ? rail - 5 : -1,
+        };
+    }
+
+    /// <summary>Finds the CPU {VID, TEL, I, P} group followed by the SoC group, or -1. The header repeats the SoC power
+    /// exactly, preceded by the CPU power before Zen 5. Zen 5 adds a temperature to each group instead.</summary>
+    private static int FindApuRail(float[] t, bool zen5)
+    {
+        bool Rail(int i) => IsPtVolt(t[i]) && IsPtVolt(t[i + 1]) && t[i + 2] is > 0 and < 2000 && t[i + 3] is > 0 and < 2000;
+        for (int i = 90; i < 230 && i + 10 <= t.Length; i++)
+            for (int size = zen5 ? 5 : 4; size <= 5; size++)
+            {
+                int soc = i + size;
+                if (!Rail(i) || !Rail(soc)) continue;
+                int mirror = Array.IndexOf(t, t[soc + 3], 31, 29);
+                if (mirror >= 0 && (zen5 ? IsPtTemp(t[i + 4]) && IsPtTemp(t[soc + 4]) : t[mirror - 1] == t[i + 3])) return i;
+            }
+        return -1;
+    }
+
+    private static PtLayout? ProbeStrixHaloHeader(float[] t)
+    {
+        // CCD1 can power down. Identify the table by the CCD0 VID and SoC power mirrors.
+        if (t.Length != 0x1028 / sizeof(float) || !IsPtTemp(t[18]) || !IsPtTemp(t[20])
+            || !IsPtVolt(t[205]) || !IsPtVolt(t[206]) || t[35] != t[205]
+            || !(t[55] is > 0 and < 2000 && t[55] == t[213])) return null;
+
+        // Fast PPT, VDD TDC and VDD EDC. The adjacent [37] is a separate rail's limit.
+        return new PtLayout
+        {
+            PptLimitIdx = 2, PptCurrentIdx = 3, TdcLimitIdx = 12, TdcCurrentIdx = 13,
+            EdcLimitIdx = 36, EdcCurrentIdx = 42, ThmLimitIdx = 18,
+            CpuVidIdx = 205, CpuTelIdx = 206, Ccd1VidIdx = 200,
+        };
+    }
+
     private static bool IsVoltageBlock(float[] t, int start, int cores, bool[]? disabled)
     {
         if (start + cores > t.Length) return false;
@@ -841,17 +964,21 @@ internal static class RyzenSmu
                                                          uint version, int iddMax, bool[]? disabled)
     {
         if (cores <= 0 || (disabled != null && disabled.Length != cores)) return (-1, -1);
+        // Strix Point has 12 slots per block. An 8-slot topology would match other cores' readings.
+        if (version >> 16 == 0x5D && cores != 12) return (-1, -1);
         int first = disabled == null ? 0 : Array.IndexOf(disabled, false);
         if (first < 0) return (-1, -1);
         int preferred = (version, cores) switch
         {
-            (0x380805, 16) or (0x380905, 8) => 4, // Vermeer
-            (0x540104 or 0x620105, 8) or (0x620205, 16) => 2, // Raphael, Granite Ridge
+            (0x240803 or 0x380805, 16) or (0x240903 or 0x380905, 8) => 4, // Matisse, Vermeer
+            (0x540104 or 0x620105, 8) or (0x620205 or StrixHaloTable, 16) => 2, // Raphael, Granite Ridge, Strix Halo
             _ => 0
         };
         int voltOnly = -1, volt = -1, freq = -1;
         float best = float.PositiveInfinity, next = float.PositiveInfinity;
-        for (int i = 24; i + 2 * cores <= t.Length; i++)
+        // Voltages precede IDDMAX. Later sleep voltages and temperature limits would look like the same pair.
+        int end = iddMax >= 0 ? Math.Min(iddMax, t.Length) : t.Length;
+        for (int i = 24; i + 2 * cores <= end; i++)
         {
             if (!IsVoltageBlock(t, i, cores, disabled)) continue;
             // Without known spacing, idle power followed by VID is indistinguishable from two voltage blocks.
@@ -1021,7 +1148,9 @@ internal static class RyzenSmu
                 {
                     if ((slots != null && !slots.Contains(i)) || IsSlotDisabledNoLock(cpu, i)) continue;
                     var (ccd, core) = MapIndex(cpu, i);
-                    if (TryReadMargin(cpu, ccd, core) == offsets[i]) continue;   // already at target
+                    int? current = TryReadMargin(cpu, ccd, core);
+                    if (current == null) return false;
+                    if (current == offsets[i]) continue;   // already at target
                     if (!WriteVerified(i)) return false;
                 }
 

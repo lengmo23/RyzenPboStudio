@@ -347,6 +347,10 @@ internal static class AmdAcpi
             {
                 skipped.Add(L.T("Curve Optimizer (not exposed by BIOS)"));
             }
+            else if (input.CoOffsets.Count == 0)
+            {
+                skipped.Add($"Curve Optimizer ({L.T("not read")})");
+            }
             else if (!RyzenSmu.TryGetBiosCoreTargets(out var coreTargets, out string? mapErr))
             {
                 throw new NotSupportedException(mapErr ?? L.T("Cannot map physical cores for BIOS CO write."));

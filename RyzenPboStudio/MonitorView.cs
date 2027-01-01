@@ -452,7 +452,7 @@ internal sealed class MonitorView : UserControl
         int tpc = (int)Math.Max(1u, cpu.info.topology.threadsPerCore);
 
         // Refresh CO every two seconds to reduce SMU contention; retain cached values on read failure.
-        var coCache = new int[n];
+        var coCache = new int?[n];
         var coClock = Stopwatch.StartNew();
         long coNextMs = 0;
         long limitNextMs = 0;
@@ -533,10 +533,10 @@ internal sealed class MonitorView : UserControl
                                     if (v > maxVolt[i]) maxVolt[i] = v;
                                 }
                             // Pair TEL with the frame containing peak VID; independent peaks can invert Vdroop.
-                            if (tbl[lay.CpuVidIdx] > maxCpuVid)
+                            if (lay.ReadCpuRail(tbl) is { } rail && rail.Vid > maxCpuVid)
                             {
-                                maxCpuVid = tbl[lay.CpuVidIdx];
-                                maxCpuTel = tbl[lay.CpuTelIdx];
+                                maxCpuVid = rail.Vid;
+                                maxCpuTel = rail.Tel;
                             }
                         }
                         ptSnap = (float[])tbl.Clone(); // Snapshot for per-core frequency outside the lock.
@@ -705,7 +705,7 @@ internal sealed class MonitorView : UserControl
                 if (htfIdx >= 0 && flt.Length > htfIdx && flt[htfIdx] is >= 0.2f and <= 7.5f) htfCap = flt[htfIdx] * 1000.0;
             }
 
-            int[] co;
+            int?[] co;
             float[] ccdTemp;
             float tctl, smnTctl;
             float pptCurrent, tdcCurrent, edcCurrent;
@@ -730,7 +730,7 @@ internal sealed class MonitorView : UserControl
                     }
                     coNextMs = coClock.ElapsedMilliseconds + 2000;
                 }
-                co = (int[])coCache.Clone();
+                co = (int?[])coCache.Clone();
 
                 ccdTemp = new float[ccds];
                 for (uint c = 0; c < ccds; c++)
@@ -755,6 +755,12 @@ internal sealed class MonitorView : UserControl
                     edcLimit   = RyzenSmu.PtLimit(tbl[ptLay.EdcLimitIdx]) ?? 0;
                     tctl       = ptLay.ReadTemperature(tbl, ptVersion, smnTctl);
                     thmLimit   = (int)Math.Round(tbl[ptLay.ThmLimitIdx]);
+                    if (ptVersion == RyzenSmu.StrixHaloTable && ccdTemp.Length == 2)
+                        for (int c = 0; c < 2; c++)
+                        {
+                            float temp = tbl[ptLay.ThmLimitIdx + 2 * c + 1];
+                            if (ccdTemp[c] == 0 && temp is >= 15 and <= 115) ccdTemp[c] = temp;
+                        }
                 }
                 try
                 {
@@ -1222,7 +1228,7 @@ internal sealed class CcdTilePanel : Control
     private double[] _freq;
     private double[] _eff;
     private double[] _volt;
-    private int[] _co;
+    private int?[] _co;
     private double[] _occ;
 
     private Font? _badgeFont;
@@ -1315,7 +1321,7 @@ internal sealed class CcdTilePanel : Control
         _freq = Array.Empty<double>();
         _eff = Array.Empty<double>();
         _volt = Array.Empty<double>();
-        _co = Array.Empty<int>();
+        _co = Array.Empty<int?>();
         _occ = Array.Empty<double>();
 
         SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint
@@ -1357,7 +1363,7 @@ internal sealed class CcdTilePanel : Control
         );
     }
 
-    public void UpdateData(double occ, float hot, double[] freq, double[] eff, double[] volt, int[] co, double[] perCoreOcc)
+    public void UpdateData(double occ, float hot, double[] freq, double[] eff, double[] volt, int?[] co, double[] perCoreOcc)
     {
         _ccdOcc = occ;
         _ccdTemp = hot;
@@ -1576,6 +1582,8 @@ internal sealed class CcdTilePanel : Control
         return path;
     }
 
+    internal static string CoText(int? co) => co switch { null => "—", > 0 => $"+{co}", _ => $"{co}" };
+
     private void PaintCoreTile(Graphics g, Rectangle tile, int gc, float s)
     {
         if (tile.Width <= 4 || tile.Height <= 10) return;
@@ -1674,9 +1682,8 @@ internal sealed class CcdTilePanel : Control
             hasEff && eff > 0 ? Theme.Telemetry : Theme.TextLo, rightFlags | TextFormatFlags.NoClipping);
 
         // Row 4: CO offset pill
-        int co = gc < _co.Length ? _co[gc] : 0;
         const string coLabel = "CO";
-        string coValue = co > 0 ? $"+{co}" : $"{co}";
+        string coValue = CoText(gc < _co.Length ? _co[gc] : null);
         int pillH = Math.Max(14, (int)Math.Round(tile.Height * 0.145f));
         int pillY = tile.Top + (int)Math.Round(tile.Height * 0.64f);
         var coRect = new Rectangle(tile.Left + padX, pillY, innerW, pillH);

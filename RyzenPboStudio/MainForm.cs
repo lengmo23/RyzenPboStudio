@@ -36,6 +36,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
     private const int TestRowWidth = 368;
 
     // Curve Optimizer editor
+    private static string CoUnavailable => L.T("CO readback is unavailable. CO changes are disabled. PBO limits can still be adjusted separately.");
     private const int CoDisplaySlotCount = 16;
     private const int CoSlotsPerColumn = 8;
     private readonly List<NumericUpDown> _coCells = new();
@@ -2364,6 +2365,16 @@ internal sealed partial class MainForm : Form, IMessageFilter
         _coSlotCount = Math.Min(RyzenSmu.SlotCount, CoDisplaySlotCount);
 
         _coCells.Clear();
+        if (!RyzenSmu.HasCoReadback)
+        {
+            var notice = new Label
+            {
+                Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter,
+                ForeColor = Theme.TextMid, Text = CoUnavailable,
+            };
+            return _coDock = new DetachableCard(card, notice, SectionTitle("Curve Optimizer"), () => _uiScale, _tips)
+                { CanDetach = false };
+        }
         for (int i = 0; i < CoDisplaySlotCount; i++) _coCells.Add(NewCoCell());
 
         var bodyTable = new TableLayoutPanel
@@ -2450,8 +2461,8 @@ internal sealed partial class MainForm : Form, IMessageFilter
     {
         var cell = new NumericUpDown
         {
-            Minimum = -50,
-            Maximum = 30,
+            Minimum = Config.CoMin,
+            Maximum = Config.CoMax,
             Value = 0,
             Width = 58,
             BackColor = Theme.SurfaceAlt,
@@ -2775,7 +2786,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
     /// <summary>Clamps and sets one core’s CO input.</summary>
     private void SetCell(int i, int v)
     {
-        if (i < 0 || i >= _coSlotCount || !_coCells[i].Enabled) return;
+        if (i < 0 || i >= _coSlotCount || i >= _coCells.Count || !_coCells[i].Enabled) return;
         var cell = _coCells[i];
         cell.Value = Math.Clamp(v, (int)cell.Minimum, (int)cell.Maximum);
     }
@@ -2878,9 +2889,10 @@ internal sealed partial class MainForm : Form, IMessageFilter
         {
             int n = _coSlotCount;
             // Off the UI thread: the reads wait for IoLock, which a CO write or the monitor may hold.
-            var (off, fmax) = await Task.Run(() => (RyzenSmu.ReadOffsets(n), RyzenSmu.ReadFmax()));
+            var (off, fmax) = await Task.Run(() => (RyzenSmu.TryReadOffsets(n), RyzenSmu.ReadFmax()));
             if (IsDisposed) return;
-            for (int i = 0; i < _coSlotCount && i < off.Count; i++) SetCell(i, off[i]);
+            for (int i = 0; i < _coSlotCount && i < off.Count; i++)
+                if (off[i] is int value) SetCell(i, value);
             _fmaxBox.SetReading(fmax);
         }
         catch (Exception e)
@@ -3138,7 +3150,8 @@ internal sealed partial class MainForm : Form, IMessageFilter
         {
             bool cs = InitCsEditor();
             await OnCoRefresh();
-            if (!IsDisposed && !await Task.Run(RyzenSmu.ProbeCoInterface)) Log.Write(RyzenSmu.InterfaceLockedHint, "WARN");
+            if (_coCells.Count == 0) Log.Write(CoUnavailable, "WARN");
+            else if (!IsDisposed && !await Task.Run(RyzenSmu.ProbeCoInterface)) Log.Write(RyzenSmu.InterfaceLockedHint, "WARN");
             if (cs && !IsDisposed) await OnCsRefresh();
             if (!IsDisposed) await InitPboBoxesAsync();
         }
@@ -3527,7 +3540,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
     /// <summary>Starts the selected test on its own thread once every check has passed.</summary>
     private void BeginTest(int duration, int singleRounds, MultiTestSettings plan, string source)
     {
-        var enabledSlots = Enumerable.Range(0, _coSlotCount).Where(i => _coCells[i].Enabled);
+        var enabledSlots = Enumerable.Range(0, _coSlotCount).Where(i => !RyzenSmu.IsSlotDisabled(i));
         var report = new TestReport(source)
         {
             Layout = ResultCore.Layout(enabledSlots, _monitorView?.SlotsPerCcd ?? CoSlotsPerColumn, _monitorView?.CppcPerf ?? []),
@@ -4160,6 +4173,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
         }
         _scbBtn = MeasureBtn(L.T("Single Core Boost"), 88);
         _alignBtn = MeasureBtn(L.T("Voltage Align"), 88);
+        _alignBtn.Enabled = _coCells.Count > 0;
         _scbBtn.Margin = new Padding(0, 0, 8, 0);
         _alignBtn.Margin = new Padding(0);
         _tips.SetToolTip(_scbBtn, L.T("Runs a single-core load on each core and measures its frequency / effective frequency / voltage at the current CO"));
@@ -4186,6 +4200,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
 
     private bool StartVoltageAlign(string source, int startCo)
     {
+        if (_coCells.Count == 0) return false;
         var report = new MeasureReport(source, "align");
         int editorMin = (int)_coCells[0].Minimum;
         if (!StartMeasure(L.T("Voltage Alignment"), (win, ct) =>
@@ -4360,7 +4375,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
         if (_manualAdjBtn != null) _manualAdjBtn.Enabled = enabled;
         foreach (var b in _scopeBtns) b.Enabled = enabled;
         if (_scbBtn != null) _scbBtn.Enabled = enabled;
-        if (_alignBtn != null) _alignBtn.Enabled = enabled;
+        if (_alignBtn != null) _alignBtn.Enabled = enabled && _coCells.Count > 0;
     }
 
     private void ClearLog()

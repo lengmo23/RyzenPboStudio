@@ -326,10 +326,10 @@ internal sealed class SingleCoreBoost : IDisposable
         {
             if (ReadTable() is { } t && reader.Layout is { } lay)
             {
-                if (t.Length > lay.CpuTelIdx)
+                if (lay.ReadCpuRail(t, slot) is { } rail)
                 {
-                    vids.Add(t[lay.CpuVidIdx]);
-                    tels.Add(t[lay.CpuTelIdx]);
+                    vids.Add(rail.Vid);
+                    tels.Add(rail.Tel);
                 }
                 if (lay.PerCoreVoltIdx >= 0 && t.Length > lay.PerCoreVoltIdx + n + slot)
                 {

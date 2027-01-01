@@ -298,7 +298,8 @@ namespace ZenStates.Core
             { Cpu.CodeName.HawkPoint, new APUSettings1_Phoenix() },
 
             { Cpu.CodeName.StrixPoint, new APUSettings1_Strix() },
-            { Cpu.CodeName.StrixHalo, new APUSettings1_Strix() },
+            // RSMU 0xAF returns 525 on every Max+ 395 core, not a PSM margin (zensmu #1/#2).
+            { Cpu.CodeName.StrixHalo, new APUSettings1_Strix { Rsmu = { SMU_MSG_GetDldoPsmMargin = 0 } } },
             { Cpu.CodeName.KrackanPoint, new APUSettings1_Strix() },
             { Cpu.CodeName.KrackanPoint2, new APUSettings1_Strix() },
 
