@@ -348,7 +348,6 @@ internal sealed partial class MainForm
             StartPosition = FormStartPosition.CenterParent,
             MaximizeBox = false,
             MinimizeBox = false,
-            ShowInTaskbar = false,
             BackColor = Theme.Surface,
             ForeColor = Theme.TextHi,
             Font = new Font(Theme.FontFamily, 9F),

@@ -123,7 +123,7 @@ internal sealed partial class MainForm : IAiHost
         : _coApplying || _pboApplying || _csApplying ? "settings are being written"
         : !_editorsReady || _bootApplying || !_bootSequenceDone ? "the program is still starting"
         : _installingUpdate ? "an update is being installed"
-        : Application.OpenForms.Cast<Form>().Any(f => f.Modal) ? "a dialog is open in the program and waits for the user"
+        : LimitWindowOpen || Application.OpenForms.Cast<Form>().Any(f => f.Modal) ? "a dialog is open in the program and waits for the user"
         : null;
 
     /// <summary>The switch is checked again here: it can change between the pipe thread and the UI thread.</summary>

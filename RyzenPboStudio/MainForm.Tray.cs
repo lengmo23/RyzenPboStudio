@@ -37,8 +37,8 @@ internal sealed partial class MainForm
         if (value && IsHandleCreated) BeginInvoke(RescaleIfScreenChanged);   // the screen may have changed while hidden
     }
 
-    /// <summary>In the tray the monitor only polls while a test or measurement runs.</summary>
-    private void SyncMonitorPolling() => _monitorView?.SetPolling(Visible || _monitorHeld);
+    /// <summary>In the tray the monitor only polls while a test or measurement runs or the HTFmax window is open.</summary>
+    private void SyncMonitorPolling() => _monitorView?.SetPolling(Visible || _monitorHeld || _tools.ContainsKey("htf"));
 
     private void HoldMonitor(bool hold)
     {
@@ -126,13 +126,13 @@ internal sealed partial class MainForm
     /// first, so the window is shown for that question.</summary>
     private void ExitFromTray()
     {
-        bool asks = _testTask is { IsCompleted: false } || _measureTask is { IsCompleted: false } || (_memOcPage?.IsWriting ?? false) || _pboBiosWriting
+        bool asks = _testTask is { IsCompleted: false } || _measureTask is { IsCompleted: false } || _manualRun != null || (_memOcPage?.IsWriting ?? false) || _pboBiosWriting
                     || AppSettings.Current.ConfirmExit;
         if (asks && !Visible) RevealFromTray();
         _exitRequested = true;
         Close();
         // Cancelled: the next close hides to the tray again. A stopping measurement closes later by itself.
-        if (!IsDisposed && _measureTask is not { IsCompleted: false }) _exitRequested = false;
+        if (!IsDisposed && _measureTask is not { IsCompleted: false } && _manualRun == null) _exitRequested = false;
     }
 
     /// <summary>Status of a boot-apply step, also collected for the tray balloon.</summary>

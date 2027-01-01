@@ -298,7 +298,7 @@ internal sealed class ResultsPanel : Panel
         if (_alignment.Length == 0 || FindForm() is not { } owner) return;
         if (_chart is { IsDisposed: false })
         {
-            _chart.Activate();
+            _chart.BringForward();
             return;
         }
         _chart = new AlignmentDialog(_alignment, _startCo, SystemInfo.GetCpuName());

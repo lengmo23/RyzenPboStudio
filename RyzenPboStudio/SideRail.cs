@@ -18,6 +18,9 @@ internal sealed class SideRail : Panel
 
     public AccentToggle BootApplyToggle { get; }
 
+    /// <summary>Header with the product name; dragging it moves the window.</summary>
+    public Control Brand { get; }
+
     public event EventHandler? PboClicked;
     public event EventHandler? TestingClicked;
     public event EventHandler? MemoryClicked;
@@ -57,6 +60,7 @@ internal sealed class SideRail : Panel
                | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
 
         var brand = new BrandHeader { Dock = DockStyle.Top, Height = 72 };
+        Brand = brand;
         brand.VersionShattered += (_, e) => VersionShattered?.Invoke(this, e);
 
         var navPanel = new TableLayoutPanel

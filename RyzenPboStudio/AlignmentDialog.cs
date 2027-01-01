@@ -2,7 +2,7 @@ using static RyzenPboStudio.Theme;
 
 namespace RyzenPboStudio;
 
-/// <summary>Owned modeless window. The result remains in the main window when this one closes.</summary>
+/// <summary>Modeless window. The result remains in the main window when this one closes.</summary>
 internal sealed class AlignmentDialog : DpiForm
 {
     public AlignmentDialog(AlignmentPage[] pages, int startCo, string cpu)
@@ -12,7 +12,7 @@ internal sealed class AlignmentDialog : DpiForm
         TitleNote = cpu;
         FormBorderStyle = FormBorderStyle.FixedDialog;
         StartPosition = FormStartPosition.CenterParent;
-        MinimizeBox = MaximizeBox = ShowInTaskbar = false;
+        MinimizeBox = MaximizeBox = false;
         Font = new Font(Theme.FontFamily, 9f);
         BackColor = Theme.Bg;
         ClientSize = new Size(1180, 528);

@@ -99,6 +99,8 @@ public interface IMemoryOcHost
     IMemoryOcButton CreatePillButton(string text, int width, bool primary);
     IMemoryOcButton CreateExpoChipButton(string text, Font font, int radius, Size size, Padding margin, bool enabled);
     Form CreateDialog(string title, int icon = 0);
+    /// <summary>Opens the dialog from <see cref="CreateDialog"/> beside the main window, or brings the one already open to the front.</summary>
+    void OpenTool(string key, Func<Form?> build);
     IMemoryOcCardDialog CreateCardDialog(string title, int width = 520);
     GraphicsPath CreateRoundRect(Rectangle r, int radius);
     void StyleUpDown(UpDownBase box, int width);
@@ -519,6 +521,7 @@ internal sealed partial class MainForm
         }
 
         public Form CreateDialog(string title, int icon = 0) => NewDialog(title, (TitleGlyph)icon);
+        public void OpenTool(string key, Func<Form?> build) => _owner.OpenTool(key, () => (DpiForm?)build());
         public IMemoryOcCardDialog CreateCardDialog(string title, int width = 520) => new CardDialogAdapter(title, width);
         public GraphicsPath CreateRoundRect(Rectangle r, int radius) => Theme.RoundRect(r, radius);
 

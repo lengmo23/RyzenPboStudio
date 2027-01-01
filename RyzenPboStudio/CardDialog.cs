@@ -28,7 +28,6 @@ internal sealed class CardDialog : IDisposable
             FormBorderStyle = FormBorderStyle.FixedDialog,
             MaximizeBox = false,
             MinimizeBox = false,
-            ShowInTaskbar = false,
             StartPosition = FormStartPosition.CenterParent,
             BackColor = Theme.Bg,
             ForeColor = Theme.TextHi,

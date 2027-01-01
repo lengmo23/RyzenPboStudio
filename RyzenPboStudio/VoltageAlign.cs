@@ -129,7 +129,6 @@ internal static class VoltageAlign
             FormBorderStyle = FormBorderStyle.FixedDialog,
             MaximizeBox = false,
             MinimizeBox = false,
-            ShowInTaskbar = false,
             StartPosition = FormStartPosition.CenterParent,
             BackColor = Theme.Bg,
             ForeColor = Theme.TextHi,

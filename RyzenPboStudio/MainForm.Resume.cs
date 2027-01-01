@@ -22,8 +22,8 @@ internal sealed partial class MainForm
     private bool _stoppedBySleep, _resumed, _resumeBusy;
     private volatile int _resumeGeneration;
 
-    private CancellationTokenSource? _manualHtf;
-    private WorkState Work => new(_testActive, _measureTask is { IsCompleted: false } || _manualHtf != null,
+    private CancellationTokenSource? _manualRun;   // HTFmax load or limit calibration running in its own window
+    private WorkState Work => new(_testActive, _measureTask is { IsCompleted: false } || _manualRun != null,
         (_memOcPage?.IsWriting ?? false) || _pboBiosWriting, _bootApplying || _coApplying || _csApplying || _pboApplying || _installingUpdate);
     private bool TaskRunning => Work.Running;
 

@@ -347,8 +347,6 @@ internal sealed class ResumePromptDialog : DpiForm
         StartPosition = FormStartPosition.CenterParent;
         MaximizeBox = false;
         MinimizeBox = false;
-        ShowInTaskbar = false;
-        TopMost = true;   // at logon the main window often ends up behind other apps
         BackColor = Theme.Surface;
         ForeColor = Theme.TextHi;
         Font = new Font(Theme.FontFamily, 9.5F);
@@ -445,6 +443,13 @@ internal sealed class ResumePromptDialog : DpiForm
         CancelButton = laterBtn;
         AutoSize = true;
         AutoSizeMode = AutoSizeMode.GrowAndShrink;
+
+        // At logon the window often opens behind other apps: raise it once, without keeping it on top.
+        Shown += (_, _) =>
+        {
+            TopMost = true;
+            TopMost = false;
+        };
 
         UpdateCountdown();
         _timer.Tick += (_, _) =>

@@ -141,23 +141,23 @@ internal static class HtfTestDialog
         return m.Success ? m.Value : "CPU";
     }
 
-    public static void Show(IWin32Window owner, MonitorView monitor, Func<bool> busy, Action<CancellationTokenSource?> setHeating)
+    /// <param name="blocked">Why the load cannot start now; null when it can.</param>
+    public static DpiForm Create(MonitorView monitor, Func<string?> blocked, Action<CancellationTokenSource?> setHeating)
     {
-        using var bodyFont = new Font(Theme.FontFamily, 9.5F);
-        using var titleFont = new Font(Theme.FontFamily, 9.5F, FontStyle.Bold);
-        using var capFont = new Font(Theme.FontFamily, 8.5F);
-        using var valueFont = new Font(Theme.FontFamily, 13F, FontStyle.Bold);
-        using var chartFont = new Font(Theme.FontFamily, 8.5F);
-        using var tips = new ToolTip { AutoPopDelay = 12000, InitialDelay = 350, ReshowDelay = 120 };
+        var bodyFont = new Font(Theme.FontFamily, 9.5F);
+        var titleFont = new Font(Theme.FontFamily, 9.5F, FontStyle.Bold);
+        var capFont = new Font(Theme.FontFamily, 8.5F);
+        var valueFont = new Font(Theme.FontFamily, 13F, FontStyle.Bold);
+        var chartFont = new Font(Theme.FontFamily, 8.5F);
+        var tips = new ToolTip { AutoPopDelay = 12000, InitialDelay = 350, ReshowDelay = 120 };
 
-        using var dlg = new DpiForm
+        var dlg = new DpiForm
         {
             Text = L.T("HTFmax Test"),
             TitleIcon = TitleGlyph.Bolt,
             FormBorderStyle = FormBorderStyle.FixedDialog,
             MaximizeBox = false,
             MinimizeBox = false,
-            ShowInTaskbar = false,
             StartPosition = FormStartPosition.CenterParent,
             BackColor = Theme.Bg,
             ForeColor = Theme.TextHi,
@@ -166,6 +166,10 @@ internal static class HtfTestDialog
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
         };
         dlg.HandleCreated += (_, _) => DarkTitleBar.Apply(dlg.Handle);
+        dlg.Disposed += (_, _) =>
+        {
+            foreach (var d in new IDisposable[] { bodyFont, titleFont, capFont, valueFont, chartFont, tips }) d.Dispose();
+        };
 
         const int W = 640, TileGap = 8;
         var root = new TableLayoutPanel
@@ -352,9 +356,9 @@ internal static class HtfTestDialog
                 SetPhase(Phase.Idle, L.T("Stopped"), Theme.TextMid);
                 return;
             }
-            if (busy())
+            if (blocked() is { } why)
             {
-                ThemedDialog.Show(dlg, L.T("A test or measurement is running; use Watch only."), L.T("HTFmax Test"));
+                ThemedDialog.Show(dlg, why, L.T("HTFmax Test"));
                 return;
             }
             Begin(Phase.Heating);
@@ -386,7 +390,8 @@ internal static class HtfTestDialog
 
         dlg.FormClosing += (_, e) =>
         {
-            if (heating == null) return;
+            // The main window asks before it closes during a test.
+            if (heating == null || e.CloseReason == CloseReason.FormOwnerClosing) return;
             heating.Cancel();
             if (e.CloseReason == CloseReason.UserClosing) closeAfterStop = e.Cancel = true;
         };
@@ -396,7 +401,7 @@ internal static class HtfTestDialog
             if (phase == Phase.Watching) LogSummary(records);
         };
 
-        dlg.ShowDialog(owner);
+        return dlg;
     }
 
     /// <summary>Freq Limit and the HTFmax cap averaged per 1 °C of Tctl and drawn as monotone cubic curves (no

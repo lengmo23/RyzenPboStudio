@@ -5,6 +5,7 @@ namespace RyzenPboStudio;
 /// their bounds; this scales the layout to match when the dialog loads and whenever it moves to a screen at another DPI.
 /// On top of DPI it applies <see cref="ScreenScale"/>, the extra scale the main window has on screens larger than 1080p,
 /// or less where the dialog would not fit the work area.
+/// Each dialog has its own taskbar button and does not stay above the window that opened it.
 /// </summary>
 internal class DpiForm : Form
 {
@@ -28,6 +29,22 @@ internal class DpiForm : Form
     public string? TitleNoteUrl { get; set; }
 
     private DialogTitleBar? _titleBar;
+
+    private static readonly Lazy<Icon?> AppIcon = new(MainForm.LoadIcon);
+
+    public DpiForm()
+    {
+        if (AppIcon.Value is { } icon) Icon = icon;
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll", EntryPoint = "SetWindowLongPtrW")]
+    private static extern IntPtr SetWindowLongPtr(IntPtr hwnd, int index, IntPtr value);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool IsWindowEnabled(IntPtr hwnd);
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool EnableWindow(IntPtr hwnd, bool enable);
 
     [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
@@ -53,7 +70,10 @@ internal class DpiForm : Form
         {
             var cp = base.CreateParams;
             if (_titleBar != null)
-                cp.ClassStyle |= 0x00020000;   // CS_DROPSHADOW
+            {
+                cp.Style |= 0x00020000 | 0x00080000;   // WS_MINIMIZEBOX | WS_SYSMENU, so the taskbar button minimizes it
+                cp.ClassStyle |= 0x00020000;           // CS_DROPSHADOW
+            }
             return cp;
         }
     }
@@ -143,7 +163,12 @@ internal class DpiForm : Form
 
     protected override void WndProc(ref Message m)
     {
-        const int WM_ENTERSIZEMOVE = 0x0231, WM_EXITSIZEMOVE = 0x0232;
+        const int WM_ENTERSIZEMOVE = 0x0231, WM_EXITSIZEMOVE = 0x0232, WM_SHOWWINDOW = 0x0018, GWLP_HWNDPARENT = -8;
+        if (HandleBlockedClick(this, m, _titleBar)) return;
+        // Windows keeps an owned window above its owner and hides it with it. The WinForms Owner stays: it centers the
+        // dialog and closes it with the main window.
+        if (m.Msg == WM_SHOWWINDOW && m.WParam != IntPtr.Zero)
+            SetWindowLongPtr(Handle, GWLP_HWNDPARENT, IntPtr.Zero);
         if (m.Msg == WM_ENTERSIZEMOVE) _inSizeMove = true;
         base.WndProc(ref m);
         if (m.Msg != WM_EXITSIZEMOVE) return;
@@ -151,11 +176,71 @@ internal class DpiForm : Form
         if (Height > Screen.FromControl(this).WorkingArea.Height) Refit();
     }
 
+    /// <summary>Shows the dialog without blocking the main window. The cancel button closes it, as in a modal dialog.</summary>
+    public void ShowModeless(Form owner)
+    {
+        if (CancelButton is Button close) close.Click += (_, _) => Close();
+        Show(owner);
+    }
+
+    /// <summary>Brings an open window to the front, also from the taskbar.</summary>
+    public void BringForward()
+    {
+        if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+        BringToFront();
+        Activate();
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern IntPtr SendMessage(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam);
+
+    /// <summary>Handles a click on a window blocked by a modal dialog: the title bar still moves the window, and any other
+    /// click brings the dialog to the front, as it may be covered or minimized.</summary>
+    public static bool HandleBlockedClick(Form form, in Message m, params Control?[] titleBars)
+    {
+        const int WM_SETCURSOR = 0x0020, HTERROR = -2, WM_LBUTTONDOWN = 0x0201;
+        if (m.Msg != WM_SETCURSOR) return false;
+        long lParam = m.LParam.ToInt64();
+        if ((short)(lParam & 0xFFFF) != HTERROR || ((lParam >> 16) & 0xFFFF) != WM_LBUTTONDOWN) return false;
+        if (BlockingDialog() is not { } dialog) return false;   // a system dialog, which Windows handles
+        // Windows starts a move only after this message, once it registers the button as down.
+        if (titleBars.Any(t => t != null && t.RectangleToScreen(t.ClientRectangle).Contains(Cursor.Position)))
+            form.BeginInvoke(() => MoveBlocked(form));
+        else
+            dialog.BringForward();
+        return true;
+    }
+
+    private static DpiForm? BlockingDialog() =>
+        Application.OpenForms.OfType<DpiForm>().LastOrDefault(f => f.Modal && IsWindowEnabled(f.Handle));
+
+    /// <summary>Lets the user drag a blocked window; a click without a drag brings the dialog to the front. Windows does not
+    /// move a disabled window, so it is enabled for the drag only: the mouse stays captured until the button is released, so
+    /// nothing else in the window can be used, and the dialog cannot end before this returns.</summary>
+    private static void MoveBlocked(Form form)
+    {
+        const int WM_SYSCOMMAND = 0x0112, SC_MOVE = 0xF010, HTCAPTION = 2;
+        if (form.IsDisposed || IsWindowEnabled(form.Handle) || BlockingDialog() is not { } dialog) return;
+        var before = form.Location;
+        EnableWindow(form.Handle, true);
+        SendMessage(form.Handle, WM_SYSCOMMAND, (IntPtr)(SC_MOVE | HTCAPTION), IntPtr.Zero);
+        if (form.IsDisposed) return;
+        EnableWindow(form.Handle, false);
+        if (form.Location == before && !dialog.IsDisposed) dialog.BringForward();
+    }
+
     private void Recenter()
     {
         // Centering ran before a DPI change on the way to the owner's screen resized the dialog.
-        if (StartPosition == FormStartPosition.CenterParent && Owner != null)
-            CenterToParent();
+        if (StartPosition == FormStartPosition.CenterParent && Owner is { } owner)
+        {
+            // CenterToParent needs the native owner, which is gone once the dialog is shown.
+            var b = owner.WindowState == FormWindowState.Normal ? owner.Bounds : owner.RestoreBounds;
+            var wa = Screen.FromRectangle(b).WorkingArea;
+            Location = new Point(
+                Math.Clamp(b.X + (b.Width - Width) / 2, wa.Left, Math.Max(wa.Left, wa.Right - Width)),
+                Math.Clamp(b.Y + (b.Height - Height) / 2, wa.Top, Math.Max(wa.Top, wa.Bottom - Height)));
+        }
         else if (StartPosition == FormStartPosition.CenterScreen)
             CenterToScreen();
     }

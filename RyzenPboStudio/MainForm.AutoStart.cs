@@ -72,7 +72,6 @@ internal sealed partial class MainForm
             ClientSize = new Size(480, 150),
             MaximizeBox = false,
             MinimizeBox = false,
-            ShowInTaskbar = false,
             BackColor = Theme.Surface,
             ForeColor = Theme.TextHi,
             Font = new Font(Theme.FontFamily, 10F),

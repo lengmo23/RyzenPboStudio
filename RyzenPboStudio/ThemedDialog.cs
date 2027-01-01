@@ -43,7 +43,6 @@ internal sealed class ThemedDialog : DpiForm
         StartPosition = FormStartPosition.CenterParent;
         MaximizeBox = false;
         MinimizeBox = false;
-        ShowInTaskbar = false;
         BackColor = Theme.Surface;
         ForeColor = Theme.TextHi;
         Font = new Font(Theme.FontFamily, 10F);
@@ -59,15 +58,16 @@ internal sealed class ThemedDialog : DpiForm
             BackColor = Theme.Surface,
             Margin = new Padding(0, 0, 0, 16),
         };
+        var buttonFont = new Font(Theme.FontFamily, 10F, FontStyle.Bold);
         PillButton NewButton(string label, DialogResult result, bool primary) => new()
         {
             Text = label,
-            Size = new Size(96, 34),
+            Size = new Size(Math.Max(96, DesignPx(TextRenderer.MeasureText(label, buttonFont).Width) + 24), 34),
             Normal = primary ? Theme.Accent : Theme.SurfaceAlt,
             Hover = primary ? Theme.AccentHover : Theme.SurfaceHover,
             ForeColor = primary ? Theme.AccentText : Theme.TextHi,
             BackColor = Theme.Surface,
-            Font = new Font(Theme.FontFamily, 10F, FontStyle.Bold),
+            Font = buttonFont,
             DialogResult = result,
             Margin = new Padding(0),
         };

@@ -7,10 +7,10 @@ internal sealed partial class MainForm
 {
     private bool _skipExitConfirm;   // Restart and update close the window without the exit confirmation.
 
-    private void ShowSettingsDialog()
+    private DpiForm BuildSettingsDialog()
     {
         var settings = AppSettings.Current;
-        using var dialog = new DpiForm
+        var dialog = new DpiForm
         {
             Text = L.T("Settings"),
             TitleIcon = TitleGlyph.Settings,
@@ -18,7 +18,6 @@ internal sealed partial class MainForm
             StartPosition = FormStartPosition.CenterParent,
             MaximizeBox = false,
             MinimizeBox = false,
-            ShowInTaskbar = false,
             BackColor = Theme.Bg,
             ForeColor = Theme.TextHi,
             Font = new Font(Theme.FontFamily, 10F),
@@ -26,7 +25,8 @@ internal sealed partial class MainForm
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
         };
         dialog.HandleCreated += (_, _) => DarkTitleBar.Apply(dialog.Handle);
-        using var tips = new ToolTip { AutoPopDelay = 12000, InitialDelay = 350, ReshowDelay = 120 };
+        var tips = new ToolTip { AutoPopDelay = 12000, InitialDelay = 350, ReshowDelay = 120 };
+        dialog.Disposed += (_, _) => tips.Dispose();
 
         var root = new TableLayoutPanel
         {
@@ -343,8 +343,8 @@ internal sealed partial class MainForm
 
         dialog.AcceptButton = close;
         dialog.CancelButton = close;
-        dialog.ShowDialog(this);
-        if (restartNow) RestartApp();
+        dialog.FormClosed += (_, _) => { if (restartNow) Ui(() => RestartApp()); };
+        return dialog;
     }
 
     /// <summary>Asked on a user close when "Confirm before exit" is on and no running task already asked.</summary>

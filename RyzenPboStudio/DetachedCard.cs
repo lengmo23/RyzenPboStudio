@@ -297,6 +297,11 @@ internal sealed class CardWindow : Form
         catch { /* Square corners are acceptable. */ }
     }
 
+    protected override void WndProc(ref Message m)
+    {
+        if (!DpiForm.HandleBlockedClick(this, m, _titleBar)) base.WndProc(ref m);
+    }
+
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
         if (e.CloseReason == CloseReason.UserClosing)

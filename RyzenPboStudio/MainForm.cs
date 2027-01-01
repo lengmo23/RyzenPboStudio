@@ -22,7 +22,6 @@ internal sealed partial class MainForm : Form, IMessageFilter
     private readonly TextBox _logBox = new(); // Log textbox on the LOGGING page.
     private readonly TextBox _logBoxPbo = new(); // Mirrors log content on the PBO Tuning page.
     private readonly System.Windows.Forms.Timer _logTimer = new() { Interval = 100 };
-    private Form _infoDialog = null!;
     private bool _updateBusy; // A check, prompt or install is in progress.
     private bool _updateWaiting; // The user waits for the download, so its progress goes to the status bar.
     private Task<string>? _prepareTask; // Background download and extraction of _prepareVersion.
@@ -111,14 +110,13 @@ internal sealed partial class MainForm : Form, IMessageFilter
         ForeColor = Theme.TextHi;
         Font = new Font(Theme.FontFamily, 9F);
 
-        TrySetIcon();
+        if (LoadIcon() is { } icon) Icon = icon;
         BuildUi();
         // An interrupted test asks whether to continue, so that launch always shows the window.
         _startHidden = (inTray || autostartLaunch && AppSettings.Current.BackgroundStart) && !Workspace.WasInterrupted();
         SyncTray();
         FormClosed += (_, _) => DisposeTray();
         InitLimitGuard();
-        FormClosed += (_, _) => _infoDialog.Dispose();
         FormClosed += (_, _) => { _coDock?.CloseWindow(); _csDock?.CloseWindow(); _pboDock?.CloseWindow(); };
         Application.AddMessageFilter(this);
         FormClosed += (_, _) => Application.RemoveMessageFilter(this);
@@ -670,7 +668,6 @@ internal sealed partial class MainForm : Form, IMessageFilter
         Controls.Add(_sideRail); // Later Dock=Left claims the full height on the left edge.
 
         InitBootApplyToggle();
-        _infoDialog = BuildInfoDialog();
         _headerBar.NoteLinkClicked += OpenUrl;
         _sideRail.PboClicked += (_, _) => ShowPage(Page.Pbo);
         _sideRail.TestingClicked += (_, _) => ShowPage(Page.Testing);
@@ -684,19 +681,44 @@ internal sealed partial class MainForm : Form, IMessageFilter
         _sideRail.InfoClicked += (_, _) =>
         {
             _sideRail.InfoHint = false;
-            _pboBiosRestartPending = false;
-            _infoDialog.ShowDialog(this);
-            if (_pboBiosRestartPending) RestartApp("--egg-unlocked");
+            OpenTool("about", BuildInfoDialog);
         };
-        _sideRail.SettingsClicked += (_, _) => ShowSettingsDialog();
+        _sideRail.SettingsClicked += (_, _) => OpenTool("settings", BuildSettingsDialog);
         _sideRail.UpdateClicked += (_, _) => _ = RunUpdateFlowAsync(manual: true);
-        _sideRail.SponsorClicked += (_, _) =>
-        {
-            using var dlg = BuildSponsorDialog();
-            dlg.ShowDialog(this);
-        };
+        _sideRail.SponsorClicked += (_, _) => OpenTool("sponsor", BuildSponsorDialog);
 
         ShowPage(Page.Pbo);
+    }
+
+    private readonly Dictionary<string, DpiForm> _tools = new();   // open windows that leave the main window usable
+
+    /// <summary>Opens a window beside the main window, or brings the one already open to the front.</summary>
+    private void OpenTool(string key, Func<DpiForm?> build)
+    {
+        if (_tools.TryGetValue(key, out var open))
+        {
+            open.BringForward();
+            return;
+        }
+        if (build() is not { } window) return;
+        _tools[key] = window;
+        window.Disposed += (_, _) =>
+        {
+            _tools.Remove(key);
+            if (!IsDisposed) SyncMonitorPolling();
+        };
+        window.ShowModeless(this);
+    }
+
+    /// <summary>The Per-Core Limit window keeps processor idle off and can change the limit at any time, so no test or
+    /// measurement runs beside it.</summary>
+    private bool LimitWindowOpen => _tools.ContainsKey("limit");
+
+    private bool BlockedByLimitWindow(string title)
+    {
+        if (!LimitWindowOpen) return false;
+        ThemedDialog.Show(this, L.T("Close the Per-Core Limit window first."), title);
+        return true;
     }
 
     private const int PboFooterH = 26;
@@ -898,8 +920,10 @@ internal sealed partial class MainForm : Form, IMessageFilter
             _monitorView.FreqLimitClick += OpenFreqLimit;
             _monitorView.Sampled += s => _testReport?.AddSample(s);
             var monitor = _monitorView;
-            monitor.HtfTestClick += () => HtfTestDialog.Show(this, monitor,
-                () => !Work.CanStart || !_editorsReady, cts => _manualHtf = cts);
+            monitor.HtfTestClick += () => OpenTool("htf", () => HtfTestDialog.Create(monitor,
+                () => LimitWindowOpen ? L.T("Close the Per-Core Limit window first.")
+                    : !Work.CanStart || !_editorsReady ? L.T("A test or measurement is running; use Watch only.") : null,
+                cts => _manualRun = cts));
             return _monitorView;
         }
         catch (Exception ex)
@@ -920,13 +944,13 @@ internal sealed partial class MainForm : Form, IMessageFilter
 
     private void OpenFreqLimit(int ccd)
     {
-        if (!Work.CanStart)
+        if (!LimitWindowOpen && !Work.CanStart)
         {
             ThemedDialog.Show(this, L.T("Cannot change the frequency limit while a test, measurement or write is running."),
                 L.F("CCD{0} Per-Core Limit", ccd));
             return;
         }
-        FreqLimitDialog.Show(this, _monitorView, ccd);
+        OpenTool("limit", () => FreqLimitDialog.Create(_monitorView, ccd, () => !Work.CanStart, cts => _manualRun = cts));
     }
 
     private Control BuildConfigCard()
@@ -1372,8 +1396,9 @@ internal sealed partial class MainForm : Form, IMessageFilter
     }
 
     /// <summary>Builds the about dialog opened from the title bar.</summary>
-    private Form BuildInfoDialog()
+    private DpiForm BuildInfoDialog()
     {
+        _pboBiosRestartPending = false;
         var asm = typeof(MainForm).Assembly;
         string buildDate = asm
             .GetCustomAttributes(typeof(System.Reflection.AssemblyMetadataAttribute), false)
@@ -1389,7 +1414,6 @@ internal sealed partial class MainForm : Form, IMessageFilter
             StartPosition = FormStartPosition.CenterParent,
             MaximizeBox = false,
             MinimizeBox = false,
-            ShowInTaskbar = false,
             BackColor = Theme.Surface,
             ForeColor = Theme.TextHi,
             Font = new Font(Theme.FontFamily, 10F),
@@ -1447,7 +1471,6 @@ internal sealed partial class MainForm : Form, IMessageFilter
 
         var titleLbl = Line("AMD Ryzen PBO Studio", 20F, Theme.Accent, bold: true);
         int aboutClicks = 0;
-        dialog.VisibleChanged += (_, _) => { if (dialog.Visible) aboutClicks = 0; };
         titleLbl.MouseDown += (_, e) =>
         {
             if (e.Button != MouseButtons.Left || !_pboBiosStage1Armed || AppSettings.Current.PboBiosUnlocked) return;
@@ -1597,6 +1620,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
         Line(copyright, 8.5F, Theme.TextLo, top: 26);
 
         dialog.Controls.Add(content);
+        dialog.FormClosed += (_, _) => { if (_pboBiosRestartPending) Ui(() => RestartApp("--egg-unlocked")); };
         return dialog;
     }
 
@@ -1607,7 +1631,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
     private const int QrHeight = 420;
 
     /// <summary>Sponsor dialog: a short thank-you note above the Alipay and WeChat payment codes.</summary>
-    private static Form BuildSponsorDialog()
+    private static DpiForm BuildSponsorDialog()
     {
         const int width = 640;   // fits both codes side by side at QrHeight
         var dlg = NewDialog(L.T("Support the Author"), TitleGlyph.Heart);
@@ -1985,6 +2009,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
         _updateBusy || _aiClients > 0 || UpdateBlocked(notify: false)
         || _coApplying || _csApplying || _pboApplying || _bootApplying || _limitGuardBusy || !_bootSequenceDone
         || Workspace.WasInterrupted()
+        || _tools.Count > 0
         || Application.OpenForms.Cast<Form>().Any(f => f.Modal);
 
     /// <summary>True while a stress test, a single-core measurement or a BIOS memory write must not be cut short by the
@@ -3257,19 +3282,20 @@ internal sealed partial class MainForm : Form, IMessageFilter
         parent.Controls.Add(pair);
     }
 
-    private void TrySetIcon()
+    internal static Icon? LoadIcon()
     {
         try
         {
             string ico = Path.Combine(Workspace.BaseDir, "ICON.ico");
-            if (File.Exists(ico)) { Icon = new Icon(ico); return; }
+            if (File.Exists(ico)) return new Icon(ico);
 
             using var stream = typeof(MainForm).Assembly.GetManifestResourceStream("RyzenPboStudio.ICON.ico");
-            if (stream != null) Icon = new Icon(stream);
+            return stream != null ? new Icon(stream) : null;
         }
         catch (Exception e)
         {
             Log.Write(L.F("Failed to load the icon: {0}", e.Message), "WARN");
+            return null;
         }
     }
 
@@ -3332,6 +3358,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
     {
         const int WM_NCPAINT = 0x0085, WM_NCACTIVATE = 0x0086, WM_SIZING = 0x0214, WM_ENTERSIZEMOVE = 0x0231, WM_EXITSIZEMOVE = 0x0232;
         const int WM_SETTINGCHANGE = 0x001A, SPI_SETWORKAREA = 0x002F, WM_POWERBROADCAST = 0x0218;
+        if (DpiForm.HandleBlockedClick(this, m, _headerBar, _sideRail?.Brand)) return;
         if (m.Msg == Program.ShowInstanceMessage)
         {
             if (_tray != null && !Visible)
@@ -3457,6 +3484,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
             SetStatus(L.T("Settings are being written; wait for it to finish"), Theme.Warn);
             return;
         }
+        if (BlockedByLimitWindow(L.T("Stability Test"))) return;
         _startBtn.Enabled = false;
 
         if (!TryReadSettings(out int duration, out int singleRounds))
@@ -3535,7 +3563,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
         _restartRequested = false;
         _cts?.Cancel();
         _measureCts?.Cancel();
-        _manualHtf?.Cancel();
+        _manualRun?.Cancel();
         SetStatus(L.T("Stopping..."), Theme.Warn);
         _stopBtn.Enabled = false;
     }
@@ -4152,6 +4180,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
 
     private void OnAlignClick()
     {
+        if (BlockedByLimitWindow(L.T("Voltage Alignment"))) return;
         if (VoltageAlign.Confirm(this, _monitorView, out int startCo)) StartVoltageAlign("user", startCo);
     }
 
@@ -4183,6 +4212,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
             SetStatus(L.T("Settings are being written; wait for it to finish"), Theme.Warn);
             return false;
         }
+        if (BlockedByLimitWindow(title)) return false;
         if (!SingleCoreBoost.IsSupported)
         {
             ThemedDialog.Show(this, L.T("The CPU does not support AVX2 / FMA, so the single-core load cannot run."), title);
@@ -4426,6 +4456,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
             ThemedDialog.Show(this, L.T("Cannot export the PM table while a test, measurement or write is running."), title);
             return;
         }
+        if (BlockedByLimitWindow(title)) return;
         if (!ThemedDialog.Ask(this, L.T("Takes about 35 seconds and loads the CPU briefly. Close other programs first."),
                 title, title, L.T("Cancel")) || !Work.CanStart)
             return;
@@ -4481,6 +4512,12 @@ internal sealed partial class MainForm : Form, IMessageFilter
         }
     }
 
+    private async Task CloseAfterManualRunAsync()
+    {
+        while (_manualRun != null) await Task.Delay(100);
+        if (!IsDisposed) Close();
+    }
+
     protected override void OnFormClosing(FormClosingEventArgs e)
     {
         if (_installingUpdate && e.CloseReason == CloseReason.UserClosing)
@@ -4510,6 +4547,18 @@ internal sealed partial class MainForm : Form, IMessageFilter
             _measureCts?.Cancel();
             SetStatus(L.T("Stopping..."), Theme.Danger);
             _ = measure.ContinueWith(_ => Ui(Close), TaskScheduler.Default);
+            return;
+        }
+
+        // An HTFmax load or a limit calibration in its own window restores the limits before the exit.
+        if (userClosing && _manualRun is { } run)
+        {
+            e.Cancel = true;
+            if (!ThemedDialog.Ask(this, L.T("A measurement is running. Stop it and exit?"), L.T("Confirm"), L.T("Exit"), L.T("Cancel")))
+                return;
+            if (_manualRun == run) run.Cancel();
+            SetStatus(L.T("Stopping..."), Theme.Danger);
+            _ = CloseAfterManualRunAsync();
             return;
         }
 

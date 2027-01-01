@@ -10,18 +10,20 @@ internal static class FreqLimitDialog
     // Credit shown in the title bar; the handle links to the author's page.
     private const string CreditName = "@记性差", CreditUrl = "https://v.douyin.com/qmWdGi3nKYI/";
 
-    public static void Show(IWin32Window owner, MonitorView? monitor, int ccd)
+    /// <param name="busy">A write is running elsewhere, so a calibration cannot start.</param>
+    /// <param name="setCalibrating">Receives the running calibration, which counts as a measurement; null when it ends.</param>
+    public static DpiForm Create(MonitorView? monitor, int ccd, Func<bool> busy, Action<CancellationTokenSource?> setCalibrating)
     {
-        using var bodyFont = new Font(Theme.FontFamily, 9.5F);
-        using var titleFont = new Font(Theme.FontFamily, 9.5F, FontStyle.Bold);
-        using var valueFont = new Font(Theme.FontFamily, 10.5F, FontStyle.Bold);
-        using var cellFont = new Font(Theme.FontFamily, 9F);
-        using var cellBold = new Font(Theme.FontFamily, 9F, FontStyle.Bold);
-        using var headFont = new Font(Theme.FontFamily, 8.5F, FontStyle.Bold);
-        using var tips = new ToolTip { AutoPopDelay = 12000, InitialDelay = 350, ReshowDelay = 120 };
+        var bodyFont = new Font(Theme.FontFamily, 9.5F);
+        var titleFont = new Font(Theme.FontFamily, 9.5F, FontStyle.Bold);
+        var valueFont = new Font(Theme.FontFamily, 10.5F, FontStyle.Bold);
+        var cellFont = new Font(Theme.FontFamily, 9F);
+        var cellBold = new Font(Theme.FontFamily, 9F, FontStyle.Bold);
+        var headFont = new Font(Theme.FontFamily, 8.5F, FontStyle.Bold);
+        var tips = new ToolTip { AutoPopDelay = 12000, InitialDelay = 350, ReshowDelay = 120 };
         Color bodyText = Color.FromArgb(0xCF, 0xD7, 0xE3);
 
-        using var dlg = new DpiForm
+        var dlg = new DpiForm
         {
             Text = L.F("CCD{0} Per-Core Limit", ccd),
             TitleIcon = TitleGlyph.Settings,
@@ -31,7 +33,6 @@ internal static class FreqLimitDialog
             FormBorderStyle = FormBorderStyle.FixedDialog,
             MaximizeBox = false,
             MinimizeBox = false,
-            ShowInTaskbar = false,
             StartPosition = FormStartPosition.CenterParent,
             BackColor = Theme.Bg,
             ForeColor = Theme.TextHi,
@@ -40,6 +41,10 @@ internal static class FreqLimitDialog
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
         };
         dlg.HandleCreated += (_, _) => DarkTitleBar.Apply(dlg.Handle);
+        dlg.Disposed += (_, _) =>
+        {
+            foreach (var d in new IDisposable[] { bodyFont, titleFont, valueFont, cellFont, cellBold, headFont, tips }) d.Dispose();
+        };
 
         const int W = 560, PadX = 16, PadY = 12;
         int innerW = W - PadX * 2;
@@ -416,6 +421,7 @@ internal static class FreqLimitDialog
         Thread? live = null;
         dlg.Shown += (_, _) =>
         {
+            CppcLimit.GuardPaused = true;
             bool idleDisabled = ProcessorIdle.Disable();
             if (!idleDisabled) Log.Write(L.T("Failed to disable processor idle"), "ERROR");
             liveOn = true;
@@ -485,7 +491,7 @@ internal static class FreqLimitDialog
         void Run(string runningText, int target, Func<Action<int[], double[]>, CancellationToken, List<CppcLimit.CoreResult>?> work)
         {
             cts?.Dispose();
-            cts = new CancellationTokenSource();
+            setCalibrating(cts = new CancellationTokenSource());
             var ct = cts.Token;
             SetRunning(true);
             SetStatus(runningText, Theme.Warn);
@@ -506,6 +512,7 @@ internal static class FreqLimitDialog
                 bool cancelled = ct.IsCancellationRequested;
                 Ui(() =>
                 {
+                    setCalibrating(null);
                     SetRunning(false);
                     RefreshState();
                     if (res != null) manualChanged = false;   // the calibration already logged and saved its result
@@ -544,6 +551,11 @@ internal static class FreqLimitDialog
         calibrate.Click += (_, _) =>
         {
             if (running) return;
+            if (busy())
+            {
+                SetStatus(L.T("Settings are being written; wait for it to finish"), Theme.Warn, hold: true);
+                return;
+            }
             int target = (int)spin.Value;
             Run(L.F("Calibrating for {0} MHz", target), target, (onStep, ct) => CppcLimit.Calibrate(monitor, ccd, target, onStep, ct, opening));
         };
@@ -594,9 +606,10 @@ internal static class FreqLimitDialog
         };
 
         // Close acts as Stop while a calibration runs: cancel it and keep the window until the MSRs are restored.
+        // The main window asks before it closes during a calibration.
         dlg.FormClosing += (_, e) =>
         {
-            if (!running) return;
+            if (!running || e.CloseReason == CloseReason.FormOwnerClosing) return;
             cts?.Cancel();
             e.Cancel = true;
         };
@@ -614,15 +627,14 @@ internal static class FreqLimitDialog
                     Log.Write(L.F("CCD{0}: MaxPerf {1}, {2:F0} MHz", ccd, Span(perfs.Select(p => p.Current)), liveMax));
             }
             monitor?.RefreshFreqLimit(ccd);
+            CppcLimit.GuardPaused = false;
+            cts?.Dispose();
         };
 
         RefreshState();
         SetRunning(false);
         ShowIdle();
-        CppcLimit.GuardPaused = true;
-        try { dlg.ShowDialog(owner); }
-        finally { CppcLimit.GuardPaused = false; }
-        cts?.Dispose();
+        return dlg;
     }
 
     /// <summary>Up / down (buttons, arrow keys, wheel) land on the next multiple of Increment, so an off-grid value
