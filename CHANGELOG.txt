@@ -1,6 +1,84 @@
 AMD Ryzen PBO Studio 更新日志 / Changelog
 
 
+# v4.1.3
+
+<!-- lang:zh -->
+## **电压对齐结果更稳定**
+
+改进频率搜索和 CO 档位选择，减小多次对齐之间的差异。
+
+## **金银核改按处理器自身排名标记**
+
+每个 CCD 分别标出金核和银核，电压对齐从中选择基准核，读不到排名时仍使用 CPPC。
+
+## **支持更多锐龙处理器监控**
+
+新增台式锐龙 3000 系（Zen 2）的功耗、电压和逐核读数，可调节 PPT、TDC、EDC 和 Scalar，不支持 CO，并适配更多锐龙笔记本。
+
+## **修复内存频率与电压读数**
+
+修正多代台式和笔记本处理器的 FCLK、UCLK、MCLK、SoC、VDDP 和 MISC 读数，并自动识别新版 AM5 BIOS。
+
+## **修正 CO 与 Fmax 调节范围**
+
+CO 下限按处理器和 BIOS 限制显示，修复锐龙 AI Max+ 395 的 CO 读取并支持电压对齐，锐龙 6000 系笔记本不再提供 Fmax 修改。
+
+## **支持锐龙 AI Max+ 395 的频率上限与 HTFmax**
+
+显示两个 CCD 各自的频率上限，并支持 CCD0 的 HTFmax 提示和测试。
+
+## **改进窗口显示**
+
+每个子窗口都有独立的任务栏按钮，打开设置、逐核限频等窗口时可继续操作主窗口，并修复提示框按钮文字显示不全。
+
+---
+
+<!-- lang:en -->
+## **More consistent Voltage Alignment results**
+
+An improved frequency search and CO selection reduce the difference between repeated alignments.
+
+## **Gold and silver cores follow the processor's own ranking**
+
+Each CCD now shows its own gold and silver core, Voltage Alignment picks its reference core from them, and CPPC is still used when the ranking cannot be read.
+
+## **Monitoring for more Ryzen processors**
+
+Desktop Ryzen 3000 series (Zen 2) processors now show power, voltage and per-core readings with adjustable PPT, TDC, EDC and Scalar but no CO support, and more Ryzen laptops are supported.
+
+## **Fixed memory clock and voltage readings**
+
+Corrected FCLK, UCLK, MCLK, SoC, VDDP and MISC readings on several generations of desktop and laptop processors, with automatic detection on new AM5 BIOS versions.
+
+## **Corrected CO and Fmax adjustment ranges**
+
+The CO minimum follows the processor and BIOS limits, CO readings are fixed on Ryzen AI Max+ 395, which now supports Voltage Alignment, and Fmax can no longer be changed on Ryzen 6000 series laptops.
+
+## **Frequency limits and HTFmax on Ryzen AI Max+ 395**
+
+The monitor shows the frequency limit of each CCD, and the HTFmax indicator and test are available for CCD0.
+
+## **Improved windows**
+
+Every window has its own taskbar button, the main window stays usable while Settings, Per-Core Limit and similar windows are open, and message window buttons show their full text.
+
+<!-- lang:end -->
+## PM Table 适配表 / Supported PM tables
+
+| 平台 / Platform | 系列 / Series | PM Table 版本 / Version | PPT / TDC / EDC | 逐核读数 / Per-core |
+| --- | --- | --- | --- | --- |
+| 笔记本、掌机 / Laptop, handheld | 4000–8040、7045HX、8000HX、AI 300、AI Max | 0x370000–0x370005、0x400001–0x400005、0x450004、0x450005、0x4C0003–0x4C0009、0x540108、0x540208、0x5D0004–0x5D000C、0x640103–0x64010E、0x640203–0x64020E、0x650002–0x65000E | ✓ | 部分机型 / Some models |
+| 台式机 / Desktop | 3000 | 0x240803、0x240903 | ✓ | ✓ |
+| 台式机 / Desktop | 5000 | 0x380804、0x380805、0x380904、0x380905 | ✓ | ✓ |
+| 台式机 / Desktop | 7000 | 0x540000–0x540005、0x540100–0x540105 | ✓ | ✓ |
+| 台式机 / Desktop | 9000 | 0x620105、0x620205、0x621102、0x621202 | ✓ | ✓ |
+
+部分版本尚未经实机验证，读数以实际显示为准。CO 和 PBO 能否写入取决于处理器和厂商 BIOS。
+
+Some versions have not been verified on real hardware. Whether CO and PBO can be written depends on the processor and the vendor BIOS.
+
+
 # v4.1.2
 
 <!-- lang:zh -->
