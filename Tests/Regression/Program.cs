@@ -24,6 +24,7 @@ internal static class Check
         ResultViewTests.Run();
         PboTests.Run();
         PmTableTests.Run();
+        CoreRankingTests.Run();
         PboControlTests.Run();
         CppcLimitTests.Run();
         ProfileStoreTests.Run();

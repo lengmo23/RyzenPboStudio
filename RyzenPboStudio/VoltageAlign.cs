@@ -4,7 +4,7 @@ using ZenStates.Core;
 
 namespace RyzenPboStudio;
 
-/// <summary>Aligns each CCD's cores to its highest-ranked, lowest-voltage core at a common frequency.
+/// <summary>Aligns each CCD to the hardware leader requiring less voltage at a common frequency, falling back to CPPC.
 /// The target stays at the start CO during voltage alignment; frequency probing then shifts the CCD together, which
 /// spreads the voltages again, so each CCD is aligned once more afterwards.
 /// All CO writes go through Tuning.Apply.</summary>
@@ -618,10 +618,11 @@ internal static class VoltageAlign
         double slope = FvAnalysis.Slope(baseline.Values.ToList(), out _);
         if (baseline.Values.Any(r => r.Valid && r.CoreVid <= 0)) Log.Write(L.T("Some cores have no Core VID, using VID"), "WARN");
 
+        var hardwareMedals = monitor?.HardwareMedals;
         var targets = new Dictionary<int, int>();
         foreach (var (ccd, cores) in ccds)
         {
-            int t = PickTarget(scb.Cppc, cores, baseline, slope);
+            int t = PickTarget(scb.Cppc, cores, baseline, slope, hardwareMedals);
             if (t < 0 || !baseline.TryGetValue(t, out var tr))
             {
                 Log.Write(L.F("CCD{0}: no usable reference core, skipped", ccd), "WARN");
@@ -651,7 +652,7 @@ internal static class VoltageAlign
         {
             // Fmax is set against a 100 MHz reference; measured clocks already include BCLK.
             var probe = new FrequencyProbe(RyzenSmu.ReadFmax() * scb.Bclk / 100.0, scb.CcdRank, stopped,
-                (cores, tag) => MeasurePass(scb, cores, offsets, tag, win, ct), Apply);
+                (cores, tag) => MeasurePass(scb, cores, offsets, tag, win, ct), Apply, hardwareMedals);
             var ready = ccds.Where(p => targets.TryGetValue(p.Key, out int t) && HasReference(t, latest, stopped))
                             .ToDictionary(p => p.Key, p => p.Value);
             if (!ProbeFrequencyPlatforms(probe, ready, offsets, latest, coMin, ct, frequencyNotes, lowOk, Realign)) return null;
@@ -814,9 +815,12 @@ internal static class VoltageAlign
         return true;
     }
 
-    internal sealed record FrequencyProbe(double FmaxMHz, Func<int, int> Rank, HashSet<int> Stopped,
-        Func<List<int>, string, Dictionary<int, ScbRow>> Read, Func<List<int>, string, bool> Apply)
+    internal sealed record FrequencyProbe(double FmaxMHz, Func<int, int> CppcRank, HashSet<int> Stopped,
+        Func<List<int>, string, Dictionary<int, ScbRow>> Read, Func<List<int>, string, bool> Apply,
+        IReadOnlyDictionary<int, int>? HardwareMedals = null)
     {
+        public int Rank(int slot) => HardwareMedals?.GetValueOrDefault(slot) ?? CppcRank(slot);
+
         public Dictionary<int, ScbRow> Measure(List<int> cores, string tag)
         {
             var pass = Read(cores, tag);
@@ -1132,21 +1136,26 @@ internal static class VoltageAlign
     }
 
     /// <summary>
-    /// Picks the highest-CPPC core needing the least voltage at a common frequency.
-    /// Without a usable CPPC ranking, considers every valid core; ties within the noise floor favor higher frequency.
+    /// Compare the two hardware leaders at a common frequency. Only a missing hardware order uses CPPC.
+    /// If both leaders have invalid measurements, this CCD has no reference.
     /// </summary>
-    internal static int PickTarget(uint[] cppc, List<int> cores, Dictionary<int, ScbRow> baseline, double slope)
+    internal static int PickTarget(uint[] cppc, List<int> cores, Dictionary<int, ScbRow> baseline, double slope,
+                                   IReadOnlyDictionary<int, int>? hardwareMedals = null)
     {
         var valid = cores.Where(s => baseline.TryGetValue(s, out var r) && FvAnalysis.Usable(r)).ToList();
         if (valid.Count == 0) return -1;
+
+        double refMHz = valid.Max(s => baseline[s].Freq);
+        double Norm(int s) => baseline[s].AlignV - slope * (baseline[s].Freq - refMHz);
+        if (hardwareMedals != null)
+            return valid.Where(s => hardwareMedals.GetValueOrDefault(s) is 1 or 2)
+                        .OrderBy(Norm).ThenByDescending(s => baseline[s].Freq).ThenBy(s => hardwareMedals[s]).FirstOrDefault(-1);
 
         uint topCppc = valid.Max(s => cppc[s]);
         var top = topCppc > 0 ? valid.Where(s => cppc[s] == topCppc).ToList() : new List<int>();
         bool byCppc = top.Count > 0 && top.Count < valid.Count;   // all cores equal: CPPC cannot rank this CCD
         var candidates = byCppc ? top : valid;
 
-        double refMHz = valid.Max(s => baseline[s].Freq);
-        double Norm(int s) => baseline[s].AlignV - slope * (baseline[s].Freq - refMHz);
         double best = candidates.Min(Norm);
         int pick = candidates.Where(s => FvAnalysis.Band((Norm(s) - best) * 1000) <= 0)
                              .OrderByDescending(s => baseline[s].Freq).ThenBy(s => s).First();
@@ -1168,8 +1177,7 @@ internal static class VoltageAlign
 
         var unconverged = new List<int>();
         var results = new List<AlignmentRow>();
-        var slots = Enumerable.Range(0, scb.SlotCount).Where(scb.IsUsable);
-        foreach (var core in ResultCore.Layout(slots, scb.CoresPerCcd, scb.Cppc))
+        foreach (var core in scb.DisplayCores)
         {
             int s = core.Slot, ccd = core.Ccd;
             bool isTarget = targets.TryGetValue(ccd, out int t) && t == s;

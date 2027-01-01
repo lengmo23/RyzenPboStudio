@@ -31,7 +31,9 @@ internal sealed class MonitorView : UserControl
 
     /// <summary>CPPC MaximumPerformancePercent per slot; all zero when CPPC cannot rank cores.</summary>
     public uint[] CppcPerf { get; private set; } = Array.Empty<uint>();
-    public int SlotsPerCcd => (int)coresPerCcd;
+    public ResultCore[] CoreLayout { get; private set; } = [];
+    // Null keeps the CPPC fallback distinct from the same stars drawn for hardware leaders.
+    public IReadOnlyDictionary<int, int>? HardwareMedals { get; private set; }
 
     /// <summary>Readings of the last poll round; polling stops while the window is hidden, unless a test or measurement runs. Safe to read from any thread.</summary>
     public MonitorSnapshot? Latest => _latest;
@@ -249,7 +251,21 @@ internal sealed class MonitorView : UserControl
     internal static uint[] CppcBySlot(int[] slotOs, uint[] fromLog) =>
         Array.ConvertAll(slotOs, os => os >= 0 && os < fromLog.Length ? fromLog[os] : 0u);
 
-    /// <summary>Builds CCD tile panels and CPPC-based core ranking.</summary>
+    internal async Task ReadCoreRankingAsync()
+    {
+        var order = await Task.Run(() => CoreRanking.Read(cpu, slotDisabled));
+        if (IsDisposed) return;
+        if (order == null)
+        {
+            Log.Write($"SMU OC · {L.T("unavailable")} → CPPC");
+            return;
+        }
+        CoreLayout = order;
+        HardwareMedals = order.Where(c => c.Medal != 0).ToDictionary(c => c.Slot, c => c.Medal);
+        foreach (var panel in ccdPanels) panel.SetMedals(order);
+    }
+
+    /// <summary>Builds CCD tiles with CPPC markers until a complete hardware order is available.</summary>
     private Control BuildCcdRow()
     {
         // CPPC_CAP1 MSR 0xC00102B0 encodes Highest in bits 31:24 and Nominal in bits 23:16.
@@ -275,21 +291,10 @@ internal sealed class MonitorView : UserControl
             if (CppcReader.Read(activeCores, tpc) is { } fromLog) perf = CppcBySlot(slotOs, fromLog);
         }
 
-        // Equal CPPC values cannot rank cores; show "-" instead of assigning gold/silver markers.
-        var livePerf = Enumerable.Range(0, (int)cores)
-            .Where(i => slotDisabled.Length <= i || !slotDisabled[i])
-            .Select(i => perf[i]).ToArray();
-        if (livePerf.Distinct().Count() <= 1) Array.Clear(perf);
+        var enabled = Enumerable.Range(0, (int)cores).Where(i => !slotDisabled[i]).ToArray();
+        if (enabled.Select(i => perf[i]).Distinct().Count() <= 1) Array.Clear(perf);
         CppcPerf = perf;
-
-        // Rank ties by core index so exactly one gold and one silver marker are shown.
-        int goldCore = -1, silverCore = -1;
-        var ranked = Enumerable.Range(0, (int)cores)
-            .Where(i => (slotDisabled.Length <= i || !slotDisabled[i]) && perf[i] > 0)
-            .OrderByDescending(i => perf[i]).ThenBy(i => i)
-            .ToList();
-        if (ranked.Count > 0) goldCore = ranked[0];
-        if (ranked.Count > 1) silverCore = ranked[1];
+        CoreLayout = ResultCore.Layout(enabled, (int)coresPerCcd, perf);
 
         int displayCcds = (int)Math.Max(1u, ccds);
         var grid = new TableLayoutPanel
@@ -308,7 +313,7 @@ internal sealed class MonitorView : UserControl
         ccdPanels = new CcdTilePanel[displayCcds];
         for (int c = 0; c < displayCcds; c++)
         {
-            var panel = new CcdTilePanel((uint)c, coresPerCcd, goldCore, silverCore, perf, slotDisabled)
+            var panel = new CcdTilePanel((uint)c, coresPerCcd, CoreLayout, perf, slotDisabled)
             {
                 Dock = DockStyle.Fill,
                 Margin = new Padding(c == 0 ? 0 : 4, 0, c == displayCcds - 1 ? 0 : 4, 0),
@@ -1218,8 +1223,7 @@ internal sealed class CcdTilePanel : Control
     private readonly uint _ccd;
     private readonly int _coreCount;
     private readonly int _baseCore;
-    private readonly int _goldCore;
-    private readonly int _silverCore;
+    private int _goldCore, _silverCore;
     private readonly uint[] _perf;
     private readonly bool[] _slotDisabled;
 
@@ -1308,13 +1312,19 @@ internal sealed class CcdTilePanel : Control
             LimitClick?.Invoke(this, EventArgs.Empty);
     }
 
-    public CcdTilePanel(uint ccd, uint coresPerCcd, int goldCore, int silverCore, uint[] perf, bool[] slotDisabled)
+    public void SetMedals(ResultCore[] layout)
+    {
+        _goldCore = layout.FirstOrDefault(c => c.Ccd == _ccd && c.Medal == 1)?.Slot ?? -1;
+        _silverCore = layout.FirstOrDefault(c => c.Ccd == _ccd && c.Medal == 2)?.Slot ?? -1;
+        Invalidate();
+    }
+
+    public CcdTilePanel(uint ccd, uint coresPerCcd, ResultCore[] layout, uint[] perf, bool[] slotDisabled)
     {
         _ccd = ccd;
         _coreCount = (int)coresPerCcd;
         _baseCore = (int)(ccd * coresPerCcd);
-        _goldCore = goldCore;
-        _silverCore = silverCore;
+        SetMedals(layout);
         _perf = perf;
         _slotDisabled = slotDisabled;
 

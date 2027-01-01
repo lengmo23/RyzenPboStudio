@@ -172,7 +172,7 @@ internal static class CppcLimitTests
                 foreach (float scale in new[] { .8f, 1f, 1.5f, 2f })
                 {
                     using var font = new Font(Theme.FontFamily, 9 * scale);
-                    using var panel = new CcdTilePanel(1, 8, -1, -1, new uint[16], new bool[16])
+                    using var panel = new CcdTilePanel(1, 8, [], new uint[16], new bool[16])
                     {
                         Size = new Size((int)(564 * scale), (int)(178 * scale)), Font = font,
                     };

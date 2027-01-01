@@ -7,6 +7,7 @@ internal static class AlignmentTests
     public static void Run()
     {
         CoLimits();
+        HardwareSelection();
         using var cancelled = new CancellationTokenSource();
         cancelled.Cancel();
         int writes = 0;
@@ -73,6 +74,50 @@ internal static class AlignmentTests
         var individual = Search([], 3, (s, co, count) => s == 3 && count == 1 && co == -24);
         Check.That(individual.Realign?.SetEquals([3]) == true && individual.Writes.Last()[3] == -20,
                    "per-core error undoes both pending steps before voltage realignment");
+    }
+
+    private static void HardwareSelection()
+    {
+        var medals = new Dictionary<int, int> { [0] = 1, [3] = 2, [13] = 1, [12] = 2 };
+        uint[] cppc = [220, 230, 215, 210, 0, 0, 0, 0, 221, 219, 0, 0, 210, 215];
+        ScbRow Row(int slot, double mhz, double v) =>
+            new(slot, slot, slot / 8, mhz, mhz, v, v, v, 50, 10, 100, slot, 0, 20, true);
+        var rows = new Dictionary<int, ScbRow>
+        {
+            [0] = Row(0, 5700, 1.250), [3] = Row(3, 5600, 1.197), [1] = Row(1, 5800, 1.180), [2] = Row(2, 5790, 1.19),
+            [13] = Row(13, 5600, 1.230), [12] = Row(12, 5500, 1.195), [8] = Row(8, 5740, 1.15), [9] = Row(9, 5730, 1.14),
+        };
+        var ccds = new Dictionary<int, List<int>> { [0] = [0, 1, 2, 3], [1] = [8, 9, 12, 13] };
+        int Target(int ccd) => VoltageAlign.PickTarget(cppc, ccds[ccd], rows, 0.0005, medals);
+        Check.That(Target(0) == 3, "silver wins by 3 mV at equal frequency despite a faster gold and lower-voltage non-medal core");
+        Check.That(Target(1) == 13, "second CCD gold wins after frequency correction despite higher raw VID");
+        Check.That(VoltageAlign.PickTarget(cppc, ccds[0], rows, 0.0005) == 1, "missing hardware order keeps the CPPC target");
+        Check.That(VoltageAlign.PickTarget([220, 210, 210, 220], ccds[0], rows, 0.0005) == 0,
+                   "CPPC fallback retains its 5 mV tie rule");
+        Check.That(VoltageAlign.PickTarget(new uint[4], ccds[0], rows, 0.0005) == 1 &&
+                   VoltageAlign.PickTarget(new uint[4], ccds[0], rows, 0.0005, medals) == 3,
+                   "all valid cores compete only when neither hardware nor CPPC can rank them");
+
+        void CheckProbes(IReadOnlyDictionary<int, int>? hardware, HashSet<int> stopped, int[][] expected)
+        {
+            var measured = new List<int[]>();
+            var probe = new VoltageAlign.FrequencyProbe(6000, s => ccds[s / 8].OrderByDescending(i => cppc[i]).ToList().IndexOf(s) + 1,
+                stopped, (slots, _) => { measured.Add(slots.ToArray()); return []; },
+                (_, _) => throw new InvalidOperationException("no writes for invalid probe measurements"), hardware);
+            VoltageAlign.ProbeFrequencyPlatforms(probe, ccds, Enumerable.Repeat(-10, 16).ToList(), new(rows), -50,
+                CancellationToken.None, [], [], _ => true);
+            Check.That(measured.Count == expected.Length && measured.Zip(expected).All(p => p.First.SequenceEqual(p.Second)),
+                       $"frequency probe slots, hardware={hardware != null}, stopped={stopped.Count}");
+        }
+        CheckProbes(medals, [], [[0, 3, 1], [13, 12, 8]]);
+        CheckProbes(medals, [0, 12], [[3, 1, 2], [13, 8, 9]]);
+        CheckProbes(null, [], [[1, 0, 2], [8, 9, 13]]);
+        rows[3] = rows[3] with { Freq = 5700, CoreVid = 1.250 };
+        Check.That(Target(0) == 0, "equal voltage and frequency favor the gold core");
+        rows[3] = rows[3] with { Errors = 1 };
+        Check.That(Target(0) == 0, "one valid hardware leader remains the reference");
+        rows[0] = rows[0] with { Valid = false };
+        Check.That(Target(0) == -1 && Target(1) == 13, "two unusable leaders skip just their CCD without substituting a CPPC core");
     }
 
     private static void CoLimits()

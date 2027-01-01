@@ -71,6 +71,7 @@ internal sealed class SingleCoreBoost : IDisposable
 
     /// <summary>CPPC MaximumPerformancePercent per slot; 0 when CPPC cannot rank cores.</summary>
     public uint[] Cppc { get; }
+    public ResultCore[] DisplayCores { get; }
 
     public static bool IsSupported => SyntheticLoad.IsSupported;
 
@@ -103,6 +104,8 @@ internal sealed class SingleCoreBoost : IDisposable
 
         var perf = monitor?.CppcPerf ?? Array.Empty<uint>();
         Cppc = Enumerable.Range(0, SlotCount).Select(s => s < perf.Length && !slotDisabled[s] ? perf[s] : 0u).ToArray();
+        DisplayCores = monitor?.CoreLayout.Where(c => IsUsable(c.Slot)).ToArray()
+                       ?? ResultCore.Layout(Enumerable.Range(0, SlotCount).Where(IsUsable), CoresPerCcd, Cppc);
         ccdRank = new int[SlotCount];
         foreach (var g in Enumerable.Range(0, SlotCount).Where(IsUsable).GroupBy(CcdOf))
         {
@@ -179,7 +182,7 @@ internal sealed class SingleCoreBoost : IDisposable
 
     public int CcdOf(int slot) => slot / CoresPerCcd;
 
-    /// <summary>CPPC rank within the CCD (1 = gold core, 2 = silver core); zero when unavailable.
+    /// <summary>Fallback rank for the frequency probe when the hardware order is unavailable.
     /// The two top cores usually share one CPPC value, so ties go by core index.</summary>
     public int CcdRank(int slot) => slot >= 0 && slot < SlotCount ? ccdRank[slot] : 0;
 
@@ -417,7 +420,8 @@ internal sealed class SingleCoreBoost : IDisposable
     /// <summary>One data line per core; the pass it belongs to is logged once before the rows.</summary>
     public void LogRow(ScbRow r)
     {
-        var sb = new StringBuilder($"CCD{r.Ccd} Core {r.Slot:D2} {RankLabel(CcdRank(r.Slot)),-5} " +
+        int rank = DisplayCores.FirstOrDefault(c => c.Slot == r.Slot)?.Rank ?? 0;
+        var sb = new StringBuilder($"CCD{r.Ccd} Core {r.Slot:D2} {RankLabel(rank),-5} " +
                                    $"FREQ {r.Freq,5:F0}  EFF {r.EffFreq,5:F0}  VID {r.Vid:F3}  TEL {r.Tel:F3}  CORE VID {r.CoreVid:F3}  " +
                                    $"TEMP {r.Temp,4:F1}  PWR {r.Power,4:F1}W");
         if (r.Errors > 0) sb.Append($"  ERR {r.Errors}");

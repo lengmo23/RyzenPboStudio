@@ -3183,6 +3183,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
             else if (!IsDisposed && !await Task.Run(RyzenSmu.ProbeCoInterface)) Log.Write(RyzenSmu.InterfaceLockedHint, "WARN");
             if (cs && !IsDisposed) await OnCsRefresh();
             if (!IsDisposed) await InitPboBoxesAsync();
+            if (!IsDisposed && _monitorView != null) await _monitorView.ReadCoreRankingAsync();
             if (!IsDisposed && _coCells.Count > 0)
             {
                 int minimum = await Task.Run(() => VoltageAlign.DetectCoMin(readBios: true));
@@ -3578,7 +3579,8 @@ internal sealed partial class MainForm : Form, IMessageFilter
         var enabledSlots = Enumerable.Range(0, _coSlotCount).Where(i => !RyzenSmu.IsSlotDisabled(i));
         var report = new TestReport(source)
         {
-            Layout = ResultCore.Layout(enabledSlots, _monitorView?.SlotsPerCcd ?? CoSlotsPerColumn, _monitorView?.CppcPerf ?? []),
+            Layout = _monitorView?.CoreLayout.Where(c => c.Slot < _coSlotCount).ToArray()
+                     ?? ResultCore.Layout(enabledSlots, CoSlotsPerColumn, []),
         };
         if (_testReport?.Snapshot() is { Outcome: TestOutcome.Restarted, SupersededBy: null }) _testReport.SetSupersededBy(report.Id);
         _testReport = report;
@@ -4212,7 +4214,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
         _scbBtn.Margin = new Padding(0, 0, 8, 0);
         _alignBtn.Margin = new Padding(0);
         _tips.SetToolTip(_scbBtn, L.T("Runs a single-core load on each core and measures its frequency / effective frequency / voltage at the current CO"));
-        _tips.SetToolTip(_alignBtn, L.T("Sets every core's CO to the start value and measures each core's frequency and voltage; per CCD, the CPPC-top core with the lowest voltage at the same frequency is the reference, and CO is lowered step by step to align voltages\nThen lowers CO per CCD to find the single-core frequency plateau, re-measures all cores, fine-tunes cores that run low and aligns voltages again; cores with computation errors are backed off and no longer lowered"));
+        _tips.SetToolTip(_alignBtn, L.T("Measures each core at the starting CO. On each CCD, the gold or silver core with the lower voltage at a common frequency is the reference.\nAligns voltages and probes the gold and silver cores first to find the frequency plateau. Uses CPPC if hardware rankings are unavailable.\nRetests all cores, fine-tunes slower cores and realigns voltages. Backs off cores with errors and stops lowering their CO."));
         _scbBtn.Click += (_, _) => StartSingleCoreBoost("user");
         _alignBtn.Click += (_, _) => OnAlignClick();
     }

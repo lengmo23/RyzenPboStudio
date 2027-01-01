@@ -219,7 +219,7 @@ AI 只能填写内存页的目标值。写入 BIOS 必须由用户在软件中�
 
 `core_error` 表示本核报错，`crash` 表示未定位崩溃，`crash_recovery` 表示异常续跑回退（轮次为 0）。后两种回退不计入本核报错。部分写入失败时，仅把读回确认达到目标的 CO 增量计入回退记录。未能读全时 `test.co` 为 `null`，仍可从各核 `current_co` 查看有效读数，缺失项为 `null`。每次查询都是完整快照，不要把各次查询、事件和逐核记录相加。
 
-两类结果的 `rank` 为 CCD 内排名，`rank_label` 与界面相同（前两名均为 `#1`），无法排名时均为 `null`。`medal` 为全局优选标记 `gold`、`silver` 或 `null`。界面名称从 `get_status.labels` 获取。
+两类结果的 `rank` 为 CCD 内排名，`rank_label` 与界面相同（前两名均为 `#1`），无法排名时均为 `null`。硬件排名完整时，每个 CCD 的前两名分别标为 `gold` 和 `silver`。否则按 CPPC 在全 CPU 选出一金一银，排名仍按 CCD 计算。未获标记的核心 `medal` 为 `null`。界面名称从 `get_status.labels` 获取。
 
 ## 错误码
 
