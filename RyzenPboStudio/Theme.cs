@@ -129,7 +129,7 @@ internal sealed class Card : Panel
     }
 }
 
-internal enum PillIcon { None, Export, Trash, Detach, Chart }
+internal enum PillIcon { None, Export, Trash, Detach, Chart, Matrix }
 
 /// <summary>Flat rounded button with hover, pressed, and disabled states.</summary>
 internal sealed class PillButton : Button
@@ -247,6 +247,15 @@ internal sealed class PillButton : Button
         PointF P(float x, float y) => new(r.X + r.Width * x, r.Y + r.Height * y);
         switch (icon)
         {
+            case PillIcon.Matrix:
+                using (var fill = new SolidBrush(color))
+                using (var faint = new SolidBrush(Color.FromArgb(95, color)))
+                    for (int i = 0; i < 9; i++)
+                    {
+                        var corner = P(i % 3 * .36f, i / 3 * .36f);
+                        g.FillRectangle(i is 2 or 4 or 5 or 7 ? fill : faint, corner.X, corner.Y, r.Width * .28f, r.Height * .28f);
+                    }
+                break;
             case PillIcon.Chart:
                 g.DrawLines(pen, new[] { P(.04f, .04f), P(.04f, .96f), P(.96f, .96f) });
                 g.DrawLines(pen, new[] { P(.23f, .67f), P(.44f, .40f), P(.65f, .54f), P(.96f, .12f) });

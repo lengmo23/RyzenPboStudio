@@ -15,7 +15,7 @@ internal static class Check
     }
 
     [STAThread]
-    private static int Main()
+    private static int Main(string[] args)
     {
         RecoveryTests.Run();
         SafetyTests.Run();
@@ -30,6 +30,7 @@ internal static class Check
         ProfileStoreTests.Run();
         LogExportTests.Run();
         UpdaterTests.Run();
+        StudioPluginTests.Run(args.FirstOrDefault(a => a.StartsWith("--plugins="))?[10..]);
         Console.WriteLine($"{_passed} passed, {_failed} failed");
         return _failed == 0 ? 0 : 1;
     }

@@ -814,7 +814,13 @@ internal sealed class MonitorView : UserControl
             static double? R(double v, int digits) => double.IsFinite(v) && v > 0 ? Math.Round(v, digits) : null;
             var sample = new MonitorSnapshot(ptTime ?? DateTime.Now,
                 Enumerable.Range(0, n).Where(i => !slotDisabled[i]).Select(i => new MonitorCore(
-                    i, i / (int)coresPerCcd, R(fFreq[i], 0), R(fEff[i], 0), R(fVolt[i], 3), double.IsFinite(fOcc[i]) ? Math.Round(fOcc[i], 1) : 0)).ToList(),
+                    i, i / (int)coresPerCcd, R(fFreq[i], 0), R(fEff[i], 0), R(fVolt[i], 3), double.IsFinite(fOcc[i]) ? Math.Round(fOcc[i], 1) : 0)
+                {
+                    ReferenceMHz = ptSnap != null && ptLayout is { PerCoreFreqIdx: >= 0 } raw &&
+                        raw.PerCoreFreqIdx + i < ptSnap.Length ? R(ptSnap[raw.PerCoreFreqIdx + i] * 1000.0, 2) : null,
+                    CandidateTempC = CurveShaper.PmTemperature.Read(ptSnap, ptVersion, n, i,
+                        ptLayout?.PerCoreVoltIdx ?? -1, ptLayout?.PerCoreFreqIdx ?? -1)
+                }).ToList(),
                 fTemp.Select(t => R(t, 1)).ToList(), R(tctl, 1), R(thmLimit, 0),
                 R(pptCurrent, 1), R(pptLimit, 0), R(tdcCurrent, 1), R(tdcLimit, 0), R(edcCurrent, 1), R(edcLimit, 0),
                 R(peakVid, 3), R(telVolt, 3), R(fmaxCur, 0), R(Math.Max(freqLimit, ccd1Limit), 0), htfLimit, R(htfCap, 0), R(curBclk, 2), R(fclk, 0), R(uclk, 0),
