@@ -4,6 +4,7 @@ internal static class StressTests
 {
     public static void Run()
     {
+        Coverage();
         Check.That(RyzenSmu.DecodeMargin(0x020D) == null && RyzenSmu.DecodeMargin(600) == null &&
                    RyzenSmu.DecodeMargin(31) == null && RyzenSmu.DecodeMargin(0xFFCD) == null,
                    "out-of-range mailbox data is never a CO value");
@@ -53,5 +54,34 @@ internal static class StressTests
         Check.That(!stopped.Passed(1, true) && stopped.Failed.SetEquals([3, 4]), "late errors override target stop");
         natural.Add("y-cruncher has crashed");
         Check.That(!natural.Passed(0, false), "late crash overrides normal finish");
+    }
+
+    private static void Coverage()
+    {
+        var report = new TestReport("user");
+        Check.That(report.ActiveCoverageStage() == null, "no workload before the plan starts");
+        report.BeginStats("BKT", [1]);
+        report.SetProgress("BKT", 1, 10);
+        var stage = report.ActiveCoverageStage();
+        var snap = new MonitorSnapshot(DateTime.Now, [new(0, 0, 5300, 5200, 1.2, 99),
+            new MonitorCore(1, 1, 5400, 5398, 1.2, 98) { ReferenceMHz = 5175, CandidateTempC = 32 }],
+            [64, null], 72, null, null, null, null, null, null, null, null, null, null, null, false, null, 104, null, null);
+        var sample = MainForm.ToSensors(snap, false) with { Stress = stage };
+        Check.That(stage is { Cores: [1], Running: true, Events: 0 } &&
+            sample.Cores[0] is { Sensor: "CCD", Temperature: 64 } &&
+            sample.Cores[1] is { Sensor: "Tctl", Temperature: 72, RawMHz: 5175 },
+            "embedded sample uses matching CCD or Tctl and the raw reference clock");
+        using var store = new CurveShaper.CoverageStore(null);
+        store.Observe("test", sample);
+        report.AddEvent("core_error", "BKT", [2], [1]);
+        report.BeginStats("VT3", [0]);
+        report.SetProgress("VT3", 0, 20);
+        store.Observe("test", sample with { Time = sample.Time.AddMilliseconds(1), Stress = report.ActiveCoverageStage() });
+        report.Finish(TestOutcome.CoreError);
+        store.Finish(report.CoverageStage());
+        Check.That(store.Runs.Single().Bins is [{ Key.Core: 1, Key.Workload: "BKT", Key.Events: 0 },
+            { Key.Core: 0, Key.Workload: "VT3", Key.Events: 1 }] &&
+            store.Runs.Single().Outcome == "core_error" && report.ActiveCoverageStage() == null,
+            "embedded report transitions preserve phase, participating cores, events and final outcome");
     }
 }

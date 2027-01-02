@@ -37,8 +37,8 @@ internal sealed partial class MainForm
         if (value && IsHandleCreated) BeginInvoke(RescaleIfScreenChanged);   // the screen may have changed while hidden
     }
 
-    /// <summary>In the tray the monitor only polls while a test or measurement runs or the HTFmax window is open.</summary>
-    private void SyncMonitorPolling() => _monitorView?.SetPolling(Visible || _monitorHeld || _tools.ContainsKey("htf"));
+    /// <summary>Keep polling in the tray for tests, measurements, HTFmax and manual coverage capture.</summary>
+    private void SyncMonitorPolling() => _monitorView?.SetPolling(Visible || _monitorHeld || _recordExternal || _tools.ContainsKey("htf"));
 
     private void HoldMonitor(bool hold)
     {

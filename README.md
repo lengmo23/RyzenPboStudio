@@ -19,6 +19,8 @@ AMD Ryzen PBO Studio supports per-core Curve Optimizer (CO) tuning, real-time mo
 
 [Download and setup](#start) · [AI tuning](#mcp) · [PBO tuning](#pbo) · [Voltage alignment](#alignment) · [Stability testing](#stability) · [DDR5 memory](#ddr5)
 
+Open **Analyze** or **Coverage** from **Analysis tools** below **Run Log** on the sidebar. Both [read-only tools](docs/curve-shaper-analyzer.zh-CN.md) (Simplified Chinese) run inside Studio and share its monitor. Equivalent CO is an estimate. A checked coverage cell indicates observed load at that frequency and temperature. The standalone companion is available in `CurveShaperAnalyzer`.
+
 > [!IMPORTANT]
 > We recently found a modified release based on this project that omitted the original author’s name. We welcome forks and encourage you to take credit for your changes. **Please keep the original author credit and copyright notices when you redistribute the software.** [Redistribution guidelines and sample credit](#attribution)
 

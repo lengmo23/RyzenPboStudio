@@ -128,6 +128,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
         Log.OnLine += line => _logQueue.Enqueue(line);
         Log.OnLine += _aiLog.Add;
         FormClosed += (_, _) => _aiServer?.Dispose();
+        FormClosed += (_, _) => _coverage.Dispose();
         _logTimer.Tick += OnLogTimer;
         _logTimer.Start();
 
@@ -670,6 +671,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
 
         InitBootApplyToggle();
         _headerBar.NoteLinkClicked += OpenUrl;
+        InitAnalysisPlugins();
         _sideRail.PboClicked += (_, _) => ShowPage(Page.Pbo);
         _sideRail.TestingClicked += (_, _) => ShowPage(Page.Testing);
         _sideRail.MemoryClicked += (_, _) => ShowPage(Page.Memory);
@@ -920,6 +922,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
             _monitorView = new MonitorView(_headerBar, _sideRail) { Dock = DockStyle.Fill, Margin = new Padding(0) };
             _monitorView.FreqLimitClick += OpenFreqLimit;
             _monitorView.Sampled += s => _testReport?.AddSample(s);
+            _monitorView.Sampled += RecordStressCoverage;
             var monitor = _monitorView;
             monitor.HtfTestClick += () => OpenTool("htf", () => HtfTestDialog.Create(monitor,
                 () => LimitWindowOpen ? L.T("Close the Per-Core Limit window first.")
@@ -2694,7 +2697,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
             FlowDirection = FlowDirection.TopDown,
             WrapContents = false,
             BackColor = Theme.Surface,
-            Margin = new Padding(14, 32, 0, 0),
+            Margin = new Padding(14, 18, 0, 0),
         };
         PillButton Btn(string text, Action click, string? tip = null)
         {
@@ -2702,7 +2705,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
             b.BackColor = Theme.Surface;
             b.Size = new Size(96, 32);
             b.Radius = 7;
-            b.Margin = new Padding(0, 0, 0, 8);
+            b.Margin = new Padding(0, 0, 0, 5);
             b.Click += (_, _) => click();
             if (tip != null) _tips.SetToolTip(b, tip);
             return b;
@@ -2715,6 +2718,9 @@ internal sealed partial class MainForm : Form, IMessageFilter
         flow.Controls.Add(_csRefreshBtn);
         flow.Controls.Add(_csSaveBtn);
         flow.Controls.Add(_csLoadBtn);
+        var analyze = Btn(L.Code.StartsWith("zh") ? "曲线分析" : "Analyze", ShowCurveAnalyzer, "Curve Shaper Analyzer");
+        analyze.ForeColor = Theme.Accent;
+        flow.Controls.Add(analyze);
         return flow;
     }
 
@@ -4173,6 +4179,7 @@ internal sealed partial class MainForm : Form, IMessageFilter
         _testReport!.Finish(_restartRequested ? TestOutcome.Restarted
                             : _stopRequested ? TestOutcome.Stopped
                             : _testCompletedNormally ? TestOutcome.Passed : null);
+        _coverage.Finish(_testReport.CoverageStage());
         _resultsPanel.EndTest();
         SetControlsEnabled(true);
         _stopBtn.Enabled = false;

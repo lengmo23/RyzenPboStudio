@@ -19,6 +19,8 @@ AMD Ryzen PBO Studio 支持逐核设置 Curve Optimizer（CO），实时监测 C
 
 [下载与启动](#start) · [AI 调参](#mcp) · [PBO 调参](#pbo) · [电压对齐](#alignment) · [稳定性测试](#stability) · [DDR5 内存](#ddr5)
 
+在主窗口左侧「运行日志」下方的 **分析插件** 区域，可以直接打开[曲线分析和压测覆盖](../docs/curve-shaper-analyzer.zh-CN.md)。两者共用 Studio 的监控数据，无需单独运行分析器或开启 MCP。等效 CO 为模型估算值，压测覆盖显示实际采到的温度与频率组合。
+
 > [!IMPORTANT]
 > 近期我们发现，有人基于本项目源码发布了修改版，但未注明原作者。我们欢迎二次开发，也欢迎你为自己的改动署名。**发布修改版时，请保留原作者署名和版权声明。** [再发布说明与署名示例](#attribution)
 

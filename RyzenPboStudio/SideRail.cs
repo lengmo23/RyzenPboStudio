@@ -17,6 +17,7 @@ internal sealed class SideRail : Panel
     private readonly ToolTip _tip = new() { AutoPopDelay = 12000, InitialDelay = 350, ReshowDelay = 120 };
 
     public AccentToggle BootApplyToggle { get; }
+    internal StudioPluginBar Plugins { get; } = new();
 
     /// <summary>Header with the product name; dragging it moves the window.</summary>
     public Control Brand { get; }
@@ -137,6 +138,7 @@ internal sealed class SideRail : Panel
         // Dock order: Fill first, then Top/Bottom edges from inner to outer.
         Controls.Add(specWrap);
         Controls.Add(bottomDock);
+        Controls.Add(Plugins);
         Controls.Add(navPanel);
         Controls.Add(brand);
     }
@@ -673,8 +675,10 @@ internal sealed class SideRail : Panel
                 totalNeeded += lblH + innerGap + valHeights[i] + (hasSub ? subGap + subHeights[i] : 0);
             }
 
-            // The card is as tall as its content and sits at the bottom of the area.
-            int interGap = (int)Math.Round(7 * s);
+            // Wrapped board/GPU names need more lines. Spend the available space
+            // on those lines first, then distribute the remainder between groups.
+            int availableGap = (Height - 1 - bodyOffset - totalNeeded - padY) / 4;
+            int interGap = Math.Clamp(availableGap, 0, (int)Math.Round(7 * s));
             int cardH = Math.Min(Height - 1, bodyOffset + totalNeeded + interGap * 4 + padY);
             int top = Height - 1 - cardH;
             int divY = top + divOffset;

@@ -2,7 +2,12 @@ using System.Text.Json.Serialization;
 
 namespace RyzenPboStudio;
 
-internal sealed record MonitorCore(int Core, int Ccd, double? FreqMhz, double? EffFreqMhz, double? CoreVid, double LoadPercent);
+internal sealed record MonitorCore(int Core, int Ccd, double? FreqMhz, double? EffFreqMhz, double? CoreVid, double LoadPercent)
+{
+    // Internal-only measurements. Keep the public monitor JSON unchanged.
+    internal double? ReferenceMHz { get; init; }
+    internal double? CandidateTempC { get; init; }
+}
 
 /// <summary>One poll round of the monitor; null marks a value that could not be read.</summary>
 internal sealed record MonitorSnapshot(
